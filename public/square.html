@@ -449,7 +449,7 @@ var _q=$('q');if(_q)_q.addEventListener('input',function(e){QSTR=(e.target.value
 [$('composeMask'),$('cmtMask'),$('statMask')].forEach(function(m){if(m)m.addEventListener('click',function(e){if(e.target===m)m.classList.remove('on');});});
 load();loadTrending();
 (function(){try{var hh=(location.hash||'');var h=hh.match(/tag=([^&]+)/);if(h&&h[1])filterTag(decodeURIComponent(h[1]));}catch(e){}})();
-setInterval(function(){var a=$('composeMask'),b=$('cmtMask');if((!a||!a.classList.contains('on'))&&(!b||!b.classList.contains('on'))){load();loadTrending();}},12000);
+setInterval(function(){if(document.hidden)return;var a=$('composeMask'),b=$('cmtMask');if((!a||!a.classList.contains('on'))&&(!b||!b.classList.contains('on'))){load();loadTrending();}},45000);
 </script>
 <!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
 <script>

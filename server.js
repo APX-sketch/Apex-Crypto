@@ -57,6 +57,21 @@ const PORT = Number(process.env.PORT || 3000);
 const SYMBOLS = (process.env.SYMBOLS || 'BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT')
   .split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
 const REFRESH_MS = Number(process.env.REFRESH_MS || 5000);
+// ===== حدود الباندويث (خطة Render المجانية: 5GB شهرياً) =====
+// كانت خطة السحب: قائمة السوق الكاملة كل 5 ثوانٍ + BTC كل 3 ثوانٍ + شموع كل دقيقتين،
+// وهذا ما استهلك 4.5GB. صار: أسعار الصفحة الرئيسية كل 20ث، قائمة السوق الكاملة كل
+// 10 دقائق، وأكثر 150 زوجاً نشاطاً كل 45ث (هي اللي بيشوفها المستخدم فعلياً).
+const PRICE_REFRESH_MS = Number(process.env.PRICE_REFRESH_MS || 20000);
+const MARKET_REFRESH_MS = Number(process.env.MARKET_REFRESH_MS || 45000);
+const MARKET_FULL_MS = Number(process.env.MARKET_FULL_MS || 10 * 60 * 1000);
+const MARKET_HOT = Number(process.env.MARKET_HOT || 150);
+const MARKET_LIST_LIMIT = Number(process.env.MARKET_LIST_LIMIT || 500);
+// تحديث العملات الظاهرة على الشاشة فقط (الطلب الأصغر في Binance: سعر بلا تفاصيل).
+const WATCH_REFRESH_MS = Number(process.env.WATCH_REFRESH_MS || 6000);
+const WATCH_LIMIT = Number(process.env.WATCH_LIMIT || 80);
+// وتيرة الواجهة: أسعار الظاهر كل 6ث، وقائمة السوق الكاملة كل 90ث.
+const UI_PRICE_MS = Number(process.env.UI_PRICE_MS || 6000);
+const UI_LIST_MS = Number(process.env.UI_LIST_MS || 90000);
 const ALERT_THRESHOLD = Number(process.env.ALERT_THRESHOLD || 5);
 const ALERT_SYMBOLS = (process.env.ALERT_SYMBOLS || 'BTCUSDT,ETHUSDT')
   .split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
@@ -2001,7 +2016,7 @@ setInterval(() => { const now = Date.now(); for (const [k, v] of twoFaPending) i
 // ---- Price cache: the only thing that talks to Binance ----
 const prices = new PriceCache({
   symbols: SYMBOLS,
-  refreshMs: REFRESH_MS,
+  refreshMs: PRICE_REFRESH_MS,
   alertThreshold: ALERT_THRESHOLD,
   alertSymbols: ALERT_SYMBOLS,
 });
@@ -2013,7 +2028,13 @@ prices.on('error', (e) => console.warn('[priceCache]', e.message));
 prices.start();
 
 // ---- Full market cache: the ONLY thing that pulls the full Binance list ----
-const markets = new MarketCache({ refreshMs: REFRESH_MS });
+const markets = new MarketCache({
+  refreshMs: MARKET_REFRESH_MS,
+  fullMs: MARKET_FULL_MS,
+  hotCount: MARKET_HOT,
+  watchMs: WATCH_REFRESH_MS,
+  watchLimit: WATCH_LIMIT,
+});
 markets.start();
 
 // ---- Connection watchdog: auto-recover, and let the process manager restart
@@ -2174,8 +2195,40 @@ app.get('/api/prices/:symbol', (req, res) => {
 
 // Full market list (all pairs), served from OUR cache. Same shape as Binance's
 // /api/v3/ticker/24hr so the frontend needs only a URL change.
+// قائمة السوق: بايتات أقل بكثير.
+// - افتراضياً نرسل أكثر 500 زوجاً نشاطاً فقط (كانت ~2900 زوجاً في كل طلب).
+// - البحث (?q=BTC) يغطّي كل الأزواج من الكاش في الذاكرة بلا أي سحب جديد.
+// - الحقول مختصرة (s/c/P/q) والواجهات تفهمها أصلاً → ~50% أقل حجماً.
+// إعدادات التحديث للواجهة (عامة، بلا أسرار) — تُضبط من متغيرات البيئة
+app.get('/api/client-config', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json({
+    ok: true,
+    priceMs: UI_PRICE_MS,
+    listMs: UI_LIST_MS,
+    watchLimit: WATCH_LIMIT,
+    listLimit: MARKET_LIST_LIMIT,
+  });
+});
+
 app.get('/api/markets', (req, res) => {
-  res.json(markets.getAll());
+  // ?symbols=BTCUSDT,ETHUSDT → أسعار العملات الظاهرة على الشاشة فقط (رد صغير جداً)
+  const symsRaw = String(req.query.symbols || '').trim();
+  if (symsRaw) {
+    const list = symsRaw.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean).slice(0, 150);
+    markets.touch(list);
+    res.setHeader('Cache-Control', 'private, max-age=2');
+    return res.json(markets.getMany(list));
+  }
+  const q = String(req.query.q || '').trim().toUpperCase();
+  let list = markets.getAll();
+  if (q) list = list.filter((t) => t.s.indexOf(q) >= 0);
+  else {
+    const lim = Math.min(3000, Math.max(1, Number(req.query.limit) || MARKET_LIST_LIMIT));
+    if (list.length > lim) list = list.slice(0, lim);
+  }
+  res.setHeader('Cache-Control', 'private, max-age=10');
+  res.json(list);
 });
 
 // ---- Trading-page proxies (order book / candles / ticker / symbol info) ----
@@ -2193,7 +2246,7 @@ async function deepKlines(symbol, interval, want) {
   want = Math.min(MAX_DEEP, Math.max(1, want | 0));
   const key = symbol + '|' + interval + '|' + want;
   const hit = _deepCache.get(key);
-  if (hit && (Date.now() - hit.at) < 60000) return hit.data;
+  if (hit && (Date.now() - hit.at) < 10 * 60 * 1000) return hit.data;
   const out = [];
   const seen = new Set();
   let endTime = null;
@@ -2217,8 +2270,9 @@ async function deepKlines(symbol, interval, want) {
 let _apxBtcLast = null, _apxBtcStep = 0;
 async function _apxSampleBtc() {
   try {
-    const t = await bproxy.get('/api/v3/ticker/24hr', { symbol: 'BTCUSDT' }, 2500);
-    const p = parseFloat(t && (t.lastPrice != null ? t.lastPrice : t.c));
+    // نقرأ BTC من كاش الأسعار الموجود أصلاً (صفر طلبات خارجية جديدة).
+    const e = prices.get('BTCUSDT');
+    const p = parseFloat(e && (e.price != null ? e.price : e.c));
     if (p > 0) {
       if (_apxBtcLast != null && _apxBtcLast > 0) {
         let d = p / _apxBtcLast - 1;
@@ -2230,7 +2284,7 @@ async function _apxSampleBtc() {
   } catch (e) { /* تجاهل — نكمل بضجيج صغير */ }
 }
 _apxSampleBtc();
-setInterval(_apxSampleBtc, 3000).unref();
+setInterval(_apxSampleBtc, 5000).unref();
 // خطوة كل 3 ثوانٍ: نمرّر سعر BTC اللحظي → APX يتبع BTC تراكمياً بلا توقف (حركة هادئة مثل BTC)
 setInterval(() => {
   try {
@@ -2239,17 +2293,17 @@ setInterval(() => {
   } catch (e) { /* ignore */ }
 }, 3000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
-const _APX_IVS = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
+const _APX_IVS = ['1m', '5m', '15m', '1h', '4h'];
 async function _apxWarmBtcKl() {
   for (const iv of _APX_IVS) {
     try {
-      const a = await deepKlines('BTCUSDT', iv, 2000);
+      const a = await deepKlines('BTCUSDT', iv, 1200);
       if (Array.isArray(a) && a.length) _apxBtcKl[iv] = a;
     } catch (e) { /* تجاهل — يُستخدم بديل تركيبي */ }
   }
 }
 _apxWarmBtcKl();
-setInterval(_apxWarmBtcKl, 2 * 60 * 1000).unref();
+setInterval(_apxWarmBtcKl, 20 * 60 * 1000).unref();
 const VALID_SYMBOL = /^[A-Z0-9]{4,20}$/;
 const VALID_INTERVAL = new Set([
   '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h',
@@ -2261,8 +2315,11 @@ const VALID_INTERVAL = new Set([
 app.get('/api/ticker', async (req, res) => {
   const symbol = String(req.query.symbol || '').toUpperCase();
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
-  const cached = markets.getAll().find((t) => t.symbol === symbol);
-  if (cached) return res.json(cached);
+  const c = markets.get ? markets.get(symbol) : null;
+  if (c) {
+    res.setHeader('Cache-Control', 'private, max-age=3');
+    return res.json({ symbol: c.s, lastPrice: c.c, priceChangePercent: c.P, quoteVolume: c.q, highPrice: c.h, lowPrice: c.l });
+  }
   try {
     res.json(await bproxy.get('/api/v3/ticker/24hr', { symbol }, 2000));
   } catch (e) {
@@ -6448,7 +6505,7 @@ app.get('/api/square/posts', softUser, async (req, res) => {
       order = '(SELECT COUNT(*) FROM square_reports rp WHERE rp.post_id = p.id) DESC, p.created_at DESC';
     }
     const feedSelect =
-      'SELECT p.id, p.user_id, p.author, p.content, p.image, p.tag, p.symbol, p.kind, p.created_at, ' +
+      'SELECT p.id, p.user_id, p.author, p.content, (p.image IS NOT NULL AND p.image <> \'\') AS has_image, p.tag, p.symbol, p.kind, p.created_at, ' +
       ' u.verified, u.verified_kind, ' +
       ' (p.video IS NOT NULL AND p.video <> \'\') AS has_video, ' +
       ' (SELECT COUNT(*) FROM square_likes l WHERE l.post_id = p.id) AS likes, ' +
@@ -6527,6 +6584,10 @@ app.get('/api/square/posts', softUser, async (req, res) => {
       }
       r.reposted_by = null;
       r.orig_author = null;
+      // الصور: كانت تُرسل base64 داخل التغذية (ميغابايتات في كل تحديث).
+      // صارت رابطاً مستقلاً يخزّنه المتصفح سنة → تُنقل مرة واحدة فقط.
+      r.image = r.has_image ? ('/api/square/posts/' + r.id + '/image') : null;
+      delete r.has_image;
     }
     res.json({ ok: true, posts: rows });
   } catch (e) { console.error('[square/posts]', e.message); res.status(500).json({ error: 'server_error' }); }
@@ -6587,6 +6648,31 @@ app.post('/api/square/posts', requireUser, async (req, res) => {
 });
 
 // ===== فيديو المنشور — يُجلب عند الطلب فقط (حفاظاً على خفّة التغذية) =====
+// ===== صورة المنشور كملف مستقل =====
+// كانت الصورة (base64) تُرسل مع كل تحديث للتغذية → استهلاك هائل.
+// الآن: رابط ثابت + كاش سنة كاملة في المتصفح، فلا تُنقل إلا مرة واحدة.
+app.get('/api/square/posts/:id/image', async (req, res) => {
+  const pid = Number(req.params.id);
+  if (!pid) return res.status(400).end();
+  try {
+    const [[p]] = await pool.query('SELECT image FROM square_posts WHERE id = ?', [pid]);
+    const raw = p && p.image ? String(p.image) : '';
+    if (!raw) return res.status(404).end();
+    const mm = /^data:([a-z0-9.+\/-]+);base64,([\s\S]+)$/i.exec(raw);
+    if (!mm) { // رابط خارجي قديم
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.redirect(302, raw.slice(0, 2000));
+    }
+    const buf = Buffer.from(mm[2], 'base64');
+    const etag = '"sqimg-' + pid + '-' + buf.length + '"';
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    if (req.headers['if-none-match'] === etag) { res.status(304).end(); return; }
+    res.setHeader('Content-Type', mm[1].toLowerCase());
+    res.setHeader('Content-Length', buf.length);
+    res.end(buf);
+  } catch (e) { console.error('[square/image]', e.message); res.status(500).end(); }
+});
 app.get('/api/square/posts/:id/video', requireUser, async (req, res) => {
   try {
     const pid = Number(req.params.id);

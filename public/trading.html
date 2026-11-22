@@ -1027,16 +1027,18 @@ function pickIv(el){[...document.querySelectorAll('.ivtab')].forEach(x=>x.classL
 let timers=[];
 function stopFeed(){timers.forEach(t=>clearInterval(t));timers=[];}
 function startFeed(){pollTicker();pollDepth();
-  timers.push(setInterval(pollTicker,5000));
-  timers.push(setInterval(pollDepth,2500));
-  timers.push(setInterval(pushTape,1400));
-  timers.push(setInterval(syncLastCandles,5000));
+  /* توفير باندويث (حد Render 5GB): فترات أطول + توقّف عند إخفاء التبويب.
+     كان: عمق 2.5ث، تايمر 5ث، شموع 5ث — صار: 5ث / 10ث / 15ث */
+  timers.push(setInterval(function(){if(!document.hidden)pollTicker();},10000));
+  timers.push(setInterval(function(){if(!document.hidden)pollDepth();},5000));
+  timers.push(setInterval(function(){if(!document.hidden)pushTape();},3000));
+  timers.push(setInterval(function(){if(!document.hidden)syncLastCandles();},15000));
   /* عملة APX: تحديث السعر والشمعة كل 3 ثوانٍ (حركة هادئة) */
   timers.push(setInterval(function(){if(window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());if(typeof syncLastCandles==='function')syncLastCandles();}},3000));
   /* سجل عمليات APX المباشر (Order History) — تحديث دوري من السيرفر */
-  timers.push(setInterval(function(){if(window.APX&&APX.is(cur.s)&&typeof loadApxOrders==='function')loadApxOrders();},4000));
+  timers.push(setInterval(function(){if(document.hidden)return;if(window.APX&&APX.is(cur.s)&&typeof loadApxOrders==='function')loadApxOrders();},10000));
   /* مراقبة أوامر APX المعلّقة دائماً (حتى وأنت على زوج آخر) */
-  timers.push(setInterval(checkApxPending,1000));}
+  timers.push(setInterval(checkApxPending,2000));}
 async function pollTicker(){
   if(window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());setConn(true);return;}
   try{const r=await fetch(API_BASE+'/api/ticker?symbol='+cur.s,{headers:{'Accept':'application/json'}});
@@ -2001,13 +2003,13 @@ window.checkAlerts=checkAlerts;
 (function(){
   if(!TOK)return;
   pullWallet();
-  setInterval(pullWallet,8000);
+  setInterval(function(){if(!document.hidden)pullWallet();},20000);
   pullXfers();
-  setInterval(pullXfers,6000);
+  setInterval(function(){if(!document.hidden)pullXfers();},15000);
   loadServerOrders();
-  setInterval(loadServerOrders,4000);
+  setInterval(function(){if(!document.hidden)loadServerOrders();},10000);
   pollNotifs();
-  setInterval(pollNotifs,5000);
+  setInterval(function(){if(!document.hidden)pollNotifs();},15000);
   syncSeen();
   setInterval(syncSeen,20000);
 })();

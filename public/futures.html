@@ -1056,10 +1056,11 @@ function refreshAll(){loadTicker();loadKlines();loadDepth();}
 function init(){
   $('levLbl').textContent=lev+'x';
   updateSummary();renderPositions();renderHistory();renderOrders();renderXfers();initChart();setupSearch();refreshAll();
-  setInterval(loadTicker,1500);
-  setInterval(loadDepth,2500);
-  setInterval(loadKlines,30000);
-  setInterval(syncLastCandles,5000);
+  /* توفير باندويث: كان السعر كل 1.5ث والعمق كل 2.5ث — صار 6ث/6ث + توقّف عند الإخفاء */
+  setInterval(function(){if(!document.hidden)loadTicker();},6000);
+  setInterval(function(){if(!document.hidden)loadDepth();},6000);
+  setInterval(function(){if(!document.hidden)loadKlines();},60000);
+  setInterval(function(){if(!document.hidden)syncLastCandles();},15000);
 }
 init();
 /* تحديث فوري للعقود عند تغيّر سعر APX من لوحة الأدمن */
@@ -1073,11 +1074,11 @@ if(window.APX&&APX.onChange){APX.onChange(function(){try{if(APX.is(cur.s))refres
   document.addEventListener('visibilitychange',function(){if(!document.hidden)pullState();});
   window.addEventListener('focus',function(){pullState();});
   pullWallet();
-  setInterval(pullWallet,8000);
+  setInterval(function(){if(!document.hidden)pullWallet();},20000);
   pullXfers();
-  setInterval(pullXfers,6000);
+  setInterval(function(){if(!document.hidden)pullXfers();},15000);
   syncSeen();
-  setInterval(syncSeen,20000);
+  setInterval(function(){if(!document.hidden)syncSeen();},30000);
 })();
 </script>
 

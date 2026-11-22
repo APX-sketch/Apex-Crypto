@@ -1174,7 +1174,7 @@ async function openSupport(){
   $('supPanel').classList.add('show');$('supDot').classList.remove('on');var _st=$('supDotTop');if(_st)_st.classList.remove('on');
   renderSup(await supFetch());
   if(supPoll)clearInterval(supPoll);
-  supPoll=setInterval(async()=>{if(document.hidden)return;const m=await supFetch();if(m)renderSup(m);},8000);
+  supPoll=setInterval(async()=>{if(document.hidden)return;const m=await supFetch();if(m)renderSup(m);},20000);
 }
 function closeSupport(){$('supPanel').classList.remove('show');if(supPoll){clearInterval(supPoll);supPoll=null;}localStorage.setItem('apex_sup_seen',Date.now());}
 async function sendSupport(){
@@ -1497,7 +1497,8 @@ async function poll(){
   try{
     const need=new Set(FAMOUS.concat(NEW_LIST).concat(favArr()).concat(Object.keys(wallet).filter(k=>k!=='USDT').map(k=>k+'USDT')));
     /* يُقرأ من سيرفرك (/api/markets) لا من Binance مباشرة — طلب واحد يغطي كل الأزواج */
-    const url=API_BASE+MARKETS_PATH;
+    /* نطلب فقط رموز ما نعرضه فعلاً (رسمي/جديد/مفضّلة/محفظة) — رد أصغر بكثير */
+    const url=API_BASE+MARKETS_PATH+(need.size?('?symbols='+encodeURIComponent([...need].join(','))):'');
     const r=await fetch(url,{headers:{'Accept':'application/json'}});
     if(!r.ok)throw new Error('HTTP '+r.status);
     const raw=await r.json();
