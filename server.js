@@ -63,15 +63,15 @@ const REFRESH_MS = Number(process.env.REFRESH_MS || 5000);
 // 10 دقائق، وأكثر 150 زوجاً نشاطاً كل 45ث (هي اللي بيشوفها المستخدم فعلياً).
 const PRICE_REFRESH_MS = Number(process.env.PRICE_REFRESH_MS || 20000);
 const MARKET_REFRESH_MS = Number(process.env.MARKET_REFRESH_MS || 45000);
-const MARKET_FULL_MS = Number(process.env.MARKET_FULL_MS || 10 * 60 * 1000);
+const MARKET_FULL_MS = Math.max(3600000, Number(process.env.MARKET_FULL_MS) || 86400000);
 const MARKET_HOT = Number(process.env.MARKET_HOT || 150);
 const MARKET_LIST_LIMIT = Number(process.env.MARKET_LIST_LIMIT || 500);
 // تحديث العملات الظاهرة على الشاشة فقط (الطلب الأصغر في Binance: سعر بلا تفاصيل).
-const WATCH_REFRESH_MS = Number(process.env.WATCH_REFRESH_MS || 6000);
+const WATCH_REFRESH_MS = 10000;
 const WATCH_LIMIT = Number(process.env.WATCH_LIMIT || 80);
 // وتيرة الواجهة: أسعار الظاهر كل 6ث، وقائمة السوق الكاملة كل 90ث.
-const UI_PRICE_MS = Number(process.env.UI_PRICE_MS || 6000);
-const UI_LIST_MS = Number(process.env.UI_LIST_MS || 90000);
+const UI_PRICE_MS = 10000;
+const UI_LIST_MS = 3600000;
 const ALERT_THRESHOLD = Number(process.env.ALERT_THRESHOLD || 5);
 const ALERT_SYMBOLS = (process.env.ALERT_SYMBOLS || 'BTCUSDT,ETHUSDT')
   .split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
@@ -2282,18 +2282,19 @@ app.get('/api/client-config', (req, res) => {
   });
 });
 
-app.get('/api/markets', (req, res) => {
+app.get('/api/markets', async (req, res) => {
   // ?symbols=BTCUSDT,ETHUSDT → أسعار العملات الظاهرة على الشاشة فقط (رد صغير جداً)
   const symsRaw = String(req.query.symbols || '').trim();
   if (symsRaw) {
     const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{5,20}$/.test(x) && markets.get(x)).slice(0, Math.min(WATCH_LIMIT, 150));
     markets.touch(list);
-    res.setHeader('Cache-Control', 'private, max-age=2');
+    try { await markets.refreshSymbols(list); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
+    res.setHeader('Cache-Control', 'private, max-age=0');
     return res.json(markets.getMany(list));
   }
   const q = String(req.query.q || '').trim().toUpperCase();
   let list = markets.getAll();
-  if (q) list = list.filter((t) => t.s.indexOf(q) >= 0);
+  if (q) list = list.filter((t) => t.s.indexOf(q) >= 0).slice(0,200);
   else {
     const lim = Math.min(3000, Math.max(1, Number(req.query.limit) || MARKET_LIST_LIMIT));
     if (list.length > lim) list = list.slice(0, lim);
@@ -2386,9 +2387,12 @@ const VALID_INTERVAL = new Set([
 app.get('/api/ticker', async (req, res) => {
   const symbol = String(req.query.symbol || '').toUpperCase();
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
-  const c = markets.get ? markets.get(symbol) : null;
+  let c = markets.get ? markets.get(symbol) : null;
   if (c) {
-    res.setHeader('Cache-Control', 'private, max-age=3');
+    markets.touch([symbol]);
+    try { await markets.refreshSymbols([symbol]); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
+    c = markets.get(symbol);
+    res.setHeader('Cache-Control', 'private, max-age=0');
     return res.json({ symbol: c.s, lastPrice: c.c, priceChangePercent: c.P, quoteVolume: c.q, highPrice: c.h, lowPrice: c.l });
   }
   try {
@@ -3594,7 +3598,7 @@ function availableBalance(userId, ccy, locked) {
 // finally moved; on cancel the lock simply disappears. Nothing is ever
 // created from nothing. type='tpsl' is a conditional SELL watched by the
 // matching loop and triggered by tp (take-profit) / sl (stop-loss).
-app.post('/api/orders', requireUser, (req, res) => {
+app.post('/api/orders', requireUser, async (req, res) => {
   const b = req.body || {};
   const sym = String(b.sym || '').toUpperCase();
   const base = String(b.base || '').toUpperCase();
@@ -3612,7 +3616,8 @@ app.post('/api/orders', requireUser, (req, res) => {
   if (type === 'tpsl') {
     side = 'sell'; // TP/SL always protects a held base position by selling
     if (!((tp > 0) || (sl > 0))) return res.status(400).json({ error: 'bad_trigger' });
-    const refPx = priceOf(sym) || 0;
+    try { await requireFreshMarketSymbols([sym]); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
+    const refPx = freshPriceOf(sym) || 0;
     if (refPx > 0 && refPx * qty > 1e12) return res.status(400).json({ error: 'too_large' });
   } else {
     if (!(price > 0) || !isFinite(price)) return res.status(400).json({ error: 'bad_price' });
@@ -3677,7 +3682,7 @@ app.post('/api/orders/:id/cancel', requireUser, (req, res) => {
 //     which REJECTS any balance going below zero (money can't be created).
 // The client sends only { sym, base, quote, side, qty }; it does NOT get to
 // pick the price or the fee. Returns the executed fill + authoritative balances.
-app.post('/api/orders/market', requireUser, (req, res) => {
+app.post('/api/orders/market', requireUser, async (req, res) => {
   const b = req.body || {};
   const sym = String(b.sym || '').toUpperCase();
   const base = String(b.base || '').toUpperCase();
@@ -3691,7 +3696,8 @@ app.post('/api/orders/market', requireUser, (req, res) => {
     return res.status(400).json({ error: 'symbol_mismatch' });
   }
   if (!(qty > 0) || !isFinite(qty)) return res.status(400).json({ error: 'bad_qty' });
-  const px = priceOf(sym); // OUR price, not the client's
+  try { await requireFreshMarketSymbols([sym]); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
+  const px = freshPriceOf(sym); // OUR price, not the client's
   if (!(px > 0)) return res.status(503).json({ error: 'no_price' });
   const val = px * qty;
   if (val > 1e12) {
@@ -3739,10 +3745,11 @@ app.post('/api/orders/market', requireUser, (req, res) => {
 //    the opposite leg; the held leg is consumed. Money can never be created
 //    because the hold itself went through store.applyDeltas.
 function matchOrders() {
+  markets.setRequiredSymbols(orders.filter(o=>o.status==='open').map(o=>o.sym));
   let changed = false;
   for (const o of orders) {
     if (o.status !== 'open') continue;
-    const px = priceOf(o.sym);
+    const px = freshPriceOf(o.sym);
     if (!(px > 0)) continue;
     let hit, execPx;
     if (o.type === 'tpsl') {
@@ -3821,6 +3828,10 @@ function matchOrders() {
   if (changed) saveOrders();
 }
 setInterval(matchOrders, 2000);
+setInterval(() => {
+  markets.setRequiredSymbols(orders.filter(o => o.status === 'open').map(o => o.sym));
+  markets.refreshWatch().catch(e => console.warn('[order-price-feed]',e.message));
+}, 10000).unref();
 
 // ---- Wallet: my deposit address + incoming-deposit ledger ----
 // The client credits its local wallet from any new deposits (idempotent by id)
@@ -4007,10 +4018,10 @@ function convertUsdPrice(sym) {
   if (!s) return null;
   if (STABLES.has(s)) return 1;
   // كاش الأسواق يحمل الأزواج كاملة (BTCUSDT)، لذا نبحث عن <العملة>USDT أولاً
-  let p = priceOf(s + 'USDT');
-  if (!(isFinite(p) && p > 0)) p = priceOf(s);
+  let p = freshPriceOf(s + 'USDT');
+  if (!(isFinite(p) && p > 0)) p = freshPriceOf(s);
   if (!(isFinite(p) && p > 0)) {
-    const ref = priceOf('USDT' + s);   // زوج معكوس (نادر)
+    const ref = freshPriceOf('USDT' + s);   // زوج معكوس (نادر)
     if (isFinite(ref) && ref > 0) p = 1 / ref;
   }
   return (isFinite(p) && p > 0) ? p : null;
@@ -4018,10 +4029,11 @@ function convertUsdPrice(sym) {
 function convertFail(res, status, error) { return res.status(status).json({ ok: false, error }); }
 
 // سعر التحويل اللحظي (يستخدمه زر «تحويل» كتقدير مبدئي قبل التأكيد)
-app.get('/api/convert/quote', (req, res) => {
+app.get('/api/convert/quote', async (req, res) => {
   const from = String(req.query.from || '').toUpperCase();
   const to = String(req.query.to || '').toUpperCase();
   if (!CONVERT_SYM.test(from) || !CONVERT_SYM.test(to) || from === to) return convertFail(res, 400, 'bad_pair');
+  try { await requireFreshMarketSymbols([from+'USDT',to+'USDT']); } catch (_) { return convertFail(res,503,'price_unavailable'); }
   const pf = convertUsdPrice(from), pt = convertUsdPrice(to);
   if (!pf || !pt) return convertFail(res, 503, 'price_unavailable');
   const amount = Number(req.query.amount);
@@ -4036,7 +4048,7 @@ app.get('/api/convert/quote', (req, res) => {
   });
 });
 
-app.post('/api/convert', strictLimiter, requireUser, (req, res) => {
+app.post('/api/convert', strictLimiter, requireUser, async (req, res) => {
   const body = req.body || {};
   const from = String(body.from || '').toUpperCase();
   const to = String(body.to || '').toUpperCase();
@@ -4047,6 +4059,7 @@ app.post('/api/convert', strictLimiter, requireUser, (req, res) => {
   // الحساب المجمّد لا يحرّك أي رصيد (نفس قاعدة الإيداع/السحب/التحويل)
   if (req.user && req.user.frozen) return convertFail(res, 403, 'frozen');
 
+  try { await requireFreshMarketSymbols([from+'USDT',to+'USDT']); } catch (_) { return convertFail(res,503,'price_unavailable'); }
   const pf = convertUsdPrice(from), pt = convertUsdPrice(to);
   if (!pf || !pt) return convertFail(res, 503, 'price_unavailable');
 
@@ -4164,7 +4177,7 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
 // amount, so a tampered request can't mint balance out of thin air. This swap
 // stays inside ONE user's own wallet, so no money crosses between accounts.
 const CONVERT_CUR = /^[A-Z0-9]{2,12}$/;
-app.post('/api/wallet/convert', strictLimiter, requireUser, (req, res) => {
+app.post('/api/wallet/convert', strictLimiter, requireUser, async (req, res) => {
   const body = req.body || {};
   const from = String(body.from || '').toUpperCase();
   const to = String(body.to || '').toUpperCase();
@@ -4173,9 +4186,10 @@ app.post('/api/wallet/convert', strictLimiter, requireUser, (req, res) => {
   if (from === to) return res.status(400).json({ error: 'same_currency' });
   if (!(amt > 0) || !isFinite(amt)) return res.status(400).json({ error: 'bad_amount' });
 
+  try { await requireFreshMarketSymbols([from+'USDT',to+'USDT']); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
   // السعر من كاش السيرفر فقط (لا ثقة بأي سعر مُرسَل من المتصفح)
-  const pxFrom = (from === 'USDT') ? 1 : priceOf(from + 'USDT');
-  const pxTo = (to === 'USDT') ? 1 : priceOf(to + 'USDT');
+  const pxFrom = (from === 'USDT') ? 1 : freshPriceOf(from + 'USDT');
+  const pxTo = (to === 'USDT') ? 1 : freshPriceOf(to + 'USDT');
   if (!pxFrom || !pxTo || !isFinite(pxFrom) || !isFinite(pxTo)) {
     return res.status(503).json({ error: 'price_unavailable' });
   }
@@ -5135,6 +5149,19 @@ app.get('/api/admin/orders', requireAdmin, (req, res) => {
 // Values each account's reported balances using OUR live price caches
 // (full market cache first, then the tracked-price cache), so the numbers
 // are live and consistent with what users see on the pages.
+async function requireFreshMarketSymbols(symbols) {
+  const list = [...new Set(symbols)].filter(s => markets.get(s));
+  if (!list.length) return;
+  markets.touch(list);
+  await markets.refreshSymbols(list);
+}
+function freshPriceOf(sym) {
+  const at = markets.freshAt.get(sym) || 0;
+  if (at && Date.now()-at<=30000) return Number(markets.get(sym).c)||null;
+  const p=prices.get(sym);
+  if(p && Date.now()-p.updatedAt<=30000) return Number(p.price)||null;
+  return null;
+}
 function priceOf(sym) {
   const list = markets.getAll() || [];
   const m = list.find((t) => (t.symbol || t.s) === sym);

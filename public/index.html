@@ -1492,10 +1492,22 @@ function updateMarketRows(body,syms){
     }
   }
 }
-function setCat(cat){activeCat=cat;document.querySelectorAll('.mcat').forEach(el=>el.classList.toggle('on',el.dataset.cat===cat));renderMarkets();}
+function setCat(cat){activeCat=cat;document.querySelectorAll('.mcat').forEach(el=>el.classList.toggle('on',el.dataset.cat===cat));renderMarkets();poll();}
+var homePriceBusy=false,homePriceAt={};
 async function poll(){
+  if(document.hidden||homePriceBusy)return;homePriceBusy=true;
   try{
-    const need=new Set(FAMOUS.concat(NEW_LIST).concat(favArr()).concat(Object.keys(wallet).filter(k=>k!=='USDT').map(k=>k+'USDT')));
+    const need=new Set();
+    document.querySelectorAll('#cmpBody tr[data-sym]').forEach(function(el){var r=el.getBoundingClientRect();if(r.bottom>0&&r.top<innerHeight&&el.getClientRects().length)need.add(el.dataset.sym);});
+    // Portfolio valuation is displayed even when the individual asset rows are hidden.
+    Object.keys(wallet).concat(Object.keys(futBal||{})).forEach(function(k){if(k!=='USDT'&&((wallet[k]||0)>0||(futBal[k]||0)>0))need.add(k+'USDT');});
+    if(!window.__homeCatalogLoaded){
+      const cr=await fetch(API_BASE+MARKETS_PATH+'?limit=500');
+      if(cr.ok){const catalog=await cr.json();if(Array.isArray(catalog)){catalog.forEach(function(d){mktMap[d.s]={c:d.c,P:d.P,h:d.h,l:d.l,v:d.q};});window.__homeCatalogLoaded=true;renderMarkets();}}
+      document.querySelectorAll('#cmpBody tr[data-sym]').forEach(function(el){var r=el.getBoundingClientRect();if(r.bottom>0&&r.top<innerHeight)need.add(el.dataset.sym);});
+    }
+    need.forEach(function(sym){if(homePriceAt[sym]&&Date.now()-homePriceAt[sym]<10000)need.delete(sym);});
+    if(!need.size)return;
     /* يُقرأ من سيرفرك (/api/markets) لا من Binance مباشرة — طلب واحد يغطي كل الأزواج */
     /* نطلب فقط رموز ما نعرضه فعلاً (رسمي/جديد/مفضّلة/محفظة) — رد أصغر بكثير */
     const url=API_BASE+MARKETS_PATH+(need.size?('?symbols='+encodeURIComponent([...need].join(','))):'');
@@ -1506,7 +1518,7 @@ async function poll(){
     const list=Array.isArray(raw)?raw:(Array.isArray(raw.data)?raw.data:Object.values(raw));
     const map={};
     list.forEach(d=>{
-      const sym=d.symbol||d.s; if(!sym||!need.has(sym))return;
+      const sym=d.symbol||d.s; if(!sym||!need.has(sym))return;homePriceAt[sym]=Date.now();
       /* رموز الأزواج حروف/أرقام فقط — أي رمز غير مطابق يُتجاوز (يُدرج لاحقاً داخل onclick) */
       if(!/^[A-Z0-9]{2,15}$/.test(String(sym)))return;
       const last=d.lastPrice!=null?d.lastPrice:(d.c!=null?d.c:(d.price!=null?d.price:d.p));
@@ -1521,13 +1533,16 @@ async function poll(){
     if(window.APX&&APX.cfg().enabled){var _at=APX.ticker();mktMap[APX.SYM]={c:_at.lastPrice,P:_at.priceChangePercent,h:_at.highPrice,l:_at.lowPrice,v:_at.quoteVolume};priceMap[APX.SYM]=APX.live();}
     else if(window.APX){delete mktMap[APX.SYM];}
     renderMarkets(); renderBalance();
-  }catch(e){/* تجاهل مؤقت وأعد المحاولة في الدورة القادمة */}
+  }catch(e){/* Retry on next cycle. */}finally{homePriceBusy=false;}
 }
 /* ===== توفير باندويث: توقف كامل عند إخفاء التبويب (15ث أثناء العرض) ===== */
-var POLL_MS=15000,_pollTimer=null;
+var POLL_MS=10000,_pollTimer=null;
 function _startPoll(){if(_pollTimer)return;_pollTimer=setInterval(function(){if(!document.hidden)poll();},POLL_MS);}
 function _stopPoll(){if(_pollTimer){clearInterval(_pollTimer);_pollTimer=null;}}
 renderBalance(); renderMarkets(); poll(); _startPoll();
+var homeScrollTimer;
+window.addEventListener('scroll',function(){clearTimeout(homeScrollTimer);homeScrollTimer=setTimeout(poll,180);},{passive:true});
+document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});
 try{syncFavs();document.addEventListener('visibilitychange',function(){if(!document.hidden)syncFavs();});}catch(e){}
 /* تحديث فوري عند تغيّر سعر APX من لوحة الأدمن */
 if(window.APX&&APX.onChange){APX.onChange(function(){try{poll();}catch(e){}});}

@@ -477,6 +477,10 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 .dt-bot .dtb-row{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);padding:1px 0}
 .dt-bot .dtb-row b{color:var(--txt);font-weight:700}
 .dt-bot .dtb-del{color:var(--red);font-size:11px;background:none;border:0;cursor:pointer;margin-top:4px;padding:0}
+.trade-coin-icon{position:relative;display:inline-flex;width:32px;height:32px;flex:0 0 32px;align-items:center;justify-content:center;border-radius:50%;background:#202832;color:#e0a615;font-size:11px;overflow:hidden}
+.trade-coin-icon img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:1}
+.trade-coin-icon img.loaded{opacity:1}
+.trade-coin-icon:has(img.loaded)>span{visibility:hidden}
 </style>
 <script src="i18n.js"></script>
 </head>
@@ -1030,10 +1034,10 @@ function startFeed(){pollTicker();pollDepth();
   /* توفير باندويث (حد Render 5GB): فترات أطول + توقّف عند إخفاء التبويب.
      كان: عمق 2.5ث، تايمر 5ث، شموع 5ث — صار: 5ث / 10ث / 15ث */
   timers.push(setInterval(function(){if(!document.hidden)pollTicker();},10000));
-  timers.push(setInterval(function(){if(!document.hidden)pollDepth();},5000));
+  timers.push(setInterval(function(){if(!document.hidden)pollDepth();},10000));
   timers.push(setInterval(function(){if(!document.hidden)syncLastCandles();},15000));
   /* عملة APX: تحديث السعر والشمعة كل 3 ثوانٍ (حركة هادئة) */
-  timers.push(setInterval(function(){if(window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());if(typeof syncLastCandles==='function')syncLastCandles();}},3000));
+  timers.push(setInterval(function(){if(!document.hidden&&window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());if(typeof syncLastCandles==='function')syncLastCandles();}},3000));
   /* سجل عمليات APX المباشر (Order History) — تحديث دوري من السيرفر */
   timers.push(setInterval(function(){if(document.hidden)return;if(window.APX&&APX.is(cur.s)&&typeof loadApxOrders==='function')loadApxOrders();},10000));
   /* مراقبة أوامر APX المعلّقة دائماً (حتى وأنت على زوج آخر) */
@@ -1261,7 +1265,7 @@ async function loadKlines(){
   var _apxPending=!!(window.APX&&APX.is(cur.s)&&typeof APX.klinesReady==='function'&&!APX.klinesReady(iv));
   try{let raw;
     if(window.APX&&APX.is(cur.s)){raw=APX.klines(iv,2000);}
-    else{const r=await fetch(API_BASE+'/api/klines?symbol='+cur.s+'&interval='+iv+'&limit=2000',{headers:{'Accept':'application/json'}});
+    else{const r=await fetch(API_BASE+'/api/klines?symbol='+cur.s+'&interval='+iv+'&limit=500',{headers:{'Accept':'application/json'}});
     if(!r.ok)throw 0;raw=await r.json();}
     if(!Array.isArray(raw)||!raw.length)throw 0;
     /* احفظ تكبير المستخدم الحالي قبل إعادة ضبط البيانات حتى لا يرجع الشارت لحجمه */
@@ -1348,6 +1352,36 @@ function obTab(t){document.querySelectorAll('.otb-tab').forEach(x=>x.classList.t
   if($('obBots'))$('obBots').style.display=(t==='bots')?'block':'none';
   if(t==='bal')renderSheetBal();}
 /* الأرصدة داخل شاشة الأمر (نمط بينانس) */
+
+/* Verified logos: no price timers or wallet/order logic changed. */
+var tradingLogoSources = {"AAVE":["https://coin-images.coingecko.com/coins/images/12645/large/aave-token-round.png?1720472354","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/aave.png"],"ADA":["https://coin-images.coingecko.com/coins/images/975/large/cardano.png?1696502090","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/ada.png"],"ALGO":["https://coin-images.coingecko.com/coins/images/4380/large/download.png?1696504978","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/algo.png"],"APT":["https://coin-images.coingecko.com/coins/images/26455/large/Aptos-Network-Profile-Picture_%281%29.png?1788259511","https://assets.coincap.io/assets/icons/apt@2x.png"],"ARB":["https://coin-images.coingecko.com/coins/images/16547/large/arb.jpg?1721358242","https://assets.coincap.io/assets/icons/arb@2x.png"],"ATOM":["https://coin-images.coingecko.com/coins/images/1481/large/cosmos_hub.png?1696502525","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/atom.png"],"AVAX":["https://coin-images.coingecko.com/coins/images/12559/large/Avalanche_Circle_RedWhite_Trans.png?1696512369","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/avax.png"],"AXS":["https://coin-images.coingecko.com/coins/images/13029/large/axie_infinity_logo.png?1696512817","https://assets.coincap.io/assets/icons/axs@2x.png"],"BCH":["https://coin-images.coingecko.com/coins/images/780/large/bitcoin-cash-circle.png?1696501932","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/bch.png"],"BNB":["https://coin-images.coingecko.com/coins/images/825/large/bnb-icon2_2x.png?1696501970","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/bnb.png"],"BTC":["https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png?1696501400","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/btc.png"],"BUSD":["https://assets.coincap.io/assets/icons/busd@2x.png"],"CHZ":["https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/chz.png","https://assets.coincap.io/assets/icons/chz@2x.png"],"CRV":["https://coin-images.coingecko.com/coins/images/12124/large/Curve.png?1696511967","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/crv.png"],"DOGE":["https://coin-images.coingecko.com/coins/images/5/large/dogecoin.png?1696501409","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/doge.png"],"DOT":["https://coin-images.coingecko.com/coins/images/12171/large/polkadot.jpg?1766533446","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/dot.png"],"DYDX":["https://assets.coincap.io/assets/icons/dydx@2x.png"],"EGLD":["https://assets.coincap.io/assets/icons/egld@2x.png"],"ENS":["https://coin-images.coingecko.com/coins/images/19785/large/ENS.jpg?1727872989","https://assets.coincap.io/assets/icons/ens@2x.png"],"ETC":["https://coin-images.coingecko.com/coins/images/453/large/ethereum-classic-logo.png?1696501717","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/etc.png"],"ETH":["https://coin-images.coingecko.com/coins/images/279/large/ethereum.png?1696501628","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/eth.png"],"FDUSD":["https://coin-images.coingecko.com/coins/images/31079/large/FDUSD_icon_black.png?1731097953","https://assets.coincap.io/assets/icons/fdusd@2x.png"],"FIL":["https://coin-images.coingecko.com/coins/images/12817/large/filecoin.png?1696512609","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/fil.png"],"FLOW":["https://assets.coincap.io/assets/icons/flow@2x.png"],"FTM":["https://assets.coincap.io/assets/icons/ftm@2x.png"],"GALA":["https://assets.coincap.io/assets/icons/gala@2x.png"],"GRT":["https://coin-images.coingecko.com/coins/images/13397/large/Graph_Token.png?1696513159","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/grt.png"],"IMX":["https://assets.coincap.io/assets/icons/imx@2x.png"],"INJ":["https://coin-images.coingecko.com/coins/images/12882/large/Other_200x200.png?1738782212","https://assets.coincap.io/assets/icons/inj@2x.png"],"JUP":["https://coin-images.coingecko.com/coins/images/34188/large/jup.png?1704266489","https://assets.coincap.io/assets/icons/jup@2x.png"],"LDO":["https://coin-images.coingecko.com/coins/images/13573/large/Lido_DAO.png?1696513326","https://assets.coincap.io/assets/icons/ldo@2x.png"],"LINK":["https://coin-images.coingecko.com/coins/images/877/large/Chainlink_Logo_500.png?1760023405","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/link.png"],"LTC":["https://coin-images.coingecko.com/coins/images/2/large/litecoin.png?1696501400","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/ltc.png"],"MANA":["https://coin-images.coingecko.com/coins/images/878/large/decentraland-mana.png?1696502010","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/mana.png"],"MATIC":["https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/matic.png","https://assets.coincap.io/assets/icons/matic@2x.png"],"NEAR":["https://coin-images.coingecko.com/coins/images/10365/large/near.jpg?1696510367","https://assets.coincap.io/assets/icons/near@2x.png"],"OP":["https://coin-images.coingecko.com/coins/images/25244/large/Token.png?1774456081","https://assets.coincap.io/assets/icons/op@2x.png"],"ORDI":["https://coin-images.coingecko.com/coins/images/30162/small/ordi.png?1696529082"],"PEPE":["https://coin-images.coingecko.com/coins/images/29850/large/pepe-token.jpeg?1696528776","https://assets.coincap.io/assets/icons/pepe@2x.png"],"POL":["https://coin-images.coingecko.com/coins/images/32440/large/pol.png?1759114181","https://assets.coincap.io/assets/icons/pol@2x.png"],"PYTH":["https://coin-images.coingecko.com/coins/images/31924/large/pyth.png?1701245725","https://assets.coincap.io/assets/icons/pyth@2x.png"],"RENDER":["https://coin-images.coingecko.com/coins/images/11636/large/rndr.png?1696511529","https://assets.coincap.io/assets/icons/render@2x.png"],"RNDR":["https://assets.coincap.io/assets/icons/rndr@2x.png"],"RUNE":["https://coin-images.coingecko.com/coins/images/6595/large/THORChain_RUNE_Token.png?1782452363","https://assets.coincap.io/assets/icons/rune@2x.png"],"SAND":["https://coin-images.coingecko.com/coins/images/12129/large/sandbox_logo.jpg?1696511971","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/sand.png"],"SEI":["https://coin-images.coingecko.com/coins/images/28205/large/SEI_2x.png?1794394439","https://assets.coincap.io/assets/icons/sei@2x.png"],"SHIB":["https://coin-images.coingecko.com/coins/images/11939/large/shiba.png?1696511800","https://assets.coincap.io/assets/icons/shib@2x.png"],"SNX":["https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/snx.png","https://assets.coincap.io/assets/icons/snx@2x.png"],"SOL":["https://coin-images.coingecko.com/coins/images/4128/large/solana.png?1718769756","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/sol.png"],"SUI":["https://coin-images.coingecko.com/coins/images/26375/large/sui-ocean-square.png?1727791290","https://assets.coincap.io/assets/icons/sui@2x.png"],"TIA":["https://coin-images.coingecko.com/coins/images/31967/large/tia.jpg?1696530772","https://assets.coincap.io/assets/icons/tia@2x.png"],"TRX":["https://coin-images.coingecko.com/coins/images/1094/large/photo_2026-04-13_09-59-16.png?1776048311","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/trx.png"],"TUSD":["https://coin-images.coingecko.com/coins/images/3449/large/tusd.png?1696504140","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/tusd.png"],"UNI":["https://coin-images.coingecko.com/coins/images/12504/large/uniswap-logo.png?1720676669","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/uni.png"],"USDC":["https://coin-images.coingecko.com/coins/images/6319/large/USDC.png?1769615602","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/usdc.png"],"USDT":["https://coin-images.coingecko.com/coins/images/325/large/Tether.png?1696501661","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/usdt.png"],"WLD":["https://coin-images.coingecko.com/coins/images/31069/large/worldcoin.jpeg?1696529903","https://assets.coincap.io/assets/icons/wld@2x.png"],"XLM":["https://coin-images.coingecko.com/coins/images/100/large/fmpFRHHQ_400x400.jpg?1735231350","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/xlm.png"],"XRP":["https://coin-images.coingecko.com/coins/images/44/large/xrp-symbol-white-128.png?1696501442","https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/xrp.png"],"APX":["icon.svg"]};
+var tradingLogoGood = Object.create(null);
+var tradingLogoBad = Object.create(null);
+function tradingCoinIcon(raw) {
+  var base=String(raw||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,20);
+  var node=document.createElement('span'); node.className='trade-coin-icon';
+  var letter=document.createElement('span'); letter.textContent=base.slice(0,3)||'?'; node.appendChild(letter);
+  var sources=tradingLogoSources[base] || [];
+  if (!sources.length || tradingLogoBad[base]) return node.outerHTML;
+  var img=document.createElement('img'); img.loading='lazy'; img.decoding='async'; img.alt=base;
+  img.referrerPolicy='no-referrer'; img.dataset.coin=base;
+  img.src=tradingLogoGood[base] || sources[0];
+  node.appendChild(img); return node.outerHTML;
+}
+document.addEventListener('load',function(e){
+  var t=e.target;
+  if(t.tagName!=='IMG'||!t.parentNode||!t.parentNode.classList.contains('trade-coin-icon'))return;
+  t.classList.add('loaded'); tradingLogoGood[t.dataset.coin]=t.getAttribute('src');
+},true);
+document.addEventListener('error',function(e){
+  var t=e.target;
+  if(t.tagName!=='IMG'||!t.parentNode||!t.parentNode.classList.contains('trade-coin-icon'))return;
+  var base=t.dataset.coin, sources=tradingLogoSources[base] || [];
+  var next=sources.indexOf(t.getAttribute('src'))+1;
+  if(next>0 && next<sources.length){t.classList.remove('loaded');t.src=sources[next];return;}
+  delete tradingLogoGood[base];tradingLogoBad[base]=true;t.remove();
+},true);
+
 function renderSheetBal(){
   var el=$('obBal');if(el){
     var items=[];
@@ -1358,7 +1392,7 @@ function renderSheetBal(){
     if(!items.length){el.innerHTML='<div class="xempty">لا يوجد رصيد بعد</div>';}
     else{el.innerHTML=items.map(function(it){
       var dc=it.c==='USDT'?2:6;var lk=lockedOf(it.c);var avail2=it.v-lk;if(avail2<0)avail2=0;
-      return '<div class="obbal"><span class="bc">'+it.c.slice(0,3)+'</span>'+
+      return '<div class="obbal">'+tradingCoinIcon(it.c)+''+
         '<div class="bn"><b>'+it.c+'</b><small>'+coinName(it.c)+'</small></div>'+
         '<div class="ba"><b>'+fmt(it.v,dc)+'</b><small>متاح '+fmt(avail2,dc)+(lk>0?(' · محجوز '+fmt(lk,dc)):'')+'</small></div></div>';
     }).join('');}
@@ -1775,7 +1809,7 @@ function renderDtBal(){
   if(!items.length){el.innerHTML='<div class="hempty">لا يوجد رصيد بعد</div>';return;}
   el.innerHTML=items.map(function(it){
     var dc=it.c==='USDT'?2:6;var avail2=it.v-(it.lk||0);if(avail2<0)avail2=0;
-    return '<div class="brow"><span class="bcoin">'+it.c.slice(0,3)+'</span>'+
+    return '<div class="brow">'+tradingCoinIcon(it.c)+''+
       '<div class="bnm"><b>'+it.c+'</b><small>'+coinName(it.c)+'</small></div>'+
       '<div class="bamt"><b>'+fmt(it.v,dc)+'</b><small>متاح '+fmt(avail2,dc)+(it.lk>0?(' · محجوز '+fmt(it.lk,dc)):'')+'</small></div></div>';
   }).join('');
@@ -1890,7 +1924,7 @@ function renderBal(){
   if(!items.length){el.innerHTML='<div class="hempty">لا يوجد رصيد بعد</div>';return;}
   el.innerHTML=items.map(function(it){
     var dc=it.c==='USDT'?2:6;var avail2=it.v-(it.lk||0);if(avail2<0)avail2=0;
-    return '<div class="brow"><span class="bcoin">'+it.c.slice(0,3)+'</span>'+
+    return '<div class="brow">'+tradingCoinIcon(it.c)+''+
       '<div class="bnm"><b>'+it.c+'</b><small>'+coinName(it.c)+'</small></div>'+
       '<div class="bamt"><b>'+fmt(it.v,dc)+'</b><small>متاح '+fmt(avail2,dc)+(it.lk>0?(' · محجوز '+fmt(it.lk,dc)):'')+'</small></div></div>';
   }).join('');
@@ -2011,7 +2045,34 @@ window.checkAlerts=checkAlerts;
 })();
 /* ===== (1) القائمة المنسدلة للعملات ===== */
 function toggleSymDrop(){var d=$('symDrop');if(!d)return;var open=!d.classList.contains('on');d.classList.toggle('on',open);var ct=document.querySelector('#pairTop .caret');if(ct)ct.textContent=open?'▴':'▾';if(open){buildSymDrop();var s=$('sdSearch');if(s){s.value='';setTimeout(function(){s.focus();},40);}}}
-function refreshSymTicks(list){var arr=Array.isArray(list)?list:SYMBOLS;for(var i=0;i<arr.length;i++){(function(sy){if(!sy)return;if(symTick[sy.s]&&(Date.now()-symTick[sy.s].t)<8000)return;if(window.APX&&APX.is(sy.s)){var _t=APX.ticker();symTick[sy.s]={p:_t.lastPrice,c:_t.priceChangePercent,t:Date.now()};var _o=$('symDrop')&&$('symDrop').classList.contains('on');if(_o)buildSymDrop($('sdSearch')?$('sdSearch').value:'');return;}fetch(API_BASE+'/api/ticker?symbol='+sy.s,{headers:{'Accept':'application/json'}}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(!d)return;var last=parseFloat(d.lastPrice!=null?d.lastPrice:d.c);var chg=parseFloat(d.priceChangePercent!=null?d.priceChangePercent:(d.P||0));symTick[sy.s]={p:last,c:chg,t:Date.now()};var open=$('symDrop')&&$('symDrop').classList.contains('on');if(open)buildSymDrop($('sdSearch')?$('sdSearch').value:'');}).catch(function(){});})(arr[i]);}}
+var symTickBusy=false;
+function tradingVisible(el) {
+  if(!el||document.hidden||!el.getClientRects().length)return false;
+  var r=el.getBoundingClientRect();
+  if(r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth)return false;
+  var p=el.parentElement;
+  while(p){var st=getComputedStyle(p);if(/auto|scroll|hidden/.test(st.overflowY)){var pr=p.getBoundingClientRect();if(r.bottom<=pr.top||r.top>=pr.bottom)return false;}p=p.parentElement;}
+  return true;
+}
+async function refreshSymTicks(){
+  if(document.hidden||symTickBusy)return;
+  var drop=$('symDrop');if(!drop||!drop.classList.contains('on'))return;
+  var visible=[].filter.call(drop.querySelectorAll('.sd-item[data-symbol]'),tradingVisible);
+  var need=visible.map(el=>el.dataset.symbol).filter(s=>!(window.APX&&APX.is(s))&&(!symTick[s]||Date.now()-symTick[s].t>=10000));
+  if(!need.length)return;
+  symTickBusy=true;
+  try {
+    var r=await fetch(API_BASE+'/api/markets?symbols='+encodeURIComponent(need.join(',')));
+    if(!r.ok)return;var arr=await r.json();if(!Array.isArray(arr))return;
+    arr.forEach(function(d){symTick[d.s]={p:Number(d.c),c:Number(d.P)||0,t:Date.now()};});
+    // Update numbers in place; never rebuild the list on each response.
+    visible.forEach(function(el){var t=symTick[el.dataset.symbol];if(!t)return;el.querySelector('.sd-px').textContent=fmt(t.p,pdec(t.p));var cg=el.querySelector('.sd-cg');cg.textContent=(t.c>=0?'+':'')+t.c.toFixed(2)+'%';cg.classList.toggle('up',t.c>=0);cg.classList.toggle('down',t.c<0);});
+  }catch(_){}finally{symTickBusy=false;}
+}
+setInterval(refreshSymTicks,10000);
+var symScrollTimer;
+document.addEventListener('scroll',function(e){if(e.target&&e.target.closest&&e.target.closest('#symDrop')){clearTimeout(symScrollTimer);symScrollTimer=setTimeout(refreshSymTicks,180);}},true);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)refreshSymTicks();});
 function buildSymDrop(flt){flt=(flt||'').trim().toUpperCase();
   // ترتيب البحث: العملات التي تبدأ بالحرف/النص أولاً (أول حرف) ثم المطابقات الجزئية
   var all=SYMBOLS.map(function(x,i){return {x:x,i:i};});
@@ -2024,9 +2085,9 @@ function buildSymDrop(flt){flt=(flt||'').trim().toUpperCase();
       else if(b.indexOf(flt)>=0||nm.indexOf(flt)>=0||o.x.s.indexOf(flt)>=0){contains.push(o);}});
     rows=starts.concat(contains);
   }
-  refreshSymTicks(rows.slice(0,40).map(function(o){return o.x;}));
+  setTimeout(refreshSymTicks,0);
   var html=rows.map(function(o){var x=o.x,i=o.i;var t=symTick[x.s];var px=t?fmt(t.p,pdec(t.p)):'--';var cg=t?((t.c>=0?'+':'')+t.c.toFixed(2)+'%'):'--';var cls=t?(t.c>=0?'up':'down'):'';var fav='';try{fav=isFav(x.s)?'★':'☆';}catch(e){fav='☆';}
-    return '<div class="sd-item'+(x.s===cur.s?' on':'')+'" onclick="chooseSym('+i+')"><span class="sd-fav">'+fav+'</span><span class="sd-nm"><b>'+x.b+'</b><small>/'+(x.q||splitSym(x.s).quote)+'</small><em>'+coinName(x.b)+'</em></span><span class="sd-px">'+px+'</span><span class="sd-cg '+cls+'">'+cg+'</span></div>';}).join('');
+    return '<div class="sd-item'+(x.s===cur.s?' on':'')+'" data-symbol="'+x.s+'" onclick="chooseSym('+i+')">'+tradingCoinIcon(x.b)+'<span class="sd-fav">'+fav+'</span><span class="sd-nm"><b>'+x.b+'</b><small>/'+(x.q||splitSym(x.s).quote)+'</small><em>'+coinName(x.b)+'</em></span><span class="sd-px">'+px+'</span><span class="sd-cg '+cls+'">'+cg+'</span></div>';}).join('');
   var lst=$('sdList');if(lst)lst.innerHTML=html||'<div class="sd-empty">لا توجد نتائج</div>';}
 function chooseSym(i){applySymByIndex(i);toggleSymDrop();}
 
@@ -2336,7 +2397,7 @@ async function loadCoinInfo(){var sym=cur.s;var ld=$('infoLoad'),body=$('infoBod
   }catch(e){if(cur.s!==sym)return;if(ld){ld.style.display='';ld.textContent=(e==='unsupported_symbol')?'معلومات هذه العملة غير متوفرة حالياً.':'تعذّر جلب المعلومات، حاول لاحقاً.';}}}
 function renderInfo(d){var body=$('infoBody');if(!body)return;var q=quoteCcy();
   var chg=+d.change24h||0;var chgCls=chg>=0?'up':'down';
-  var icon=d.image?('<img src="'+d.image+'" alt="">'):String(d.symbol||cur.b||'?').slice(0,3);
+  var icon=tradingCoinIcon(cur.b);
   var rows=[];
   rows.push(['الترتيب السوقي', d.rank?('#'+d.rank):'--']);
   rows.push(['القيمة السوقية', d.marketCap?('$'+fmtBig(d.marketCap)):'--']);

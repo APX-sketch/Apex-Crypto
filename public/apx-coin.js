@@ -10,6 +10,8 @@
   var DEF={price:1.00, chg:0.00, vol:1850000, supply:100000000, enabled:true};
   var API=(window.API_BASE||'');
   var serverOk=false;      // هل مخزن السيرفر متاح؟
+  var _pricePending=null,_priceAt=0,_holdPending=null,_holdAt=0,_holdToken='';
+  var PRICE_MS=10000,HOLD_MS=30000;
   var _hist=null;          // تاريخ السعر من السيرفر
 
   function _email(){try{var s=JSON.parse(localStorage.getItem('skygo_session')||'{}');return String(s.email||'guest').toLowerCase();}catch(e){return 'guest';}}
@@ -39,10 +41,16 @@
 
   /* ---- مزامنة مع السيرفر ---- */
   function pull(){
-    return fetch(API+'/api/apx',{headers:{'Accept':'application/json'}})
+    if(document.hidden)return Promise.resolve(cfg());
+    if(_pricePending)return _pricePending;
+    if(_priceAt&&Date.now()-_priceAt<PRICE_MS)return Promise.resolve(cfg());
+    _priceAt=Date.now();
+    _pricePending=fetch(API+'/api/apx',{headers:{'Accept':'application/json'}})
       .then(function(r){if(!r.ok)throw 0;return r.json();})
       .then(function(d){serverOk=true;var c=_norm(d);var old=localStorage.getItem(KEY);var nw=JSON.stringify(c);if(old!==nw)_writeLocal(c);return c;})
-      .catch(function(){serverOk=false;return cfg();});
+      .catch(function(){serverOk=false;return cfg();})
+      .then(function(c){_pricePending=null;return c;});
+    return _pricePending;
   }
   /* حفظ رسمي على السيرفر (يستخدمه الأدمن مع التوكن) */
   function saveRemote(patch,token){
@@ -83,11 +91,22 @@
   var _hold=(function(){var v=parseFloat(localStorage.getItem(hkey()));return isFinite(v)&&v>0?v:0;})();
   function _setHoldCache(v){_hold=(+v>0?+v:0);try{localStorage.setItem(hkey(),String(_hold));}catch(e){}}
   function _pullHold(){
-    var tk=_token(); if(!tk)return Promise.resolve(_hold);
-    return fetch(API+'/api/apx/holding',{headers:{'Authorization':'Bearer '+tk,'Accept':'application/json'}})
+    var tk=_token();
+    if(!tk){_holdToken='';_holdAt=0;_hold=0;return Promise.resolve(0);}
+    if(tk!==_holdToken){
+      _holdToken=tk;_holdAt=0;_holdPending=null;
+      var saved=parseFloat(localStorage.getItem(hkey()));_hold=isFinite(saved)&&saved>0?saved:0;
+    }
+    if(document.hidden)return Promise.resolve(_hold);
+    if(_holdPending)return _holdPending;
+    if(_holdAt&&Date.now()-_holdAt<HOLD_MS)return Promise.resolve(_hold);
+    _holdAt=Date.now();
+    var request=fetch(API+'/api/apx/holding',{headers:{'Authorization':'Bearer '+tk,'Accept':'application/json'}})
       .then(function(r){return r.ok?r.json():null;})
-      .then(function(d){if(d&&isFinite(+d.qty))_setHoldCache(+d.qty);return _hold;})
-      .catch(function(){return _hold;});
+      .then(function(d){if(_token()===tk&&d&&isFinite(+d.qty))_setHoldCache(+d.qty);return _hold;})
+      .catch(function(){return _hold;})
+      .then(function(v){if(_holdPending===request)_holdPending=null;return v;});
+    _holdPending=request;return request;
   }
   function hold(){return _hold>0?_hold:0;}
   /* تحديث محلي فوري (تفاؤلي)؛ السيرفر هو المرجع ويوازن عبر الصفقات/السحب */
@@ -109,9 +128,11 @@
     var ent=_klCache[interval]||(_klCache[interval]={bars:null,t:0,pending:false});
     var now=Date.now();
     if(ent.pending)return;
-    if(ent.bars&&(now-ent.t)<900)return;
+    if(document.hidden)return;
+    if(ent.requestAt&&(now-ent.requestAt)<PRICE_MS)return;
+    ent.requestAt=now;
     ent.pending=true;
-    fetch(API+'/api/apx/klines?interval='+interval+'&limit=2000',{headers:{'Accept':'application/json'}})
+    fetch(API+'/api/apx/klines?interval='+interval+'&limit=500',{headers:{'Accept':'application/json'}})
       .then(function(r){return r.ok?r.json():null;})
       .then(function(a){if(Array.isArray(a)&&a.length){ent.bars=a;ent.t=Date.now();}})
       .catch(function(){})
@@ -174,7 +195,7 @@
     var tk=_token();
     return fetch(API+'/api/apx/trade',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tk},body:JSON.stringify({side:side,qty:qty,value:value})})
       .then(function(r){return r.ok?r.json():null;})
-      .then(function(res){if(res){if(res.config)_writeLocal(_norm(res.config));if(isFinite(+res.holding))_setHoldCache(+res.holding);}return res;})
+      .then(function(res){if(res){if(res.config)_writeLocal(_norm(res.config));if(isFinite(+res.holding)){_setHoldCache(+res.holding);_holdAt=Date.now();}}return res;})
       .catch(function(){return null;});
   }
 
@@ -187,9 +208,29 @@
     onChange:onChange, serverReady:function(){return serverOk;}
   };
 
-  /* مزامنة أولية + سعر حيّ من السيرفر كل ثانية (نفس القيمة لكل الحسابات) + رصيد المستخدم */
-  pull();
-  _pullHold();
-  setInterval(pull, 3000);
-  setInterval(_pullHold, 4000);
+  // Initial bootstrap config is needed once to determine whether APX is enabled.
+  function visible(el){
+    if(!el||!el.getClientRects().length)return false;
+    var r=el.getBoundingClientRect();if(r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth)return false;
+    var p=el.parentElement;
+    while(p){var st=getComputedStyle(p);if(/auto|scroll|hidden/.test(st.overflowY)){var pr=p.getBoundingClientRect();if(r.bottom<=pr.top||r.top>=pr.bottom)return false;}p=p.parentElement;}
+    return true;
+  }
+  function priceNeeded(){
+    if(document.hidden)return false;
+    var rows=document.querySelectorAll('[data-sym="APXUSDT"],[data-symbol="APXUSDT"]');
+    for(var i=0;i<rows.length;i++)if(visible(rows[i]))return true;
+    var pair=document.getElementById('pairName');
+    if(pair&&visible(pair)&&/APX/i.test(pair.textContent))return true;
+    // APX holdings contribute to a displayed portfolio total even if its row is hidden.
+    if(hold()>0){var ids=['balAmt','balUsd','totalUsd'];for(var j=0;j<ids.length;j++)if(visible(document.getElementById(ids[j])))return true;}
+    // Admin configuration pages need updates even without a market row.
+    return /(?:^|\/)admin\.html$/i.test(location.pathname);
+  }
+  function tick(){if(priceNeeded())pull();if(!document.hidden)_pullHold();}
+  pull();_pullHold();
+  setInterval(tick,PRICE_MS);
+  var scrollTimer;
+  document.addEventListener('scroll',function(){clearTimeout(scrollTimer);scrollTimer=setTimeout(function(){if(priceNeeded())pull();},180);},true);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
 })();
