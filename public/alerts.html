@@ -105,13 +105,14 @@ input{font-size:16px}
 <script>
 //J
 const $=id=>document.getElementById(id);
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];});}
 const fmt=(n,d=2)=>Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 function toast(m,t){var e=$('toast');e.textContent=m;e.className='toast show '+(t||'');setTimeout(function(){e.className='toast '+(t||'');},2600);}
 function icoUrl(b){return 'https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@1a63530be6e374711a8554f31b17e4cb92c25fa5/128/color/'+String(b).toLowerCase()+'.png';}
 function pdec(p){return p>=1000?2:p>=1?2:p>=0.1?4:6;}
 const CATALOG=['BTC','ETH','BNB','SOL','XRP','ADA','DOGE','TRX','LTC','AVAX'];
 function loadWallet(){try{return JSON.parse(localStorage.getItem('skygo_wallet')||'{}');}catch(e){return {};}}
-function loadAlerts(){try{return JSON.parse(localStorage.getItem('skygo_alerts')||'[]');}catch(e){return [];}}
+function loadAlerts(){try{var a=JSON.parse(localStorage.getItem('skygo_alerts')||'[]');if(!Array.isArray(a))return [];return a.filter(function(x){return x&&/^[A-Z0-9]{2,12}$/.test(String(x.coin||''))&&isFinite(+x.target)&&+x.target>0;}).map(function(x){return {id:String(x.id||''),coin:String(x.coin),cond:(x.cond==='below'?'below':'above'),target:+x.target,active:!!x.active,created:+x.created||0,triggered:+x.triggered||0,triggerPrice:+x.triggerPrice||0};});}catch(e){return [];}}
 function saveAlerts(a){localStorage.setItem('skygo_alerts',JSON.stringify(a));}
 function coinList(){var set={};CATALOG.forEach(function(b){set[b]=1;});var w=loadWallet();Object.keys(w).forEach(function(k){if(k!=='USDT'&&(w[k]||0)>0)set[k]=1;});if(sel&&sel!=='USDT')set[sel]=1;return Object.keys(set);}
 var priceMap={}, sel=coinList()[0]||'BTC', cond='above';
@@ -120,8 +121,9 @@ if(_pc){_pc=_pc.toUpperCase().replace(/[^A-Z0-9]/g,'');if(_pc&&_pc!=='USDT')sel=
 function priceOf(b){return priceMap[b+'USDT']||0;}
 function renderCoins(){
   $('coins').innerHTML=coinList().map(function(b){
-    return '<div class="chip'+(b===sel?' sel':'')+'" onclick="pick(\''+b+'\')">'+
-      '<img src="'+icoUrl(b)+'" onerror="this.style.display=\'none\'">'+b+'</div>';
+    var sb=esc(b);
+    return '<div class="chip'+(b===sel?' sel':'')+'" data-coin="'+sb+'" onclick="pick(this.getAttribute(\'data-coin\'))">'+
+      '<img src="'+esc(icoUrl(b))+'" onerror="this.style.display=\'none\'" alt="">'+sb+'</div>';
   }).join('');
 }
 function pick(b){sel=b;renderCoins();updCur();$('target').value='';onT();}
@@ -148,9 +150,9 @@ function renderList(){
     var now=p?('الآن: $'+fmt(p,pdec(p))):'';
     return '<div class="alert'+(x.active?'':' tr')+'">'+
       '<div class="ic"><img src="'+icoUrl(x.coin)+'" onerror="this.style.display=\'none\'"></div>'+
-      '<div class="mid"><div class="t">'+x.coin+' <span class="ar '+(up?'up':'dn')+'">'+(up?'▲ ≥':'▼ ≤')+' $'+fmt(x.target,pdec(x.target))+'</span></div>'+
-      '<div class="s">'+now+'</div></div>'+stat+
-      '<button class="del" onclick="delAlert(\''+x.id+'\')"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button></div>';
+      '<div class="mid"><div class="t">'+esc(x.coin)+' <span class="ar '+(up?'up':'dn')+'">'+(up?'▲ ≥':'▼ ≤')+' $'+fmt(x.target,pdec(x.target))+'</span></div>'+
+      '<div class="s">'+esc(now)+'</div></div>'+stat+
+      '<button class="del" data-id="'+esc(x.id)+'" onclick="delAlert(this.getAttribute(\'data-id\'))"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg></button></div>';
   }).join('');
 }
 function askPerm(){if('Notification' in window){Notification.requestPermission().then(function(p){$('permBox').style.display='none';if(p==='granted')toast('تم تفعيل الإشعارات','ok');});}if(window.ApexAlerts)ApexAlerts.testSound&&ApexAlerts.beep;}
@@ -175,6 +177,14 @@ function checkAlerts(){
   return changed;
 }
 async function fetchBatch(syms){
+  /* أولاً سيرفر المنصّة (لا نكشف IP المستخدم لمصادر خارجية) ثم مصدر عام كخطة بديلة */
+  try{
+    var pr=await fetch('/api/prices',{headers:{'Accept':'application/json'}});
+    if(pr.ok){var jd=await pr.json(),arr2=Array.isArray(jd)?jd:(jd.data||[]),hit=0;
+      arr2.forEach(function(d){var s=String((d&&d.symbol)||'').toUpperCase();var p=parseFloat(d&&d.price);if(p>0){priceMap[s]=p;if(syms.indexOf(s)>=0)hit++;}});
+      if(hit)return;
+    }
+  }catch(e){}
   try{
     var r=await fetch('https://api.binance.com/api/v3/ticker/price?symbols='+encodeURIComponent(JSON.stringify(syms)));
     if(!r.ok)throw 0;var arr=await r.json();if(!Array.isArray(arr))throw 0;

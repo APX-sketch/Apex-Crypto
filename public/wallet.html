@@ -1086,7 +1086,14 @@ function showRecDetail(id){
 function closeRecDetail(){$('recDetail').classList.remove('show');}
 window.showRecDetail=showRecDetail;window.closeRecDetail=closeRecDetail;
 /* ===== تصدير السجل (CSV) ===== */
-function csvCell(v){v=String(v==null?'':v);if(/[",\n]/.test(v))v='"'+v.replace(/"/g,'""')+'"';return v;}
+function csvCell(v){
+  v=String(v==null?'':v);
+  /* حماية من حقن الصيغ: أي خلية تبدأ بـ = + - @ أو tab/CR تُفتح كصيغة في Excel
+     (ملاحظة/اسم طرف آخر يكتبه مستخدم → ينفّذ أمراً على جهاز من يفتح الملف). */
+  if(/^[=+\-@\t\r]/.test(v))v="'"+v;
+  if(/[",\n]/.test(v))v='"'+v.replace(/"/g,'""')+'"';
+  return v;
+}
 function exportRecords(){
   var rows=REC_DATA.filter(recMatch);
   if(!rows.length){toast('لا توجد سجلات للتصدير');return;}

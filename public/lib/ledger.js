@@ -20,7 +20,7 @@ function dbConfig() {
   return {
     host: process.env.DB_HOST, port: process.env.DB_PORT,
     user: process.env.DB_USER, password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME, ssl: { rejectUnauthorized: false },
+    database: process.env.DB_NAME, ssl: { rejectUnauthorized: true },
     connectionLimit: 4,
   };
 }
@@ -63,6 +63,7 @@ async function ensure() {
       return true;
     } catch (e) {
       console.warn('[ledger] تعذّر تجهيز الجداول:', e.message);
+      setTimeout(() => { _initPromise = null; }, 0);
       return false;
     }
   })();
@@ -74,26 +75,30 @@ async function ensure() {
  * @returns {Promise<boolean>} نجاح الكتابة
  */
 async function record(userId, currency, amount, kind, ref, note) {
+  let conn;
   try {
-    const p = getPool();
-    const cur = String(currency || '').toUpperCase().slice(0, 16);
+    const uid = String(userId || '');
+    const cur = String(currency || '').toUpperCase();
     const amt = Number(amount);
-    if (!userId || !cur || !isFinite(amt) || amt === 0) return false;
-    await p.query(
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(uid) || !/^[A-Z0-9]{2,16}$/.test(cur) ||
+        !Number.isFinite(amt) || amt === 0 || Math.abs(amt) > 1e15) return false;
+    conn = await getPool().getConnection();
+    await conn.beginTransaction();
+    await conn.query(
       'INSERT INTO wx_ledger (user_id, currency, amount, kind, ref, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [String(userId).slice(0, 64), cur, amt, String(kind || 'op').slice(0, 32),
-       ref == null ? null : String(ref).slice(0, 191),
-       note == null ? null : String(note).slice(0, 255), Date.now()]);
-    // حدّث الرصيد المجمّع بنفس الطلب (ذرّي على مستوى الصف)
-    await p.query(
+      [uid, cur, amt, String(kind || 'op').slice(0,32), ref == null ? null : String(ref).slice(0,191),
+        note == null ? null : String(note).slice(0,255), Date.now()]);
+    await conn.query(
       'INSERT INTO wx_balances (user_id, currency, balance, updated_at) VALUES (?, ?, ?, ?) ' +
       'ON DUPLICATE KEY UPDATE balance = balance + VALUES(balance), updated_at = VALUES(updated_at)',
-      [String(userId).slice(0, 64), cur, amt, Date.now()]);
+      [uid, cur, amt, Date.now()]);
+    await conn.commit();
     return true;
   } catch (e) {
+    if (conn) { try { await conn.rollback(); } catch (_) {} }
     console.warn('[ledger] تعذّر تسجيل الحركة:', e.message);
     return false;
-  }
+  } finally { if (conn) conn.release(); }
 }
 
 /** كل أرصدة المستخدم من الجدول المجمّع. */
@@ -132,25 +137,27 @@ async function allBalances() {
  * يُستخدم كإصلاح أو استعادة كاملة عند الحاجة.
  */
 async function rebuildFromLedger() {
+  // This flag is an operator acknowledgement, not an automatic pause of the service.
+  if (process.env.LEDGER_MAINTENANCE !== '1') return { ok: false, error: 'maintenance_required' };
+  let conn;
   try {
-    const p = getPool();
-    const [rows] = await p.query(
-      'SELECT user_id, currency, SUM(amount) AS bal FROM wx_ledger GROUP BY user_id, currency HAVING SUM(amount) > 0');
-    if (!rows || !rows.length) return { ok: true, rows: 0 };
-    const vals = rows.map((r) => [String(r.user_id), String(r.currency), Number(r.bal) || 0, Date.now()]);
-    const p2 = getPool();
-    for (let i = 0; i < vals.length; i += 200) {
-      const chunk = vals.slice(i, i + 200);
-      await p2.query(
-        'INSERT INTO wx_balances (user_id, currency, balance, updated_at) VALUES ? ' +
-        'ON DUPLICATE KEY UPDATE balance = VALUES(balance), updated_at = VALUES(updated_at)',
-        [chunk]);
+    conn = await getPool().getConnection();
+    await conn.beginTransaction();
+    const [[count]] = await conn.query('SELECT COUNT(*) AS n FROM wx_ledger');
+    if (!count || Number(count.n) === 0) {
+      await conn.rollback();
+      return { ok: false, error: 'empty_ledger_requires_manual_review' };
     }
-    return { ok: true, rows: vals.length };
+    await conn.query('DELETE FROM wx_balances');
+    const [result] = await conn.query(
+      'INSERT INTO wx_balances (user_id, currency, balance, updated_at) ' +
+      'SELECT user_id, currency, SUM(amount), ? FROM wx_ledger GROUP BY user_id, currency', [Date.now()]);
+    await conn.commit();
+    return { ok: true, rows: Number(result.affectedRows) || 0 };
   } catch (e) {
-    console.warn('[ledger] تعذّر إعادة البناء:', e.message);
-    return { ok: false, error: e.message };
-  }
+    if (conn) { try { await conn.rollback(); } catch (_) {} }
+    return { ok: false, error: 'rebuild_failed' };
+  } finally { if (conn) conn.release(); }
 }
 
 /** آخر N حركة (للتدقيق). */

@@ -676,7 +676,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
     <div class="mkt-tabs">
       <div class="mkt-tab on" data-mk="book" onclick="pickMkt('book')">قائمة الطلب</div>
       <div class="mkt-tab" data-mk="depth" onclick="pickMkt('depth')">مخطط الطلبات</div>
-      <div class="mkt-tab" data-mk="trades" onclick="pickMkt('trades')">التداولات</div>
+      <div class="mkt-tab" data-mk="trades" onclick="pickMkt('trades')">تنفيذاتي</div>
       <div class="mkt-tab" data-mk="grid" onclick="pickMkt('grid')">الشبكة</div>
     </div>
     <div id="mkBook"></div>
@@ -1031,7 +1031,6 @@ function startFeed(){pollTicker();pollDepth();
      كان: عمق 2.5ث، تايمر 5ث، شموع 5ث — صار: 5ث / 10ث / 15ث */
   timers.push(setInterval(function(){if(!document.hidden)pollTicker();},10000));
   timers.push(setInterval(function(){if(!document.hidden)pollDepth();},5000));
-  timers.push(setInterval(function(){if(!document.hidden)pushTape();},3000));
   timers.push(setInterval(function(){if(!document.hidden)syncLastCandles();},15000));
   /* عملة APX: تحديث السعر والشمعة كل 3 ثوانٍ (حركة هادئة) */
   timers.push(setInterval(function(){if(window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());if(typeof syncLastCandles==='function')syncLastCandles();}},3000));
@@ -1096,11 +1095,8 @@ function fillPrice(p){if(otype==='limit'){$('inPrice').value=p;recalc('price');}
 
 /* ===== السجل العام (شريط التداولات الحي) ===== */
 function pushTape(){
-  if(!mark)return;const dd=pdec(mark);
-  const isBuy=Math.random()>0.5;
-  const px=mark*(1+(Math.random()-0.5)*0.0006);
-  const qty=+(Math.random()*(cur.s==='BTCUSDT'?0.35:cur.s==='ETHUSDT'?4:120)).toFixed(qdec());
-  addTape({p:px,q:qty,buy:isBuy,t:Date.now(),mine:false});
+  /* أُوقف توليد "تداولات" عشوائية: أي رقم يُعرض هنا يجب أن يكون تنفيذاً حقيقياً مسجّلاً على السيرفر. */
+  return;
 }
 function addTape(x){
   tape.unshift(x);if(tape.length>40)tape.pop();renderTape();
@@ -2280,7 +2276,7 @@ function renderMkDepth(){var el=$('mkDepth');if(!el)return;if(!lastBook||!lastBo
   var aPoly=X(aa[0].p)+','+(H-pad)+' '+aPts.join(' ')+' '+X(aa[aa.length-1].p)+','+(H-pad);
   var midX=X(mark);
   el.innerHTML='<div class="dpchart"><svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none"><defs><linearGradient id="gBid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0ecb81" stop-opacity=".45"/><stop offset="1" stop-color="#0ecb81" stop-opacity="0"/></linearGradient><linearGradient id="gAsk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6465d" stop-opacity=".45"/><stop offset="1" stop-color="#f6465d" stop-opacity="0"/></linearGradient></defs><polygon points="'+bPoly+'" fill="url(#gBid)" stroke="#0ecb81" stroke-width="1.6"/><polygon points="'+aPoly+'" fill="url(#gAsk)" stroke="#f6465d" stroke-width="1.6"/><line x1="'+midX+'" y1="'+pad+'" x2="'+midX+'" y2="'+(H-pad)+'" stroke="#8a94a3" stroke-width="1" stroke-dasharray="3 3"/></svg><div class="dp-axis"><span class="up">'+fmt(loP,dd)+'</span><span class="mid">'+fmt(mark,dd)+'</span><span class="down">'+fmt(hiP,dd)+'</span></div></div>';}
-function renderMkTrades(){var el=$('mkTrades');if(!el)return;if(!tape.length){el.innerHTML='<div class="mk-empty">لا توجد تداولات بعد</div>';return;}
+function renderMkTrades(){var el=$('mkTrades');if(!el)return;if(!tape.length){el.innerHTML='<div class="mk-empty">لا تنفيذات لك بعد — أي تنفيذ يظهر هنا بعد تسويته على السيرفر</div>';return;}
   var dd=pdec(mark);el.innerHTML='<div class="tr-head"><span>السعر('+quoteCcy()+')</span><span>الكمية('+cur.b+')</span><span>الوقت</span></div>'+tape.slice(0,30).map(function(x){return '<div class="tr-row"><span class="'+(x.buy?'up':'down')+'">'+fmt(x.p,dd)+'</span><span>'+fmt(x.q,qdec())+'</span><span class="tr-t">'+timeStr(x.t)+'</span></div>';}).join('');}
 /* ===== (5) التداول بالشبكة (Grid) — محلي عبر localStorage ===== */
 function gridKey(){return 'apex_grids_'+_uid(TSESS.email);}

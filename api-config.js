@@ -49,21 +49,17 @@
 
   // ===== أدوات الروابط =====
   function urlOf(input){ return (typeof input === 'string') ? input : (input && input.url) || ''; }
-  function isApp(u){
-    if (!u) return false;
-    if (/^https?:\/\//i.test(u)){
-      for (var i=0;i<KNOWN.length;i++){ if (u.indexOf(KNOWN[i]) === 0) return true; }
-      return false;                    // رابط خارجي → لا يُمَسّ
-    }
-    return u.charAt(0) === '/';        // مسار نسبي من جذر الموقع
+  function appURL(u){
+    try {
+      var parsed = new URL(u, HERE);
+      return KNOWN.indexOf(parsed.origin) >= 0 ? parsed : null;
+    } catch(e){ return null; }
   }
-  // أعد بناء الرابط على خادم معيّن.
+  function isApp(u){ return !!appURL(u); }
   function rebuild(b, u){
-    if (/^https?:\/\//i.test(u)){
-      for (var i=0;i<KNOWN.length;i++){ if (u.indexOf(KNOWN[i]) === 0) return b + u.slice(KNOWN[i].length); }
-      return u;
-    }
-    return (b === HERE) ? u : (b + u);  // نفس الأصل → اتركه نسبياً (بلا CORS)
+    var parsed = appURL(u);
+    if (!parsed) return u;
+    return b + parsed.pathname + parsed.search + parsed.hash;
   }
   function retriable(res){ return res && (res.status === 502 || res.status === 503 || res.status === 504); }
   function doFetch(b, input, init){
@@ -77,6 +73,10 @@
     window.fetch = function(input, init){
       var u = urlOf(input);
       if (!isApp(u)) return _fetch(input, init);         // خارجي → مرّره
+      var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      // Network ambiguity is not permission to execute a withdrawal/trade twice.
+      if (method !== 'GET' && method !== 'HEAD') return doFetch(base, input, init);
+      if (PRIMARY === BACKUP) return doFetch(base, input, init);
       return doFetch(base, input, init).then(function(res){
         if (!retriable(res)) return res;
         return tryOther(input, init, res);
@@ -102,7 +102,8 @@
         var s = String(url);
         for (var i=0;i<KNOWN.length;i++){
           var k = wsHost(KNOWN[i]);
-          if (s.indexOf(k) === 0){ s = wsHost(base) + s.slice(k.length); break; }
+          var parsed = new URL(s);
+          if (parsed.origin === k){ s = wsHost(base) + parsed.pathname + parsed.search + parsed.hash; break; }
         }
         url = s;
       }catch(e){}

@@ -6,6 +6,7 @@ const db = mysql.createConnection({
     user: process.env.DB_USER || 'avnadmin',
     password: process.env.DB_PASSWORD || 'كلمة_مرور_Aiven',
     database: process.env.DB_NAME || 'defaultdb',
+    ssl: { rejectUnauthorized: true },
     port: process.env.DB_PORT || 13247 // استبدل برقم البورت الخاص بـ Aiven
 });
 

@@ -98,7 +98,8 @@ function t(k,fb){try{var v=window.APEX_I18N&&window.APEX_I18N.t(k);return (v&&v!
 function toast(m){var el=$('toast');el.textContent=m;el.className='toast show';setTimeout(function(){el.className='toast';},2600);}
 $('idFile').addEventListener('change',function(e){
   var f=e.target.files&&e.target.files[0];if(!f)return;
-  if(f.size>2*1024*1024){toast(t('idHint','الصورة كبيرة جداً (الحد 2MB)'));return;}
+  if(!/^image\/(png|jpe?g|webp)$/.test(f.type||'')){toast(t('idHint','صيغة الصورة غير مدعومة (JPG/PNG/WEBP)'));e.target.value='';return;}
+  if(f.size>2*1024*1024){toast(t('idHint','الصورة كبيرة جداً (الحد 2MB)'));e.target.value='';return;}
   var rd=new FileReader();
   rd.onload=function(){imgData=rd.result;$('prevImg').src=imgData;$('prev').style.display='block';$('submitBtn').disabled=false;};
   rd.readAsDataURL(f);
@@ -111,6 +112,7 @@ async function submitReverify(){
     var r=await fetch('/api/auth/reverify',{method:'POST',
       headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},
       body:JSON.stringify({idDocType:$('idType').value,idImage:imgData})});
+    if(r.status===401){location.replace('login.html?next=verify.html');return;}
     var d=await r.json().catch(function(){return{};});
     if(r.ok&&d.ok){
       localStorage.setItem('apex_kyc_status','pending');

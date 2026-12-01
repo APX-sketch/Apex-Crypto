@@ -61,6 +61,10 @@ async function load() {
     try {
         await loadPrices();
         const res = await fetch('/api/wallet/me', { headers: { 'Authorization': 'Bearer ' + TOK } });
+        if (res.status === 401 || res.status === 403) {           // جلسة منتهية → دخول
+            location.replace('login.html?next=wallet.html');
+            return;
+        }
         if (!res.ok) return;
         const d = await res.json();
         const balances = d.balances || {};
@@ -98,6 +102,6 @@ function syncSeen() {
 }
 
 load();
-setInterval(load, 8000);
+setInterval(() => { if (!document.hidden) load(); }, 8000);   // لا طلبات في الخلفية
 syncSeen();
-setInterval(syncSeen, 20000);
+setInterval(() => { if (!document.hidden) syncSeen(); }, 20000);

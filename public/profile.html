@@ -1,112 +1,102 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Apex Crypto - الملف الشخصي</title>
-    <link rel="stylesheet" href="style.css">
-    <style>
-        .profile-card {
-            background: #111827;
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 16px;
-            padding: 20px;
-            text-align: center;
-            margin-bottom: 15px;
-        }
-        .avatar {
-            width: 70px;
-            height: 70px;
-            background: linear-gradient(135deg, #0284c7 0%, #38bdf8 100%);
-            border-radius: 50%;
-            margin: 0 auto 10px auto;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            font-size: 26px;
-            color: #fff;
-            font-weight: bold;
-        }
-        .menu-list {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .menu-item {
-            background: #111827;
-            padding: 14px 15px;
-            border-radius: 12px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            color: #f8fafc;
-            text-decoration: none;
-            font-size: 13px;
-            border: 1px solid rgba(255, 255, 255, 0.05);
-        }
-        .menu-item:hover {
-            background: #1e293b;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e11">
+<title>الملف الشخصي — Apex</title>
+<style>
+:root{--bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;--txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;--red:#f6465d}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--txt);font-family:'Segoe UI',Tahoma,system-ui,sans-serif;min-height:100vh;padding-bottom:84px}
+.app-wrap{max-width:480px;margin:0 auto}
+.hdr{display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 14px 12px;background:linear-gradient(135deg,#1b1f24,#0f1216);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:20}
+.hdr .bk{width:36px;height:36px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:var(--panel2);border:1px solid var(--border);border-radius:11px;color:var(--txt);text-decoration:none;font-size:20px}
+.hdr h1{font-size:16px;font-weight:900}
+.hdr p{font-size:11px;color:var(--muted);margin-top:2px}
+.wrap{padding:16px 14px}
+.profile-card{background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:22px 18px;text-align:center;margin-bottom:16px}
+.avatar{width:72px;height:72px;border-radius:50%;margin:0 auto 12px;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:900;color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2))}
+.profile-card h3{font-size:16px;font-weight:900}
+.profile-card .mail{font-size:12px;color:var(--muted);margin-top:4px;direction:ltr;word-break:break-all}
+.profile-card .uid{font-size:11px;color:#6b7684;margin-top:6px;letter-spacing:.5px}
+.menu-list{display:flex;flex-direction:column;gap:9px}
+.menu-item{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px 15px;display:flex;justify-content:space-between;align-items:center;color:var(--txt);text-decoration:none;font-size:13px;font-weight:700}
+.menu-item:active{background:var(--panel2)}
+.menu-item .ar{color:var(--muted)}
+.menu-item.danger{color:var(--red)}
+.note{font-size:11.5px;color:var(--muted);line-height:1.7;margin:14px 4px 0}
+.bnav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;display:grid;grid-template-columns:repeat(5,1fr);background:#0f1216;border-top:1px solid var(--border);padding:8px 0 calc(8px + env(safe-area-inset-bottom));z-index:30}
+.bnav a{display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--muted);text-decoration:none;font-size:10px;font-weight:700}
+.bnav a svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8}
+.bnav a.active{color:var(--gold2)}
+</style>
 </head>
 <body>
+<div class="app-wrap">
+  <div class="hdr">
+    <a href="index.html" class="bk">‹</a>
+    <div><h1>الملف الشخصي</h1><p>حسابك وإعداداتك</p></div>
+  </div>
 
-    <div class="app-container">
-        <div class="app-header">
-            <h2>الملف الشخصي</h2>
-            <p>إدارة حسابك وإعدادات الأمان</p>
-        </div>
-
-        <div class="app-content">
-            <div class="profile-card">
-                <div class="avatar">A</div>
-                <h3 style="color: #fff; font-size: 16px;">مستثمر Apex</h3>
-                <p style="color: #94a3b8; font-size: 11px; margin-top: 3px;">ID: 984521</p>
-            </div>
-
-            <div class="menu-list">
-                <a href="deposit.html" class="menu-item">
-                    <span>💳 إيداع الأموال</span>
-                    <span>&larr;</span>
-                </a>
-                <a href="notifications.html" class="menu-item">
-                    <span>🔔 الإشعارات والتنبيهات</span>
-                    <span>&larr;</span>
-                </a>
-                <a href="#" class="menu-item" onclick="alert('حساب محمي بتشفير عالي')">
-                    <span>🔒 إعدادات الأمان وكلمة المرور</span>
-                    <span>&larr;</span>
-                </a>
-                <a href="#" class="menu-item" style="color: #ef4444;" onclick="alert('تم تسجيل الخروج')">
-                    <span>🚪 تسجيل الخروج</span>
-                    <span>&larr;</span>
-                </a>
-            </div>
-        </div>
-
-        <!-- شريط التنقل السفلي -->
-        <div class="bottom-nav">
-            <a href="index.html" class="nav-item">
-                <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-                الرئيسية
-            </a>
-            <a href="mining.html" class="nav-item">
-                <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-                التعدين
-            </a>
-            <a href="trading.html" class="nav-item">
-                <svg viewBox="0 0 24 24"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"/></svg>
-                التداول
-            </a>
-            <a href="wallet.html" class="nav-item">
-                <svg viewBox="0 0 24 24"><path d="M21 18v1c0 1.1-.9 2-2 2H5c-1.11 0-2-.9-2-2V5c0-1.1.89-2 2-2h14c1.1 0 2 .9 2 2v1h-9c-1.11 0-2 .9-2 2v8c0 1.1.89 2 2 2h9zm-9-2h10V8H12v8zm4-2.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>
-                الأصول
-            </a>
-            <a href="support.html" class="nav-item">
-                <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
-                الدعم
-            </a>
-        </div>
+  <div class="wrap">
+    <div class="profile-card">
+      <div class="avatar" id="pfAv">?</div>
+      <h3 id="pfName">—</h3>
+      <div class="mail" id="pfMail">—</div>
+      <div class="uid" id="pfUid">—</div>
     </div>
+
+    <div class="menu-list">
+      <a href="wallet.html" class="menu-item"><span>المحفظة والأرصدة</span><span class="ar">‹</span></a>
+      <a href="deposit.html" class="menu-item"><span>إيداع</span><span class="ar">‹</span></a>
+      <a href="history.html" class="menu-item"><span>سجل الحركات</span><span class="ar">‹</span></a>
+      <a href="notifications.html" class="menu-item"><span>الإشعارات</span><span class="ar">‹</span></a>
+      <a href="settings.html" class="menu-item"><span>إعدادات الأمان والبريد</span><span class="ar">‹</span></a>
+      <a href="#" class="menu-item danger" id="logoutBtn"><span>تسجيل الخروج</span><span class="ar">‹</span></a>
+    </div>
+
+    <div class="note">البيانات المعروضة هنا من حسابك الحقيقي على الخادم. لا تظهر كلمة المرور في أي صفحة.</div>
+  </div>
+
+  <nav class="bnav">
+    <a href="index.html"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>الرئيسية</a>
+    <a href="markets.html"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"/></svg>الأسواق</a>
+    <a href="trading.html"><svg viewBox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"/></svg>التداول</a>
+    <a href="wallet.html"><svg viewBox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM16 13h.01"/></svg>المحفظة</a>
+    <a href="profile.html" class="active"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0"/></svg>حسابي</a>
+  </nav>
+</div>
+
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id);};
+  var SESS=(function(){try{return JSON.parse(localStorage.getItem('skygo_session')||'null')||{};}catch(e){return {};}})();
+  var TOK=SESS.token||localStorage.getItem('apex_token')||'';
+  if(!TOK){ location.replace('login.html?next=profile.html'); return; }
+  function esc(s){return String(s==null?'':s);}
+  function paint(u){
+    u=u||{};
+    var name=esc(u.name||u.username||SESS.name||SESS.username||'مستخدم');
+    var mail=esc(u.email||SESS.email||'');
+    var id=esc(u.id||u.uid||SESS.id||SESS.uid||'');
+    $('pfAv').textContent=(String(name).trim().charAt(0)||'?').toUpperCase();
+    $('pfName').textContent=name;
+    $('pfMail').textContent=mail||'—';
+    $('pfUid').textContent=id?('UID: '+id):'—';
+  }
+  paint(SESS);
+  fetch('/api/auth/me',{headers:{'Authorization':'Bearer '+TOK}})
+    .then(function(r){ return r.ok?r.json():null; })
+    .then(function(d){ if(d&&d.user) paint(d.user); })
+    .catch(function(){});
+  $('logoutBtn').addEventListener('click',function(e){
+    e.preventDefault();
+    try{ fetch('/api/auth/logout',{method:'POST',headers:{'Authorization':'Bearer '+TOK}}).catch(function(){}); }catch(err){}
+    try{ localStorage.removeItem('skygo_session'); localStorage.removeItem('apex_user'); localStorage.removeItem('apex_token'); localStorage.removeItem('currentUser'); }catch(err){}
+    location.replace('login.html');
+  });
+})();
+</script>
 </body>
 </html>

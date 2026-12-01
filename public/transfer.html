@@ -59,6 +59,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 </div>
 <script>
 var $=function(id){return document.getElementById(id);};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 var sess=JSON.parse(localStorage.getItem('skygo_session')||'{}');
 var TOKEN=sess.token||localStorage.getItem('apex_token')||'';
 var wallet={};
@@ -66,7 +67,7 @@ var ORDER=['USDT','BTC','ETH','BNB','SOL','XRP'];
 function msg(t,cls){var m=$('msg');m.textContent=t;m.className='msg '+cls;}
 function fmt(n){n=Number(n)||0;return n.toLocaleString('en-US',{maximumFractionDigits:8});}
 function curKeys(){var ks=Object.keys(wallet);ORDER.forEach(function(k){if(ks.indexOf(k)<0)ks.push(k);});return ks;}
-function fillCur(){var ks=curKeys();$('cur').innerHTML=ks.map(function(k){return '<option value="'+k+'">'+k+'</option>';}).join('');showBal();}
+function fillCur(){var ks=curKeys();$('cur').innerHTML=ks.map(function(k){return '<option value="'+esc(k)+'">'+esc(k)+'</option>';}).join('');showBal();}
 function showBal(){var c=$('cur').value;$('balTx').innerHTML='الرصيد المتاح: <b>'+fmt(wallet[c]||0)+' '+c+'</b>';}
 async function loadMe(){
   if(!TOKEN){location.replace('login.html?next=transfer.html');return;}

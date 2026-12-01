@@ -933,7 +933,7 @@ function apxDing(){
 }
 function showDepBanner(text){
   var b=$('mxBanner');if(!b)return;
-  b.innerHTML='★ '+text+' <span onclick="$(\'mxBanner\').style.display=\'none\'" style="margin-inline-start:10px;color:var(--gold1);font-weight:900;cursor:pointer">✕</span>';
+  b.innerHTML='★ '+escH(text)+' <span onclick="$(\'mxBanner\').style.display=\'none\'" style="margin-inline-start:10px;color:var(--gold1);font-weight:900;cursor:pointer">✕</span>';
   b.style.display='block';
   clearTimeout(b._t);b._t=setTimeout(function(){b.style.display='none';},7000);
 }
@@ -1507,6 +1507,8 @@ async function poll(){
     const map={};
     list.forEach(d=>{
       const sym=d.symbol||d.s; if(!sym||!need.has(sym))return;
+      /* رموز الأزواج حروف/أرقام فقط — أي رمز غير مطابق يُتجاوز (يُدرج لاحقاً داخل onclick) */
+      if(!/^[A-Z0-9]{2,15}$/.test(String(sym)))return;
       const last=d.lastPrice!=null?d.lastPrice:(d.c!=null?d.c:(d.price!=null?d.price:d.p));
       const pct=d.priceChangePercent!=null?d.priceChangePercent:(d.P!=null?d.P:(d.changePct24h!=null?d.changePct24h:0));
       const hi=d.highPrice!=null?d.highPrice:(d.h!=null?d.h:(d.high!=null?d.high:null));

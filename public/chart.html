@@ -36,7 +36,7 @@
                 <div class="coin-title-info">
                     <h3 id="coin-name">جارٍ التحميل...</h3>
                 </div>
-                <a href="trading.html" class="back-btn">✕</a>
+                <a href="trade.html" class="back-btn" rel="noopener">✕</a>
             </div>
 
             <div class="tradingview-widget-container">
@@ -44,19 +44,20 @@
             </div>
 
             <div class="trade-footer">
-                <a href="#" class="trade-btn buy-btn">شراء</a>
-                <a href="#" class="trade-btn sell-btn">بيع</a>
+                <a class="trade-btn buy-btn" id="buyBtn" href="trade.html">شراء</a>
+                <a class="trade-btn sell-btn" id="sellBtn" href="trade.html">بيع</a>
             </div>
         </div>
     </div>
 
-    <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+    <script type="text/javascript" src="https://s3.tradingview.com/tv.js" referrerpolicy="origin" crossorigin="anonymous"></script>
     <script>
         // قراءة رمز العملة من الرابط (مثلاً ?symbol=ETHUSDT)
         const urlParams = new URLSearchParams(window.location.search);
-        let symbol = urlParams.get('symbol') || 'BTCUSDT';
-        
-        document.getElementById('coin-name').innerText = symbol;
+        // رمز آمن فقط: أحرف إنجليزية وأرقام بحد أقصى 15 خانة (يمنع حقن أي شيء في الإطار)
+        let symbol = String(urlParams.get('symbol') || 'BTCUSDT').toUpperCase();
+        if(!/^[A-Z0-9]{4,15}$/.test(symbol)) symbol = 'BTCUSDT';
+        document.getElementById('coin-name').textContent = symbol;
 
         new TradingView.widget({
             "width": "100%",
@@ -69,9 +70,13 @@
             "locale": "ar",
             "toolbar_bg": "#0f172a",
             "enable_publishing": false,
-            "allow_symbol_change": true,
+            "allow_symbol_change": false,   // لا نسمح بتغيير الرمز من داخل الإطار
             "container_id": "tradingview_chart"
         });
+        var q = '?symbol=' + encodeURIComponent(symbol);
+        var bb = document.getElementById('buyBtn'), sb = document.getElementById('sellBtn');
+        if (bb) bb.href = 'trade.html' + q;
+        if (sb) sb.href = 'trade.html' + q;
     </script>
 </body>
 </html>

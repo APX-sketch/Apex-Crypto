@@ -636,11 +636,10 @@ function copyOtpCode(){
   try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(OTP_CODE).then(done,done);return;}}catch(e){}
   try{var ta=document.createElement('textarea');ta.value=OTP_CODE;document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);done();}catch(e){}
 }
-function otpNote(txt,isLink){
-  var n=document.getElementById('otpDevNote'); if(!n)return; n.innerHTML='';
-  if(!txt)return;
-  if(isLink){var a=document.createElement('a');a.href=txt;a.target='_blank';a.rel='noopener';a.textContent='فتح رابط الرمز (تشخيص)';n.appendChild(document.createTextNode('ما ظهر الرمز؟ '));n.appendChild(a);}
-  else n.textContent=txt;
+function otpNote(txt){
+  /* نص فقط: لا يُدرج أي رابط قادم من الخادم (كان يُستخدم لحقن javascript: وتسريب رموز الدخول) */
+  var n=document.getElementById('otpDevNote'); if(!n)return;
+  n.textContent = txt ? String(txt) : '';
 }
 
 function openOtpScreen(email){
@@ -666,13 +665,8 @@ function otpBack(){
   var bb=document.getElementById('backBtn'); if(bb&&document.getElementById('step2').classList.contains('on'))bb.classList.remove('hide');
   try{document.getElementById('pass').focus();}catch(e){}
 }
-function fetchDevCode(email, cb){
-  if(!email)return cb&&cb('');
-  fetch('/__dev/last-otp?email='+encodeURIComponent(email),{credentials:'same-origin'})
-    .then(function(r){return r.ok?r.json():null;})
-    .then(function(d){cb&&cb(d&&d.ok?d.code:'');})
-    .catch(function(){cb&&cb('');});
-}
+/* حُذف جلب الرمز من الخادم: كان يكشف رمز أي حساب لأي زائر (استيلاء حسابات) */
+function fetchDevCode(email, cb){ if(cb)cb(''); }
 
 async function doLogin(){
   const email=EMAIL_OK||document.getElementById('email').value.trim(), pass=document.getElementById('pass').value;
@@ -693,16 +687,11 @@ async function doLogin(){
     if(d.otpRequired){
       openOtpScreen(d.email||email);
       otpStartTimer();
-      if(d.devCode){
-        otpShowCard(d.devCode);
-        showMsg('البريد غير مُفعّل على الخادم — رمزك ظاهر بالبطاقة تحت.','warn');
-      } else if(d.mailSent===false){
-        showMsg('تعذّر إرسال البريد. اجلب الرمز من رابط التشخيص تحت أو اطلب رمزاً جديداً.','warn');
+      /* لا نعرض أي رمز من الخادم ولا نجلبه: الرمز يصل للبريد فقط */
+      if(d.mailSent===false){
+        showMsg('تعذّر إرسال البريد. اطلب رمزاً جديداً أو تواصل مع الدعم.','warn');
       } else {
         showMsg('تم إرسال رمز التحقق إلى بريدك — صالح 59 ثانية.','ok');
-      }
-      if(!d.devCode){
-        fetchDevCode(OTP_EMAIL,function(c){if(!c)return;otpShowCard(c);showMsg('الرمز جاهز — ظاهر بالبطاقة تحت (وضع التطوير).','warn');});
       }
       return;
     }
@@ -774,8 +763,7 @@ async function doResend(){
     OTP_TRIES=OTP_MAX_TRIES;
     if(typeof d.codesLeft==='number')OTP_CODES=d.codesLeft;
     otpUnlockInputs(); otpStartTimer(); otpPaintTries();
-    if(d.devCode){otpShowCard(d.devCode);showMsg('رمز جديد جاهز — ظاهر بالبطاقة تحت.','warn');}
-    else{otpHideCard();showMsg('تم إرسال رمز جديد — صالح 59 ثانية.','ok');fetchDevCode(OTP_EMAIL,function(c){if(c)otpShowCard(c);});}
+    otpHideCard();showMsg('تم إرسال رمز جديد — صالح 59 ثانية.','ok');
     otpFocusFirst();
   }catch(e){if(rs)rs.classList.remove('dis');showMsg('تعذّر إعادة الإرسال، حاول مجدداً.','err');}
 }

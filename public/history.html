@@ -221,7 +221,7 @@ async function load(showSkel){
     DATA=arr.map(norm).sort(function(a,b){return b.ts-a.ts;});
     render();
   }catch(e){
-    box.innerHTML='<div class="empty"><div class="ei"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg></div><b>تعذّر تحميل السجل</b><p>تأكد من اتصال الإنترنت ثم أعد المحاولة.</p><div class="acts"><a href="javascript:reload()">إعادة المحاولة</a></div></div>';
+    box.innerHTML='<div class="empty"><div class="ei"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg></div><b>تعذّر تحميل السجل</b><p>تأكد من اتصال الإنترنت ثم أعد المحاولة.</p><div class="acts"><a href="#" role="button" onclick="event.preventDefault();reload();return false">إعادة المحاولة</a></div></div>';
   }
   BUSY=false;
 }

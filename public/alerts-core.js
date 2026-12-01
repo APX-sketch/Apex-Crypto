@@ -8,7 +8,7 @@
       if('periodicSync' in reg){ reg.periodicSync.register('apex-price-alerts',{minInterval:15*60*1000}).catch(function(){}); }
     }).catch(function(){});
   }
-  function loadAlerts(){ try{ return JSON.parse(localStorage.getItem('skygo_alerts')||'[]'); }catch(e){ return []; } }
+  function loadAlerts(){ try{ var a=JSON.parse(localStorage.getItem('skygo_alerts')||'[]'); if(!Array.isArray(a)) return []; return a.filter(function(x){ return x && /^[A-Z0-9]{2,12}$/.test(String(x.coin||'')) && isFinite(+x.target) && +x.target>0; })   .map(function(x){ return {id:String(x.id||''),coin:String(x.coin),cond:(x.cond==='below'?'below':'above'),target:+x.target,active:!!x.active,created:+x.created||0,triggered:+x.triggered||0,triggerPrice:+x.triggerPrice||0}; }); }catch(e){ return []; } }
   function saveAlerts(a){ localStorage.setItem('skygo_alerts', JSON.stringify(a)); }
   function soundOn(){ return localStorage.getItem('apex_alert_sound') !== '0'; }
   function pdec(p){ return p>=1000?2:p>=1?2:p>=0.1?4:6; }
@@ -40,6 +40,12 @@
   }
 
   async function fetchBatch(syms){
+    try{ /* سيرفر المنصّة أولاً */
+      var pr=await fetch('/api/prices',{headers:{'Accept':'application/json'}});
+      if(pr.ok){ var jd=await pr.json(), arr2=Array.isArray(jd)?jd:(jd.data||[]), hit=0;
+        arr2.forEach(function(d){ var s=String((d&&d.symbol)||'').toUpperCase(), p=parseFloat(d&&d.price); if(p>0){ priceMap[s]=p; if(syms.indexOf(s)>=0) hit++; } });
+        if(hit) return; }
+    }catch(e){}
     try{
       var r=await fetch('https://api.binance.com/api/v3/ticker/price?symbols='+encodeURIComponent(JSON.stringify(syms)));
       if(!r.ok) throw 0; var arr=await r.json(); if(!Array.isArray(arr)) throw 0;

@@ -62,7 +62,8 @@
       out =
         '<span class="ax-wrap" style="position:relative;width:' + s + 'px;height:' + s + 'px;flex:0 0 auto;display:inline-block;vertical-align:middle">' +
           '<span class="ax-bg" style="position:absolute;inset:0;border-radius:50%;overflow:hidden;opacity:1">' + fallback(sym, s) + '</span>' +
-          '<img class="ax-img" alt="" data-sym="' + sym + '" src="' + CDN + sym.toLowerCase() + '.png" ' +
+          '<img class="ax-img" alt="' + sym + '" data-sym="' + sym + '" src="' + CDN + sym.toLowerCase() + '.png" ' +
+            'referrerpolicy="no-referrer" crossorigin="anonymous" ' +
             'loading="eager" decoding="async" ' +
             'style="position:absolute;inset:0;width:' + s + 'px;height:' + s + 'px;border-radius:50%;' +
             'object-fit:cover;opacity:0;transition:opacity .18s linear" ' +
@@ -89,6 +90,7 @@
     if (!img.dataset.alt) {
       img.dataset.alt = '1';
       img.src = ALT + String(sym).toLowerCase() + '@2x.png';
+      img.setAttribute('referrerpolicy', 'no-referrer');
       return;
     }
     BAD[sym] = 1;

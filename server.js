@@ -80,9 +80,19 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*')
 
 // ---- Admin credentials (CHANGE THESE via env in production!) ----
 // DEMO defaults. Set ADMIN_USER / ADMIN_PASS env vars for anything real.
-const ADMIN_USER = process.env.ADMIN_USER || 'admin';
-const ADMIN_PASS = process.env.ADMIN_PASS || 'apex-admin-2024';
+const ADMIN_USER = String(process.env.ADMIN_USER || '').trim();
+const ADMIN_PASS = String(process.env.ADMIN_PASS || '');
+if (!ADMIN_USER || ADMIN_PASS.length < 16 || ADMIN_PASS === 'apex-admin-2024') {
+  throw new Error('Set ADMIN_USER and a unique ADMIN_PASS of at least 16 characters before starting.');
+}
+function adminCredentialEqual(value, expected) {
+  if (typeof value !== 'string' || value.length > 200) return false;
+  return timingSafeEqual(createHash('sha256').update(value).digest(), createHash('sha256').update(expected).digest());
+}
 // Whether newly registered users need admin approval before they can log in.
+if (String(process.env.LOGIN_OTP || 'true') === 'false') {
+  throw new Error('LOGIN_OTP=false is not permitted in this hardened build.');
+}
 const REQUIRE_APPROVAL = (process.env.REQUIRE_APPROVAL || 'true') !== 'false';
 
 // ---- Persistent demo store (users / sessions / support chat) ----
@@ -119,7 +129,7 @@ function _persistDbConfig() {
   return {
     host: process.env.DB_HOST, port: process.env.DB_PORT,
     user: process.env.DB_USER, password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME, ssl: { rejectUnauthorized: false },
+    database: process.env.DB_NAME, ssl: { rejectUnauthorized: true },
   };
 }
 const _lastSnapshotHash = {};
@@ -267,7 +277,7 @@ const pool = mysql.createPool({
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
-  ssl: { rejectUnauthorized: false }
+  ssl: { rejectUnauthorized: true }
   
 });
 
@@ -410,7 +420,8 @@ async function flushWalletMirror() {
         // نكتب كل فرق رصيد كصفّ مستقل في MySQL فوراً. الصفوف الصغيرة
         // لا تُطمس بالكتابة فوقها، وتُستعاد الأرصدة منها كاملة عند الإقلاع.
         try {
-          const after = (r.balances && typeof r.balances === 'object') ? r.balances : {};
+          const ledgerUser = store.findUserById(String(args[0]));
+          const after = (ledgerUser && ledgerUser.balances && typeof ledgerUser.balances === 'object') ? ledgerUser.balances : {};
           const keys = new Set([].concat(Object.keys(before || {}), Object.keys(after)));
           for (const cur of keys) {
             const b = Number((before || {})[cur]) || 0;
@@ -792,7 +803,7 @@ if (!PERSIST_RO) {
 // fresh deploy without the env var still keeps sessions stable across
 // restarts on the same disk.
 const SESSION_SECRET = (() => {
-  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production' || process.env.RENDER === 'true';
   const MIN_LEN = 32; // 256-bit minimum for an HMAC signing key
 
   // 1) Preferred: an explicit env var (survives restarts & redeploys).
@@ -930,7 +941,7 @@ function verifyUserToken(token) {
     const id = parts[0];
     const exp = parts[1];
     const sid = parts[2] || '';
-    if (!id || Number(exp) < Date.now()) return null;
+    if (!id || !Number.isFinite(Number(exp)) || Number(exp) <= Date.now() || parts.length !== 3 || !sid) return null;
     return { id: String(id), sid: String(sid) };
   } catch (e) { return null; }
 }
@@ -2070,24 +2081,84 @@ const portfolios = new PortfolioStore(prices);
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1); // needed for correct client IPs behind a proxy
-// NOTE: CSP is disabled here because the existing frontend pages use inline
-// <script> tags, which a strict Content-Security-Policy would block. All other
-// helmet protections (HSTS, noSniff, frameguard, etc.) stay ON.
-// SECURITY: the more secure long-term fix is to move inline scripts into
-// external .js files and re-enable a strict CSP (see README).
-app.use(helmet({ contentSecurityPolicy: false }));
+// CSP مفعّلة الآن. الصفحات تستخدم سكربتات inline، لذلك نسمح بـ 'unsafe-inline'
+// (وإلا تنكسر كل الصفحات) — لكن CSP حتى بهذا الشكل تمنع: <object>/<embed>،
+// تغيير <base>، إرسال الفورمات لموقع خارجي، التأطير من موقع آخر (clickjacking)،
+// وأي تحميل عبر http غير مشفّر. الخطوة الأقوى لاحقاً: نقل السكربتات لملفات
+// خارجية وحذف 'unsafe-inline'.
+app.use(helmet({
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https:'],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      fontSrc: ["'self'", 'data:', 'https:'],
+      mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      connectSrc: ["'self'", 'https:', 'wss:'],
+      frameSrc: ["'self'", 'https:'],
+      workerSrc: ["'self'", 'blob:'],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'self'"],
+      upgradeInsecureRequests: [],
+    },
+  },
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+}));
+// SECURITY EMERGENCY CONTAINMENT: unsupported client-authoritative money paths.
+const securityBlockedWrites = new Set([
+  '/api/wallet/apply', '/api/wallet/futures/apply', '/api/wallet/fee',
+  '/api/futures/state', '/api/auth/biometric/enroll', '/api/auth/biometric/login',
+  '/api/copy/trade', '/api/copy/room/open', '/api/copy/room/close',
+  '/api/copy/settle', '/api/copy/start', '/api/copy/fund', '/api/copy/stop', '/api/copy/apply',
+  '/api/admin/commission/withdraw', '/api/apx/trade', '/api/apx/notify',
+]);
+const securityPreLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_MAX || 600),
+  standardHeaders: true, legacyHeaders: false, message: { error: 'too_many_requests' } });
+app.use('/api', securityPreLimiter);
+app.use((req, res, next) => {
+  const p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
+  if (p === '/__dev' || p.startsWith('/__dev/') || p === '/api/auth/reset-password/code')
+    return res.status(404).json({ error: 'not_found' });
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+      (securityBlockedWrites.has(p) || /^\/api\/wallet\/[^/]+\/buy$/.test(p)))
+    return res.status(409).json({ error: 'server_settlement_required',
+      message: 'هذه العملية موقوفة أمنياً حتى تُنفّذ وتسوى على السيرفر.' });
+  const otpIssuers = ['/api/auth/login', '/api/auth/login/resend-otp', '/api/auth/forgot-password',
+    '/api/auth/change-email', '/api/wallet/withdraw/request-otp'];
+  if (req.method === 'POST' && otpIssuers.includes(p) && !isMailerConfigured())
+    return res.status(503).json({ error: 'mail_unavailable' });
+  if (p.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) &&
+      p !== '/api/auth/oauth/apple/callback') {
+    const origin = req.headers.origin;
+    if ((origin && !securityOrigins.has(origin)) || req.headers['sec-fetch-site'] === 'cross-site')
+      return res.status(403).json({ error: 'origin_forbidden' });
+  }
+  if (p.startsWith('/api/') && req.headers.authorization)
+    res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
 // Body parsing: most endpoints only exchange tiny JSON payloads (10kb is
 // plenty and limits abuse). Registration is the exception — it carries a
 // base64 identity-document image — so that ONE route gets a larger limit.
-const bigJson = express.json({ limit: '3mb' });
-const smallJson = express.json({ limit: '10kb' });
+const bigJson = express.json({ limit: '3mb', inflate: false });
+const smallJson = express.json({ limit: '10kb', inflate: false });
 app.use((req, res, next) => {
   if (req.path === '/api/auth/register' || req.path === '/api/auth/reverify' || req.path.startsWith('/api/square/') || req.path.startsWith('/api/admin/square/') || req.path.startsWith('/api/futures/')) return bigJson(req, res, next);
   return smallJson(req, res, next);
 });
+const securityOrigins = new Set(ALLOWED_ORIGINS.filter((x) => x !== '*'));
+securityOrigins.add('https://apex-crypto-1.onrender.com');
+if (process.env.PUBLIC_BASE_URL) securityOrigins.add(new URL(process.env.PUBLIC_BASE_URL).origin);
 app.use(cors({
-  origin: ALLOWED_ORIGINS.includes('*') ? true : ALLOWED_ORIGINS,
+  origin: (origin, cb) => cb(null, !origin || securityOrigins.has(origin)),
 }));
+
 // نحفظ مسار كل طلب في سياق غير متزامن، فتعرف "هوك الرصيد" أي عملية أنتجت
 // الحركة (سحب/تحويل/تداول...) وتُسجّلها في السجل بالاسم الصحيح.
 app.use((req, res, next) => {
@@ -2215,7 +2286,7 @@ app.get('/api/markets', (req, res) => {
   // ?symbols=BTCUSDT,ETHUSDT → أسعار العملات الظاهرة على الشاشة فقط (رد صغير جداً)
   const symsRaw = String(req.query.symbols || '').trim();
   if (symsRaw) {
-    const list = symsRaw.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean).slice(0, 150);
+    const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{5,20}$/.test(x) && markets.get(x)).slice(0, Math.min(WATCH_LIMIT, 150));
     markets.touch(list);
     res.setHeader('Cache-Control', 'private, max-age=2');
     return res.json(markets.getMany(list));
@@ -2475,7 +2546,7 @@ async function requireUser(req, res, next) {
     // Grandfather: if no sid is stored yet for this user (fresh deploy /
     // legacy token), allow — the next login will set the active sid.
     const activeSid = getActiveSid(uid);
-    if (activeSid && tok.sid !== activeSid) {
+    if (!activeSid || !tok.sid || tok.sid !== activeSid) {
       return res.status(401).json({ error: 'session_revoked' });
     }
     const dbu = await dbGetUserById(uid);
@@ -2559,7 +2630,7 @@ async function softUser(req, res, next) {
   try {
     const tok = verifyUserToken(bearer(req));
     if (!tok) return next();
-    if (tok.id && getActiveSid(tok.id) && tok.sid !== getActiveSid(tok.id)) return next();
+    if (!tok.sid || !getActiveSid(tok.id) || tok.sid !== getActiveSid(tok.id)) return next();
     const dbu = await dbGetUserById(tok.id);
     if (!dbu || dbu.status === 'banned') return next();
     req.user = {
@@ -2744,7 +2815,7 @@ app.get('/api/auth/oauth/google/callback', async (req, res) => {
   } catch (e) { console.error('[oauth/google]', e.message); res.redirect(302, 'login.html?oauth_error=failed'); }
 });
 // Apple: callback POST (response_mode=form_post)
-app.post('/api/auth/oauth/apple/callback', express.urlencoded({ extended: false }), async (req, res) => {
+app.post('/api/auth/oauth/apple/callback', express.urlencoded({ extended: false, limit: '10kb', inflate: false }), async (req, res) => {
   try {
     const b = req.body || {};
     const st = OAUTH_PKCE.get(String(b.state || ''));
@@ -2803,17 +2874,18 @@ app.post('/api/auth/login', strictLimiter, async (req, res) => {
       if (!force2fa && deviceId && trustToken && DEVICE_ID_RE.test(deviceId) && verifyDeviceToken(trustToken, user.id, deviceId)) {
         try { await pool.query('UPDATE users SET last_seen = ? WHERE id = ?', [Date.now(), user.id]); } catch (e) {}
         const token = signUserToken(user.id);
-        return setSessionCookie(res, token); res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), trusted: true });
+        setSessionCookie(res, token); return res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), trusted: true });
       }
 
       const emailNorm = String(user.email || '').trim().toLowerCase();
       // مقفول بعد 3 رموز فاشلة؟ → 24 ساعة انتظار
       const _lk = await loginGuard.lockedFor(emailNorm);
       if (_lk > 0) return res.status(429).json({ error: 'locked_24h', retryAfterSec: _lk });
-      const { code, expiresInSec } = await loginOtps.issue(emailNorm, { uid: user.id });
-      await loginGuard.beginCode(emailNorm);
-      try { await sendOtp({ to: user.email, code, purpose: 'login' }); } catch (e) {}
-      const devMode = !isMailerConfigured() || process.env.OTP_DEBUG === 'true';
+      const issued = await loginOtps.issue(emailNorm, { uid: user.id });
+      if (issued.locked) return res.status(429).json({ error: 'locked_24h', retryAfterSec: issued.retryAfterSec });
+      const { code, expiresInSec } = issued;
+      try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(emailNorm); return res.status(503).json({ error: 'mail_unavailable' }); }
+      const devMode = false; // Never return an OTP to an unauthenticated/browser client.
       return res.json({ ok: true, otpRequired: true, email: user.email || '',
         expiresInSec, devCode: devMode ? code : undefined });
     }
@@ -2823,6 +2895,7 @@ app.post('/api/auth/login', strictLimiter, async (req, res) => {
     const token = signUserToken(user.id);
     setSessionCookie(res, token); res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user) });
   } catch (err) {
+    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
     console.error('Login Error:', err);
     res.status(500).json({ error: 'Login failed' });
   }
@@ -2847,7 +2920,7 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
         return res.status(400).json({ error: 'otp_expired', triesLeft: 3, needNewCode: true });
       }
       // رمز خاطئ → نحسبها على الحساب
-      const g = await loginGuard.fail(email);
+      const g = vr; // OTP consumption and account counters commit together.
       if (g.locked) {
         return res.status(429).json({ error: 'locked_24h', retryAfterSec: g.retryAfterSec, triesLeft: 0 });
       }
@@ -2858,10 +2931,10 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
         needNewCode: !!g.needNewCode
       });
     }
-    await loginGuard.success(email);
+    // Account counters were reset atomically with OTP consumption.
 
     const user = await dbGetUserByEmail(email);
-    if (!user) return res.status(401).json({ error: 'invalid_credentials' });
+    if (!user || String(vr.meta.uid) !== String(user.id)) return res.status(401).json({ error: 'invalid_credentials' });
     await maybeExpireTempBan(user);
     if (user.status === 'banned') return res.status(403).json({ error: 'banned' });
 
@@ -2879,6 +2952,7 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
     }
     res.json(resp);
   } catch (err) {
+    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
     console.error('Login OTP verify error:', err);
     res.status(500).json({ error: 'otp_verify_failed' });
   }
@@ -2888,8 +2962,8 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {
   try {
     const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
-    if (tok && tok.id) {
-      try { activeSessions[String(tok.id)] = ''; saveSessions(); } catch (e) {}
+    if (tok && tok.id && tok.sid && tok.sid === getActiveSid(tok.id)) {
+      try { setActiveSid(tok.id, b64url(randomBytes(24))); } catch (e) {}
     }
   } catch (e) {}
   clearSessionCookie(res);
@@ -2903,18 +2977,24 @@ app.post('/api/auth/login/resend-otp', strictLimiter, async (req, res) => {
     if (!email) return res.status(400).json({ error: 'invalid_credentials' });
     // لا نكشف هل البريد مسجّل أم لا (حماية من التعداد): نردّ ok دائماً
     const user = await dbGetUserByEmail(email);
-    const devMode = !isMailerConfigured() || process.env.OTP_DEBUG === 'true';
+    const devMode = false; // Never return an OTP to an unauthenticated/browser client.
     if (user) await maybeExpireTempBan(user);
     if (!user || user.status === 'banned') {
       return res.json({ ok: true, sent: true });
     }
+    // Re-sending must not turn a password+OTP login into email-only login.
+    const password = (req.body || {}).password;
+    if (typeof password !== 'string' || !verifyPassword(password, user.password).ok)
+      return res.status(401).json({ error: 'password_required', message: 'أعد تسجيل الدخول بكلمة المرور لإرسال رمز جديد.' });
     const _lk = await loginGuard.lockedFor(email);
     if (_lk > 0) return res.status(429).json({ error: 'locked_24h', retryAfterSec: _lk });
-    const { code, expiresInSec } = await loginOtps.issue(email, { uid: user.id });
-    await loginGuard.beginCode(email);
-    try { await sendOtp({ to: user.email, code, purpose: 'login' }); } catch (e) {}
+    const issued = await loginOtps.issue(email, { uid: user.id });
+    if (issued.locked) return res.status(429).json({ error: 'locked_24h', retryAfterSec: issued.retryAfterSec });
+    const { code, expiresInSec } = issued;
+    try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(email); return res.status(503).json({ error: 'mail_unavailable' }); }
     res.json({ ok: true, sent: true, expiresInSec, devCode: devMode ? code : undefined });
   } catch (err) {
+    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
     console.error('Login OTP resend error:', err);
     res.status(500).json({ error: 'otp_resend_failed' });
   }
@@ -3055,8 +3135,8 @@ app.post('/api/auth/change-email', strictLimiter, requireUser, async (req, res) 
 
     // 3) أصدِر رمزاً مرتبطاً بالمستخدم والبريد الجديد، وأرسِله للبريد الجديد
     const { code, expiresInSec } = emailChangeOtps.issue(req.user.id, { newEmail });
-    try { await sendEmailChangeOtp({ to: newEmail, code }); } catch (e) {}
-    const devMode = !isMailerConfigured() || process.env.OTP_DEBUG === 'true';
+    try { const sent = await sendEmailChangeOtp({ to: newEmail, code }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { emailChangeOtps.clear(req.user.id); return res.status(503).json({ error: 'mail_unavailable' }); }
+    const devMode = false; // Never return an OTP to an unauthenticated/browser client.
     res.json({ ok: true, otpRequired: true, newEmail, expiresInSec,
       devCode: devMode ? code : undefined });
   } catch (err) {
@@ -3246,6 +3326,10 @@ function referringPage(req) {
 function guardBalanceRequest(req, rawDeltas, opts) {
   const o = opts || {};
   const label = o.label || 'wallet';
+  // A client cannot prove a fill or settlement by sending balance deltas.
+  // Only the server-side order/convert engines may mutate these balances.
+  return { ok: false, status: 409, error: 'server_settlement_required' };
+
   const res = { ok: false, status: 400, error: 'bad_request' };
 
   const { out, bad } = sanitizeDeltas(rawDeltas);
@@ -3792,6 +3876,32 @@ function pnlFlowsSince(uid, since) {
   } catch (e) {}
   return { inflow, outflow };
 }
+// ---- عنوان إيداع العملات (من إعدادات الخادم فقط) ----
+// لا يُولَّد أي عنوان داخل المتصفح إطلاقاً. العنوان يُقرأ من متغيّر بيئة
+// بالشكل DEPOSIT_ADDR_<COIN>_<NET> (مثال: DEPOSIT_ADDR_USDT_TRC20)؛ ولو ما كان
+// مضبوطاً نرجّع 503 «غير متاح» بدل عرض عنوان شكلُه حقيقي وليس له مفتاح.
+app.get('/api/deposit/address', requireUser, (req, res) => {
+  const coin = String(req.query.coin || '').toUpperCase().slice(0, 12);
+  const net = String(req.query.network || '').toUpperCase().slice(0, 16);
+  if (!/^[A-Z0-9]{2,12}$/.test(coin) || !/^[A-Z0-9]{2,16}$/.test(net)) return res.status(400).json({ error: 'bad_request' });
+  const key = 'DEPOSIT_ADDR_' + coin + '_' + net;
+  const addr = String(process.env[key] || '').trim();
+  if (!addr) return res.status(503).json({ error: 'deposit_unavailable', message: 'الإيداع عبر هذه الشبكة غير مفعّل حالياً. لا ترسل أي مبلغ إلى عنوان من خارج التطبيق.' });
+  if (!/^[A-Za-z0-9:_\-]{16,110}$/.test(addr)) return res.status(503).json({ error: 'deposit_config_invalid' });
+  const memo = String(process.env[key + '_MEMO'] || '').trim();
+  const minDep = Number(process.env[key + '_MIN']);
+  const conf = Number(process.env[key + '_CONF']);
+  const qr = String(process.env[key + '_QR'] || '').trim();
+  res.json({
+    ok: true,
+    address: addr,
+    memo: /^[A-Za-z0-9\-]{1,64}$/.test(memo) ? memo : undefined,
+    minDeposit: isFinite(minDep) && minDep > 0 ? minDep : undefined,
+    confirmations: isFinite(conf) && conf >= 0 ? Math.floor(conf) : undefined,
+    qr: /^https:\/\//i.test(qr) ? qr : undefined,
+  });
+});
+
 app.get('/api/pnl/today', requireUser, async (req, res) => {
   try {
     const uid = req.user.id;
@@ -4301,7 +4411,7 @@ app.post('/api/support/messages', strictLimiter, requireUser, (req, res) => {
 // ---- Admin login (step 1: password) ----
 app.post('/api/admin/login', strictLimiter, (req, res) => {
   const { username, password } = req.body || {};
-  if (String(username) !== ADMIN_USER || String(password) !== ADMIN_PASS) {
+  if (!adminCredentialEqual(username, ADMIN_USER) || !adminCredentialEqual(password, ADMIN_PASS)) {
     logSecurity(req, { kind: 'admin_login_fail', severity: 'warning', detail: 'admin password/username rejected', meta: { username: String(username || '').slice(0, 40) } });
     return res.status(401).json({ error: 'bad_credentials' });
   }
@@ -4338,6 +4448,7 @@ app.post('/api/admin/login/verify', strictLimiter, (req, res) => {
 
 // ---- First-time 2FA enrolment: confirm the authenticator code, then enable ----
 app.post('/api/admin/2fa/enable', strictLimiter, (req, res) => {
+  if (twoFa.enabled && twoFa.secret) return res.status(409).json({ error: 'already_enabled' });
   const { setupToken, code } = req.body || {};
   const p = takePending(setupToken, 'setup');
   if (!p || !p.secret) {
@@ -4350,6 +4461,8 @@ app.post('/api/admin/2fa/enable', strictLimiter, (req, res) => {
     const retry = newPending('setup', p.secret);
     return res.status(401).json({ error: 'bad_code', setupToken: retry });
   }
+  twoFaPending.clear();
+  store.db.adminSessions = {}; // Revoke old admin sessions when changing enrolment.
   twoFa.secret = p.secret;
   twoFa.enabled = true;
   saveTwoFa();
@@ -4359,12 +4472,18 @@ app.post('/api/admin/2fa/enable', strictLimiter, (req, res) => {
 });
 
 // ---- 2FA status (for the panel) ----
+app.post('/api/admin/logout', requireAdmin, (req, res) => {
+  delete store.db.adminSessions[bearer(req)];
+  store._save();
+  res.json({ ok: true });
+});
+
 app.get('/api/admin/2fa/status', requireAdmin, (req, res) => {
   res.json({ ok: true, enabled: !!(twoFa.enabled && twoFa.secret), pinnedByEnv: !!twoFa.env });
 });
 
 // ---- Disable 2FA (requires a valid current code; blocked when pinned by env) ----
-app.post('/api/admin/2fa/disable', requireAdmin, (req, res) => {
+app.post('/api/admin/2fa/disable', strictLimiter, requireAdmin, (req, res) => {
   if (twoFa.env) return res.status(400).json({ error: 'pinned_by_env' });
   if (!(twoFa.enabled && twoFa.secret)) return res.json({ ok: true, enabled: false });
   const { code } = req.body || {};
@@ -4372,6 +4491,9 @@ app.post('/api/admin/2fa/disable', requireAdmin, (req, res) => {
     logSecurity(req, { kind: 'admin_2fa_disable_fail', severity: 'warning', detail: 'wrong code on 2FA disable' });
     return res.status(401).json({ error: 'bad_code' });
   }
+  twoFaPending.clear();
+  store.db.adminSessions = {};
+  store._save();
   twoFa.enabled = false;
   twoFa.secret = '';
   saveTwoFa();
@@ -5108,7 +5230,10 @@ app.get('/api/admin/liquidity/export.csv', requireAdmin, async (req, res) => {
   try {
     const { rows, totalLiquidity } = await buildLiquidityRows();
     const esc = (v) => {
-      const s = String(v == null ? '' : v);
+      let s = String(v == null ? '' : v);
+      // حقن الصيغ: اسم/بريد يبدأ بـ = + - @ أو tab كان يُنفَّذ كصيغة عند فتح الملف
+      // بـ Excel. نضيف علامة اقتباس قبلها فيُقرأ كنص عادي.
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
     const lines = [];
@@ -5583,9 +5708,7 @@ app.post('/api/apx/notify', requireUser, (req, res) => {
   const b = req.body || {};
   res.json(apx.notify({ side: b.side, qty: b.qty, price: b.price, value: b.value, email: req.user.email }));
 });
-// A logged-in user executes an APX trade; the server applies market impact
-// (buys push the price up, sells push it down; bigger orders move it more)
-// and returns the updated config so every page converges on the same price.
+// APX execution is blocked by the emergency gate until server-side settlement exists.
 app.post('/api/apx/trade', requireUser, (req, res) => {
   const b = req.body || {};
   res.json(apx.trade({ side: b.side, qty: b.qty, value: b.value, email: req.user.email }));
@@ -6415,6 +6538,15 @@ async function ensureSquareSchema() {
 // 'report': الأكثر إبلاغاً (عادةً للأدمن — لكنه متاح لمن يريد مراجعة المحتوى)
 // فحص صحة الساحة (عام، بلا بيانات حسّاسة) — للتشخيص السريع بعد النشر
 app.get('/api/square/health', async (req, res) => {
+  // الأمان: كانت الصفحة عامة وتكشف اسم قاعدة البيانات ورسائل أخطاء SQL وأسماء
+  // الجداول والأعمدة لأي زائر. الآن: العامة تعرف فقط «شغّال/لا»، والتفاصيل للأدمن.
+  let isAdmin = false;
+  try { isAdmin = store.isAdminToken(bearer(req)); } catch (e) { isAdmin = false; }
+  if (!isAdmin) {
+    let ok = false;
+    try { const [[p]] = await pool.query('SELECT 1 AS ok'); ok = !!(p && p.ok === 1); } catch (e) { ok = false; }
+    return res.status(ok ? 200 : 503).json({ ok });
+  }
   const out = { ok: true, build: 'sq-2026-11-21-c', db: null, tables: {}, posts: null, feed: null, env: {} };
   try {
     out.env.dbname = String(process.env.DB_NAME || '');
@@ -6537,7 +6669,11 @@ app.get('/api/square/posts', softUser, async (req, res) => {
         return res.json({
           ok: false, posts: [],
           warn: 'square_feed_failed',
-          detail: String(e2.message || e1.message || '').slice(0, 300),
+          // التفاصيل التقنية تظهر فقط عند طلبها صراحةً (DEBUG_ERRORS=1) — وإلا لا نكشف
+          // أسماء الجداول أو رسائل MySQL لأي زائر.
+          detail: (String(process.env.DEBUG_ERRORS || '') === '1')
+            ? String(e2.message || e1.message || '').slice(0, 300)
+            : 'خلل مؤقت في قاعدة البيانات',
           hint: 'قاعدة البيانات أو جدول الساحة — راجع /api/square/health'
         });
       }
@@ -6655,18 +6791,19 @@ app.get('/api/square/posts/:id/image', async (req, res) => {
   const pid = Number(req.params.id);
   if (!pid) return res.status(400).end();
   try {
-    const [[p]] = await pool.query('SELECT image FROM square_posts WHERE id = ?', [pid]);
+    const [[p]] = await pool.query('SELECT image FROM square_posts WHERE id = ? AND deleted_at IS NULL', [pid]);
     const raw = p && p.image ? String(p.image) : '';
     if (!raw) return res.status(404).end();
     const mm = /^data:([a-z0-9.+\/-]+);base64,([\s\S]+)$/i.exec(raw);
     if (!mm) { // رابط خارجي قديم
       res.setHeader('Cache-Control', 'public, max-age=3600');
-      return res.redirect(302, raw.slice(0, 2000));
+      return res.status(404).end(); // Unverified external/active-content media is not served.
     }
+    if (!/^image\/(jpeg|jpg|png|webp)$/i.test(mm[1])) return res.status(415).end();
     const buf = Buffer.from(mm[2], 'base64');
     const etag = '"sqimg-' + pid + '-' + buf.length + '"';
     res.setHeader('ETag', etag);
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
     if (req.headers['if-none-match'] === etag) { res.status(304).end(); return; }
     res.setHeader('Content-Type', mm[1].toLowerCase());
     res.setHeader('Content-Length', buf.length);
@@ -7284,7 +7421,7 @@ function pageIsAuthed(req) {
   const tok = verifyUserToken(tokenFromRequest(req));
   if (!tok) return false;
   const activeSid = getActiveSid(tok.id);
-  if (activeSid && tok.sid !== activeSid) return false;   // جهاز آخر سجّل دخوله
+  if (!activeSid || !tok.sid || tok.sid !== activeSid) return false;   // جهاز آخر سجّل دخوله
   return true;
 }
 
@@ -7434,9 +7571,9 @@ app.post('/api/auth/register', strictLimiter, async (req, res) => {
 // مخزنان مستقلان (بالذاكرة): رمز 6 خانات، صالح 5 دقائق، 5 محاولات.
 const withdrawOtps = new OtpStore({ ttlMs: 5 * 60 * 1000, maxTries: 5 });
 // رمز الدخول: 59 ثانية فقط، و3 محاولات للرمز الواحد (الحماية الحقيقية في loginGuard)
-const loginOtps = new DbOtpStore({ pool, scope: 'login', ttlMs: LOGIN_OTP_TTL_MS, maxTries: 3 });
-// حماية الحساب: 3 أخطاء → رمز جديد، و3 رموز فاشلة → قفل 24 ساعة
 const loginGuard = new DbLoginGuard({ pool });
+const loginOtps = new DbOtpStore({ pool, scope: 'login', ttlMs: LOGIN_OTP_TTL_MS, maxTries: 3,
+  hashSecret: process.env.OTP_HASH_SECRET || SESSION_SECRET, guard: loginGuard });
 // رمز تأكيد تغيير البريد (يُرسَل للبريد الجديد) — مُفتاح بمعرّف المستخدم
 const emailChangeOtps = new OtpStore({ ttlMs: 5 * 60 * 1000, maxTries: 5 });
 // رمز إعادة تعيين كلمة المرور (نسيت كلمة المرور) — مُفتاح بالبريد الإلكتروني
@@ -7456,7 +7593,7 @@ function resetOtpChannelOf(email) {
 function mailReallyConfigured() {
   try {
     // mailer.js كان يعيد true دائماً حتى بلا مفتاح → نتحقق من وجود مفتاح فعلي
-    const keys = ['SMTP_PASS', 'BREVO_API_KEY', 'SENDGRID_API_KEY', 'RESEND_API_KEY', 'MAIL_API_KEY',
+    const keys = ['EMAIL_USER', 'EMAIL_PASS', 'SMTP_PASS', 'BREVO_API_KEY', 'SENDGRID_API_KEY', 'RESEND_API_KEY', 'MAIL_API_KEY',
       'SMTP_HOST', 'MAIL_HOST', 'SMTP_USER', 'MAIL_USER', 'MAIL_USERNAME', 'GMAIL_USER'];
     if (!keys.some(function (k) { return String(process.env[k] || '').trim().length > 4; })) return false;
     return !!isMailerConfigured();
@@ -7465,28 +7602,17 @@ function mailReallyConfigured() {
 // الإرسال الفعلي: إن نجح → 'mail'، وإلا → 'screen' (لا نُوهم المستخدم ببريد لم يُرسل)
 async function deliverResetOtp(email, code, mins) {
   const key = String(email || '').toLowerCase();
-  let channel = 'screen';
-  if (mailReallyConfigured()) {
-    try {
-      const okSend = await sendMail({
-        to: email,
-        subject: 'إعادة تعيين كلمة المرور - Apex',
-        text: 'رمز إعادة تعيين كلمة المرور الخاص بك هو: ' + code + '\nالرمز صالح لمدة ' + mins + ' دقيقة. إن لم تطلب ذلك فتجاهل هذه الرسالة.',
-        html: renderEmailTemplate({
-          title: 'إعادة تعيين كلمة المرور',
-          intro: 'طلبت إعادة تعيين كلمة مرور حسابك في Apex. استخدم رمز التحقق التالي لمتابعة العملية:',
-          code: code,
-          lines: ['الرمز صالح لمدة ' + mins + ' دقيقة فقط.'],
-          note: 'إن لم تطلب إعادة التعيين فتجاهل هذه الرسالة، ولا تشارك هذا الرمز مع أحد.',
-        }),
-      });
-      // mailer.js يعيد false عند فشل الإرسال (لا يرمي) — لذلك نفحص القيمة
-      channel = okSend === false ? 'screen' : 'mail';
-    } catch (e) { channel = 'screen'; }
+  try {
+    if (!mailReallyConfigured()) throw new Error('mail_unavailable');
+    const sent = await sendMail({ to: email, subject: 'إعادة تعيين كلمة المرور - Apex',
+      text: 'رمز إعادة تعيين كلمة المرور: ' + code + '\nصالح لمدة ' + mins + ' دقيقة. لا تشاركه مع أحد.' });
+    if (sent === false) throw new Error('mail_unavailable');
+    _resetOtpChannel.set(key, { channel: 'mail', at: Date.now() });
+    return 'mail';
+  } catch (e) {
+    passwordResetOtps.clear(key);
+    throw new Error('mail_unavailable');
   }
-  _resetOtpChannel.set(key, { channel, at: Date.now() });
-  // في وضع التطوير الصريح فقط نُعيد الرمز في الرد (لبقاء أدواتك الحالية تعمل)
-  return channel;
 }
 
 // ---- نسيت كلمة المرور: الخطوة 1 — البحث عن البريد ثم إرسال رمز ----
@@ -7512,30 +7638,7 @@ app.post('/api/auth/forgot-password', strictLimiter, async (req, res) => {
 // ---- قراءة الرمز لعرضه على شاشة الاستعادة نفسها ----
 // لا يُعاد الرمز إلا لصفحة "نسيت كلمة المرور" (ترويسة داخلية يضعها المتصفح
 // نفسه، لا يستطيع موقع خارجي تزويرها) وخلال دقائق قليلة من إرساله.
-function resetOtpScreenAllowed(req) {
-  try {
-    const mode = String((req.get && (req.get('sec-fetch-mode') || req.get('Sec-Fetch-Mode'))) || '').toLowerCase();
-    const dest = String((req.get && (req.get('sec-fetch-dest') || req.get('Sec-Fetch-Dest'))) || '').toLowerCase();
-    if (mode === 'navigate' && (dest === 'document' || dest === 'empty' || dest === '')) return true;
-    // عملاء لا يرسلون ترويسات Fetch Metadata (بعض المتصفحات القديمة)
-    if (!mode && !dest) return true;
-    return false;
-  } catch (e) { return false; }
-}
-app.post('/api/auth/reset-password/code', strictLimiter, (req, res) => {
-  const email = String((req.body || {}).email || '').trim().toLowerCase();
-  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'bad_email' });
-  if (!resetOtpScreenAllowed(req)) return res.status(403).json({ error: 'forbidden' });
-  const rec = passwordResetOtps.peek(email);
-  if (!rec || Date.now() > rec.exp) {
-    if ((resetOtpChannelOf(email) || 'screen') === 'mail') return res.json({ ok: true, channel: 'mail' });
-    return res.status(404).json({ error: 'otp_expired' });
-  }
-  const channel = resetOtpChannelOf(email) || 'screen';
-  // وضع الشاشة: الرمز يُعرض على صفحة الاستعادة نفسها دائماً
-  if (channel === 'mail' && !process.env.OTP_DEBUG) return res.json({ ok: true, channel: 'mail' });
-  res.json({ ok: true, channel: 'screen', code: rec.code, expiresInSec: Math.max(0, Math.round((rec.exp - Date.now()) / 1000)) });
-});
+// /api/auth/reset-password/code is blocked by the emergency security gate.
 
 // ---- التحقق المسبق من الرمز (6 خانات) قبل الانتقال لشاشة كلمة المرور ----
 // المحاولة الخاطئة تُحسب على نفس عدّاد الرمز (5 محاولات) ولا تُستهلك عند النجاح هنا.
@@ -7544,16 +7647,8 @@ app.post('/api/auth/reset-password/check', strictLimiter, (req, res) => {
     const email = String((req.body || {}).email || '').trim().toLowerCase();
     const code = String((req.body || {}).code || '').trim();
     if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'bad_email' });
-    if (!/^[0-9]{6}$/.test(code)) return res.status(400).json({ error: 'otp_invalid' });
-    const rec = passwordResetOtps.peek(email);
-    if (!rec) return res.status(400).json({ error: 'otp_required' });
-    if (Date.now() > rec.exp) { passwordResetOtps.clear(email); return res.status(400).json({ error: 'otp_expired' }); }
-    if (Number(rec.tries) >= 5) { passwordResetOtps.clear(email); return res.status(400).json({ error: 'otp_locked' }); }
-    if (String(code) !== String(rec.code)) {
-      const left = passwordResetOtps.registerFailedTry(email);
-      if (left <= 0) return res.status(400).json({ error: 'otp_locked' });
-      return res.status(400).json({ error: 'otp_invalid', triesLeft: left });
-    }
+    const vr = passwordResetOtps.check(email, code);
+    if (!vr.ok) return res.status(400).json({ error: vr.error, triesLeft: vr.triesLeft });
     return res.json({ ok: true });
   } catch (err) {
     console.error('reset-password/check error:', err.message);
@@ -7561,112 +7656,7 @@ app.post('/api/auth/reset-password/check', strictLimiter, (req, res) => {
   }
 });
 
-// ============================================================
-//  صفحة/نقطة تطوير مؤقّتة — لجلب آخر رمز OTP لأنك ما بتقدر تفتح الحساب
-//  تُفعّل فقط بضبط DEV_RESET_PAGE على Render. بلا هذا المتغيّر = 404
-//  (يعني ما في أي باب مفتوح على الموقع الحقيقي).
-//  للتشغيل: DEV_RESET_PAGE=1   وللإيقاف: احذف المتغيّر أو DEV_RESET_PAGE=0
-// ============================================================
-const DEV_PAGE_ON = () => String(process.env.DEV_RESET_PAGE || '') === '1';
-
-// يحوّل الأخطاء العربية/المختلفة إلى حفظ موحّد ليقرأه المتصفح
-function devMsgOf(err) {
-  const m = { otp_invalid: 'الرمز غير صحيح', otp_expired: 'انتهت صلاحية الرمز',
-    otp_locked: 'محاولات كثيرة — اطلب رمزاً جديداً', otp_required: 'لا يوجد رمز فعّال لهذا البريد',
-    bad_email: 'بريد غير صالح', no_code: 'لا يوجد رمز فعّال لهذا البريد',
-    weak_password: 'كلمة المرور ضعيفة (8+ مع كبير وصغير ورقم ورمز)' };
-  return m[err] || ('خطأ: ' + err);
-}
-
-app.use((req, res, next) => {
-  if (!DEV_PAGE_ON()) return next();
-  const path = String(req.path || '');
-  if (path !== '/__dev' && path !== '/__dev/last-otp' && path !== '/__dev/unlock') return next();
-
-  // (1) صفحة بسيطة تريك آخر رمز لبريد معيّن
-  if (path === '/__dev' && req.method === 'GET') {
-    res.setHeader('Cache-Control', 'no-store');
-    return res.type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>DEV — رمز الدخول</title>
-<style>body{background:#0b0e11;color:#eaecef;font-family:Tahoma,system-ui;margin:0;padding:22px}
-.card{max-width:420px;margin:0 auto;background:#12161c;border:2px solid #f0b90b;border-radius:16px;padding:20px}
-h1{font-size:16px;color:#f0b90b;margin:0 0 14px}input{width:100%;padding:13px;border-radius:10px;border:1px solid #2b3139;background:#0b0e11;color:#fff;font-size:15px;box-sizing:border-box}
-button{margin-top:10px;width:100%;padding:13px;border:0;border-radius:10px;background:#f0b90b;color:#1e1e1e;font-weight:800;font-size:15px;cursor:pointer}
-.big{font:800 38px/1.2 ui-monospace,monospace;letter-spacing:12px;background:#000;border:1px dashed #555;border-radius:12px;padding:14px;text-align:center;margin:14px 0;user-select:all}
-.m{font-size:13px;color:#0ecb81;margin-top:10px}.e{color:#f6465d}.n{font-size:11.5px;color:#848e9c;line-height:1.8;margin-top:14px}
-.pw{display:none;margin-top:18px;border-top:1px solid #2b3139;padding-top:14px}</style></head><body>
-<div class="card"><h1>وضع التطوير — آخر رمز تحقق</h1>
-<input id="em" placeholder="البريد الإلكتروني" dir="ltr">
-<button onclick="go()">هات الرمز</button>
-<div id="out"></div>
-<div class="n">صفحة تطوير مؤقتة. تُشتغل فقط إذا كان DEV_RESET_PAGE=1. أوقفها بعد ما تخلص.</div>
-<div class="pw" id="pwbox"><h1 style="font-size:14px;margin-bottom:10px">تعيين كلمة مرور جديدة (بدون رمز)</h1>
-<input id="np" type="password" placeholder="كلمة المرور الجديدة" dir="ltr">
-<button onclick="unlock()">تعيين</button><div id="pwout"></div></div></div>
-<script>
-var EM='';
-function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function go(){var e=document.getElementById('em').value.trim().toLowerCase();EM=e;
- fetch('/__dev/last-otp?email='+encodeURIComponent(e)).then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d};});})
- .then(function(x){var o=document.getElementById('out');
-  if(!x.ok){o.innerHTML='<div class="m e">'+esc(x.d.msg||x.d.error||'تعذّر')+'</div>';return;}
-  o.innerHTML='<div class="big">'+esc(x.d.code)+'</div><div class="m">المتبقي: '+Math.round((x.d.expiresInSec||0)/60)+' دقيقة'+(x.d.kind?' • النوع: '+esc(x.d.kind):'')+'</div>';
-  document.getElementById('pwbox').style.display='block';})
- .catch(function(){document.getElementById('out').innerHTML='<div class="m e">تعذّر الاتصال</div>';});}
-function unlock(){var p=document.getElementById('np').value||'';
- fetch('/__dev/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:EM,password:p})})
- .then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d};});})
- .then(function(x){var o=document.getElementById('pwout');
-  o.innerHTML=x.ok?'<div class="m">تم تغيير كلمة المرور ✓ — روح سجّل دخول</div>':'<div class="m e">'+esc(x.d.msg||'فشل')+'</div>';})
- .catch(function(){document.getElementById('pwout').innerHTML='<div class="m e">تعذّر الاتصال</div>';});}
-</script></body></html>`);
-  }
-
-  // (2) آخر رمز فعّال للبريد (دخول أو استعادة) — للتشخيص فقط
-  if (path === '/__dev/last-otp' && req.method === 'GET') {
-   return (async () => {
-    res.setHeader('Cache-Control', 'no-store');
-    const email = String((req.query || {}).email || '').trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'bad_email', msg: 'بريد غير صالح' });
-    let rec = null, kind = '';
-    try { const a = passwordResetOtps.peek(email); if (a) { rec = a; kind = 'reset'; } } catch (e) {}
-    if (!rec) { try { const b = await loginOtps.peek(email); if (b) { rec = b; kind = 'login'; } } catch (e) {} }
-    if (!rec) return res.status(404).json({ error: 'no_code', msg: 'لا يوجد رمز فعّال لهذا البريد — اطلبه من صفحة الدخول أو الاستعادة' });
-    const left = Math.max(0, Math.round((rec.exp - Date.now()) / 1000));
-    if (left <= 0) return res.status(404).json({ error: 'otp_expired', msg: 'انتهت صلاحية الرمز' });
-    if (!rec.code) {
-      return res.status(409).json({ error: 'code_hashed', kind, expiresInSec: left,
-        msg: 'الرموز صارت مُخزّنة مشفّرة في القاعدة ولا يمكن استرجاعها — استخدم رمز التطوير الظاهر على شاشة الدخول.' });
-    }
-    return res.json({ ok: true, code: rec.code, kind, expiresInSec: left, triesLeft: rec.tries == null ? null : Math.max(0, 3 - Number(rec.tries)) });
-   })().catch(() => res.status(500).json({ error: 'server_error' }));
-  }
-
-  // (3) فتح الحساب: تعيين كلمة مرور جديدة بدون رمز (للتفعيل السريع بالبيئة)
-  if (path === '/__dev/unlock' && req.method === 'POST') {
-    return (async () => {
-      try {
-        const email = String((req.body || {}).email || '').trim().toLowerCase();
-        const pw = String((req.body || {}).password || '');
-        if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'bad_email', msg: 'بريد غير صالح' });
-        if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) {
-          return res.status(400).json({ error: 'weak_password', msg: 'كلمة المرور: 8+ أحرف وفيها حرف ورقم على الأقل' });
-        }
-        const user = await dbGetUserByEmail(email);
-        if (!user) return res.status(404).json({ error: 'not_found', msg: 'لا يوجد حساب بهذا البريد' });
-        await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashPassword(pw), user.id]);
-        try { setActiveSid(user.id, ''); } catch (e) {}
-        console.warn('[DEV] كلمة المرور أُعيد ضبطها عبر صفحة التطوير للبريد:', email);
-        return res.json({ ok: true });
-      } catch (e) {
-        console.error('[DEV unlock]', e.message);
-        return res.status(500).json({ error: 'server_error', msg: 'خطأ في الخادم' });
-      }
-    })();
-  }
-
-  return next();
-});
+// Development OTP/password bypass routes have been removed.
 
 // ---- نسيت كلمة المرور: الخطوة 2 — التحقق من الرمز وتعيين كلمة مرور جديدة ----
 app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
@@ -7694,13 +7684,13 @@ app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
     const vr = passwordResetOtps.verify(email, code);
     if (!vr.ok) return res.status(400).json({ error: vr.error });
     const user = await dbGetUserByEmail(email);
-    if (!user) return res.status(404).json({ error: 'not_found' });
+    if (!user || String(vr.meta.uid) !== String(user.id)) return res.status(400).json({ error: 'otp_invalid' });
     await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashPassword(newPassword), user.id]);
     try { store.addNotification && store.addNotification(String(user.id), { title: 'تغيير كلمة المرور', kind: 'security', body: 'تمّت إعادة تعيين كلمة مرور حسابك بنجاح. إن لم تكن أنت، تواصل مع الدعم فوراً.' }); } catch (e) {}
     try { logSecurity(req, { user: { id: String(user.id), uid: user.id, name: user.name || user.username || user.email, email: user.email }, kind: 'password_reset_done', severity: 'warning', detail: 'تمّت إعادة تعيين كلمة المرور بنجاح' }); } catch (e) {}
     try { await sendMail({ to: user.email, subject: 'تم تغيير كلمة المرور - Apex', text: 'تمّ تغيير كلمة مرور حسابك بنجاح. إن لم تكن أنت من قام بذلك، تواصل مع الدعم فوراً.' }); } catch (e) {}
     try { _resetOtpChannel.delete(email); } catch (e) {}
-    try { activeSessions[String(user.id)] = ''; saveSessions(); } catch (e) {}
+    try { setActiveSid(user.id, b64url(randomBytes(24))); } catch (e) {}
     res.json({ ok: true });
   } catch (err) {
     console.error('reset-password error:', err.message);
@@ -7709,7 +7699,7 @@ app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
 });
 
 // طلب رمز OTP لتأكيد السحب (يُرسل بالبريد + إشعار داخل التطبيق)
-app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, requireApproved, (req, res) => {
+app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, requireApproved, async (req, res) => {
   const body = req.body || {};
   const amount = Number(body.amount);
   const currency = String(body.currency || 'USDT').toUpperCase().slice(0, 12);
@@ -7718,13 +7708,14 @@ app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, require
   if (!amount || !isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'invalid_amount' });
 
   // أصدر رمزاً جديداً (6 خانات، صالح 5 دقائق) مرتبطاً بتفاصيل العملية
-  const { code, expiresInSec } = withdrawOtps.issue(req.user.id, { amount, currency, address });
+  // يرتبط رمز السحب بالهوية والمبلغ والعملة والعنوان، ويُلغي طلب جديد الرمز السابق.
+  const { code, expiresInSec } = withdrawOtps.issue(req.user.id, { amount, currency, address, uid: req.user.id });
 
   // أرسل الرمز بالبريد (best-effort)
-  try { sendOtp({ to: req.user.email, code, amount, currency }); } catch (e) {}
+  try { const sent = await sendOtp({ to: req.user.email, code, amount, currency }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { withdrawOtps.clear(req.user.id); return res.status(503).json({ error: 'mail_unavailable' }); }
   // في وضع الاختبار فقط (بلا بريد مُعدّ) نضع الرمز داخل إشعار بالتطبيق لتيسير التجربة؛
   // أمّا عند تفعيل البريد الحقيقي فلا نكشف الرمز داخل التطبيق إطلاقاً (يصل للإيميل فقط).
-  const emailOn = isMailerConfigured() && process.env.OTP_DEBUG !== 'true';
+  const emailOn = true; // OTP must be delivered out-of-band, never in the wallet notification.
   try {
     store.addNotification(req.user.id, {
       title: 'رمز تأكيد السحب',
@@ -7736,7 +7727,7 @@ app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, require
   } catch (e) {}
 
   // في بيئة العرض/الاختبار دون بريد مُعدّ نعيد devCode لتيسير التجربة.
-  const devMode = !isMailerConfigured() || process.env.OTP_DEBUG === 'true';
+  const devMode = false; // Never return an OTP to an unauthenticated/browser client.
   res.json({ ok: true, sent: true, expiresInSec,
     email: req.user.email || '', devCode: devMode ? code : undefined });
 });
@@ -7763,6 +7754,8 @@ app.post('/api/wallet/withdraw', strictLimiter, requireUser, requireApproved, as
     return res.status(400).json({ error: 'invalid_amount' });
   }
 
+  if (!address) return res.status(400).json({ error: 'address_required' });
+
   // ---- فحص الرصيد المتاح قبل أي شيء آخر (قبل إحراق رمز OTP) ----
   // المتاح = الرصيد − المحجوز لأوامر مفتوحة. لو ما يكفي نرفض فوراً
   // ونعيد الأرقام للواجهة حتى تعرضها للمستخدم بدل رسالة مبهمة.
@@ -7782,6 +7775,10 @@ app.post('/api/wallet/withdraw', strictLimiter, requireUser, requireApproved, as
   // ---- خطوة OTP: لازم رمز تأكيد صالح قبل تنفيذ السحب ----
   {
     const otp = String(body.otp || '').trim();
+    const rec = withdrawOtps.peek(req.user.id);
+    const meta = rec && rec.meta;
+    if (!meta || meta.uid == null || String(meta.uid) !== String(req.user.id) || Number(meta.amount) !== amount || String(meta.currency) !== currency || String(meta.address || '') !== address)
+      return res.status(400).json({ error: 'otp_transaction_mismatch' });
     const vr = withdrawOtps.verify(req.user.id, otp);
     if (!vr.ok) return res.status(400).json({ error: vr.error });
   }

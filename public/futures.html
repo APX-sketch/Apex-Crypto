@@ -441,6 +441,11 @@ const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>Number(n||0).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 function toast(m){const t=$('toast');t.textContent=m;t.className='toast show';setTimeout(()=>t.className='toast',2400);}
 function pdec(p){return p>=1000?2:p>=1?2:p>=0.1?4:6;}
+/* تعقيم: أي نص قادم من السوق/الحساب يُدرج في HTML يمر من هنا */
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];});}
+function symOk(v){return /^[A-Z0-9]{2,15}$/.test(String(v||''));}
+/* معرّفات الصفقات تُدرج داخل onclick → حروف وأرقام فقط */
+function sid(v){return String(v==null?'':v).replace(/[^A-Za-z0-9_\-]/g,'').slice(0,40);}
 
 /* ===== الإعدادات: كل الأسعار تُقرأ من سيرفرك (same-origin) ===== */
 const API_BASE='';                 /* فارغ = نفس نطاق السيرفر */
@@ -462,6 +467,8 @@ function _pickStartSym(){
   var q='';
   try{q=(new URLSearchParams(location.search).get('symbol')||'').toUpperCase();}catch(e){}
   var want=q||_lastSym()||'BTCUSDT';
+  /* الرمز يُدرج لاحقاً داخل HTML → نرفض أي شيء غير حروف/أرقام */
+  if(!/^[A-Z0-9]{2,15}$/.test(String(want)))want='BTCUSDT';
   var i=-1;
   for(var k=0;k<SYMBOLS.length;k++){if(SYMBOLS[k].s===want){i=k;break;}}
   if(i<0){SYMBOLS.unshift({s:want,b:want.replace(/USDT$/,'')});i=0;}
@@ -494,7 +501,14 @@ async function applyDelta(deltas){if(!FTOK){saveWallet();return true;}try{var r=
 async function pullWallet(){if(!FTOK)return;try{var r=await fetch('/api/wallet/futures',{headers:{'Authorization':'Bearer '+FTOK}});if(!r.ok)return;var d=await r.json();mirrorBalances(d.balances||{});}catch(e){}}
 
 /* الصفقات والسجل والعمولات */
-let positions=JSON.parse(localStorage.getItem('skygo_futures_pos')||'[]');
+/* ننظّف أي صفقة محفوظة قبل عرضها: الجهة والرمز والأرقام فقط والمعرّف حروف/أرقام */
+function num(v,d){var n=Number(v);return isFinite(n)?n:(d||0);}
+function cleanPos(p){if(!p||typeof p!=='object')return null;var sym=String(p.sym||'').toUpperCase();if(!symOk(sym))return null;
+  return {id:sid(p.id)||('p'+Math.random().toString(36).slice(2,8)),sym:sym,b:(symOk(String(p.b||'').toUpperCase())?String(p.b).toUpperCase():sym.replace(/USDT$/,'')),
+    side:(p.side==='short'?'short':'long'),lev:Math.max(1,Math.min(125,Math.floor(num(p.lev,1))||1)),margin:num(p.margin),notional:num(p.notional),
+    entry:num(p.entry),qty:num(p.qty),openFee:num(p.openFee),t:num(p.t,Date.now()),tp:(p.tp==null?null:num(p.tp)),sl:(p.sl==null?null:num(p.sl))};}
+function cleanPosList(a){return (Array.isArray(a)?a:[]).map(cleanPos).filter(Boolean);}
+let positions=cleanPosList(JSON.parse(localStorage.getItem('skygo_futures_pos')||'[]'));
 let lockedMargin=0,uPnL=0;
 let history=JSON.parse(localStorage.getItem('skygo_futures_hist')||'[]');
 let pending=JSON.parse(localStorage.getItem('skygo_futures_ord')||'[]');
@@ -530,7 +544,7 @@ async function pullState(){
     var srvT=Number(d.updated_at||0);
     var localHas=(positions.length||pending.length||history.length)?1:0;
     if(srvT>FS_STAMP&&!(FS_STAMP>srvT&&localHas)){
-      positions=Array.isArray(d.positions)?d.positions:[];
+      positions=cleanPosList(d.positions);
       pending=Array.isArray(d.pending)?d.pending:[];
       history=Array.isArray(d.history)?d.history:[];
       try{
@@ -575,7 +589,7 @@ let allSyms=[];
 async function loadSymbols(){
   try{const r=await fetch(API_BASE+'/api/exchangeInfo');if(!r.ok)throw 0;const d=await r.json();
     const arr=(d.symbols||[]).filter(s=>s.quoteAsset==='USDT'&&(!s.status||s.status==='TRADING'));
-    allSyms=arr.map(s=>({s:s.symbol,b:s.baseAsset}));
+    allSyms=arr.map(s=>({s:s.symbol,b:s.baseAsset})).filter(x=>symOk(x.s)&&symOk(x.b));
   }catch(e){}
   if(!allSyms.length){allSyms=['BTC','ETH','SOL','BNB','XRP','DOGE','ADA','LINK','AVAX','MATIC','DOT','LTC','TRX','SHIB','ATOM','UNI','APT','ARB','OP','FIL','NEAR','INJ','SUI','PEPE','TON','ICP','ETC','XLM','HBAR','RNDR','FTM','SAND','AAVE','GALA','WLD'].map(b=>({s:b+'USDT',b:b}));}
   /* دائماً أضف عملة المنصّة APX في مقدّمة البحث */
@@ -893,15 +907,16 @@ function renderOrders(){
   if(!pending.length){el.innerHTML='<div class="empty">لا توجد أوامر معلقة</div>';return;}
   el.innerHTML=pending.map(function(o){
     var dd=pdec(o.limit);var isL=o.side==='long';
-    return '<div class="pos"><div class="top"><div class="sy"><b>'+o.b+'/USDT</b>'+
-      '<span class="side '+o.side+'">'+(isL?'Long':'Short')+'</span>'+
-      '<span class="lev">'+o.lev+'x</span></div>'+
+    var oside=isL?'long':'short';
+    return '<div class="pos"><div class="top"><div class="sy"><b>'+esc(o.b)+'/USDT</b>'+
+      '<span class="side '+oside+'">'+(isL?'Long':'Short')+'</span>'+
+      '<span class="lev">'+(Math.abs(Math.floor(+o.lev||1))||1)+'x</span></div>'+
       '<div class="pnl"><div class="r" style="color:var(--gold2)">معلّق</div></div></div>'+
       '<div class="grid"><div class="c"><div class="k">نوع الأمر</div><div class="val">حد (Limit)</div></div>'+
       '<div class="c"><div class="k">سعر التنفيذ</div><div class="val">'+fmt(o.limit,dd)+'</div></div>'+
       '<div class="c"><div class="k">الهامش</div><div class="val">'+fmt(o.margin,2)+'</div></div>'+
       '<div class="c"><div class="k">الحجم</div><div class="val">'+fmt(o.notional,2)+'</div></div></div>'+
-      '<button class="cls" onclick="cancelOrder(\''+o.id+'\')">إلغاء الأمر</button></div>';
+      '<button class="cls" onclick="cancelOrder(\''+sid(o.id)+'\')">إلغاء الأمر</button></div>';
   }).join('');
 }
 function cancelOrder(id){
@@ -980,9 +995,10 @@ async function renderPositions(){
     const px=pxMap[p.sym]||p.entry;const gross=pnlOf(p,px);const roi=gross/p.margin*100;
     const up=gross>=0;const dd=pdec(px);const liq=p.side==='long'?p.entry*(1-1/p.lev):p.entry*(1+1/p.lev);
     const tpslLine=(p.tp!=null||p.sl!=null)?('<div class="tpsl-line">'+(p.tp!=null?'<span class="tp">حد الربح: '+fmt(p.tp,dd)+'</span>':'')+(p.sl!=null?'<span class="sl">حد الخسارة: '+fmt(p.sl,dd)+'</span>':'')+'</div>'):'';
-    return '<div class="pos"><div class="top"><div class="sy"><b>'+p.b+'/USDT</b>'+
-      '<span class="side '+p.side+'">'+(p.side==='long'?'Long':'Short')+'</span>'+
-      '<span class="lev">'+p.lev+'x</span></div>'+
+    var pside=p.side==='long'?'long':'short';
+    return '<div class="pos"><div class="top"><div class="sy"><b>'+esc(p.b)+'/USDT</b>'+
+      '<span class="side '+pside+'">'+(pside==='long'?'Long':'Short')+'</span>'+
+      '<span class="lev">'+(Math.abs(Math.floor(+p.lev||1))||1)+'x</span></div>'+
       '<div class="pnl"><div class="v '+(up?'up':'dn')+'">'+(up?'+':'')+fmt(gross,2)+'</div>'+
       '<div class="r '+(up?'up':'dn')+'">'+(up?'+':'')+roi.toFixed(2)+'%</div></div></div>'+
       '<div class="grid"><div class="c"><div class="k">سعر الدخول</div><div class="val">'+fmt(p.entry,dd)+'</div></div>'+
@@ -992,9 +1008,9 @@ async function renderPositions(){
       '<div class="c"><div class="k">الحجم</div><div class="val">'+fmt(p.notional,2)+'</div></div></div>'+
       tpslLine+
       '<div class="pactions">'+
-        '<button class="pbtn-ic" onclick="openLevSheet(\''+p.id+'\')"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></svg>الرافعة</button>'+
-        '<button class="pbtn-ic" onclick="openTpSlSheet(\''+p.id+'\')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>ربح/خسارة</button>'+
-        '<button class="cls" onclick="openCloseSheet(\''+p.id+'\')">إغلاق الصفقة</button>'+
+        '<button class="pbtn-ic" onclick="openLevSheet(\''+sid(p.id)+'\')"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></svg>الرافعة</button>'+
+        '<button class="pbtn-ic" onclick="openTpSlSheet(\''+sid(p.id)+'\')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg>ربح/خسارة</button>'+
+        '<button class="cls" onclick="openCloseSheet(\''+sid(p.id)+'\')">إغلاق الصفقة</button>'+
       '</div></div>';
   }).join('');
 }
@@ -1009,7 +1025,7 @@ function renderHistory(){
     let right;
     if(h.type==='open'){right='<div class="v">'+fmt(h.notional,2)+'</div>';}
     else{const up=(h.pnl||0)>=0;right='<div class="v '+(up?'up':'dn')+'">'+(up?'+':'')+fmt(h.pnl||0,2)+'</div>';}
-    return '<div class="hitem"><div class="l"><b>'+lbl+' · '+h.b+' '+sideTx+'</b>'+
+    return '<div class="hitem"><div class="l"><b>'+lbl+' · '+esc(h.b)+' '+sideTx+'</b>'+
       '<span>@ '+fmt(h.px,pdec(h.px))+' · '+ts+'</span></div>'+
       '<div class="r">'+right+'</div></div>';
   }).join('');
@@ -1027,10 +1043,10 @@ function renderXfers(){
     var toFut=(t.to==='futures')||(t.direction==='spot_to_futures');
     var cls=toFut?'in':'out';var arrow=toFut?'↓':'↑';
     var title=toFut?'تحويل إلى العقود':'تحويل إلى الفوري';
-    var cur=String(t.currency||'USDT');var amt=Number(t.amount||0);
+    var cur=String(t.currency||'USDT').toUpperCase();if(!/^[A-Z0-9]{2,12}$/.test(cur))cur='USDT';var amt=Number(t.amount||0);
     return '<div class="xitem"><div class="l"><span class="ar '+cls+'">'+arrow+'</span>'+
       '<div class="tx"><b>'+title+'</b><span>'+fmtTime(t.t||t.time||t.ts||Date.now())+'</span></div></div>'+
-      '<div class="r '+cls+'">'+(toFut?'+':'-')+fmt(amt,cur==='USDT'?2:6)+' '+cur+'</div></div>';
+      '<div class="r '+cls+'">'+(toFut?'+':'-')+fmt(amt,cur==='USDT'?2:6)+' '+esc(cur)+'</div></div>';
   }).join('');
 }
 async function pullXfers(){
@@ -1044,7 +1060,7 @@ async function pullXfers(){
     var sig=internal.length+'|'+(internal[0]?((internal[0].t||internal[0].time||'')+''+(internal[0].amount||'')):'');
     if(_xferInit&&sig!==_xferSeen&&internal.length){
       var t0=internal[0];var toFut=(t0.to==='futures')||(t0.direction==='spot_to_futures');
-      toast('✔ تم '+(toFut?'استلام':'إرسال')+' تحويل '+fmt(Number(t0.amount||0),2)+' '+String(t0.currency||'USDT')+' بنجاح');
+      toast('✔ تم '+(toFut?'استلام':'إرسال')+' تحويل '+fmt(Number(t0.amount||0),2)+' '+String(t0.currency||'USDT').replace(/[^A-Za-z0-9]/g,'')+' بنجاح');
       pullWallet();
     }
     _xferSeen=sig;_xferInit=true;

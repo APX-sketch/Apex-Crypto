@@ -65,15 +65,27 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
   <div class="lbl">اختر الشبكة</div>
   <div class="nets" id="nets"></div>
 
-  <div class="lbl">عنوان الإيداع (شبكة تجريبية)</div>
-  <div class="addrcard">
-    <div class="qrbox"><img id="qr" alt="QR" onerror="this.style.display='none'"></div>
-    <div class="addrlbl">عنوان <span id="netLbl">TRC20</span> لإيداع <span id="coinLbl">USDT</span></div>
-    <div class="addrval" id="addr">—</div>
-    <button class="cpbtn" onclick="copyAddr()">نسخ العنوان</button>
-    <div class="memo" id="memoWrap" style="display:none">
-      <div class="addrlbl" style="margin-top:14px">Memo / Tag (إلزامي)</div>
-      <div class="addrval" id="memo">—</div>
+  <div class="lbl">عنوان الإيداع</div>
+  <div class="addrcard" id="addrCard">
+    <div id="stLoad">
+      <div class="addrval" id="ldTxt">جارٍ جلب العنوان من الخادم…</div>
+    </div>
+    <div id="stOff" style="display:none">
+      <div class="addrval" style="border-color:rgba(246,70,93,.35);background:rgba(246,70,93,.07)">
+        <b style="color:#f6465d">الإيداع غير متاح حالياً</b><br>
+        <span style="font-weight:600;font-size:12px;color:var(--muted)">لا يوجد عنوان إيداع مفعّل لهذه العملة/الشبكة على الخادم، ولا نعرض أي عنوان مؤقت أو تجريبي. لا ترسل أي مبلغ إلى عنوان من خارج هذه الصفحة. تواصل مع الدعم لتفعيل الإيداع.</span>
+      </div>
+      <button class="cpbtn" id="supBtn" onclick="location.href='index.html#support'">تواصل مع الدعم</button>
+    </div>
+    <div id="stOk" style="display:none">
+      <div class="qrbox" id="qrBox" style="display:none"><img id="qr" alt="QR code للعنوان"></div>
+      <div class="addrlbl">عنوان <span id="netLbl"></span> لإيداع <span id="coinLbl"></span></div>
+      <div class="addrval" id="addr">—</div>
+      <button class="cpbtn" onclick="copyAddr()">نسخ العنوان</button>
+      <div class="memo" id="memoWrap" style="display:none">
+        <div class="addrlbl" style="margin-top:14px">Memo / Tag (إلزامي)</div>
+        <div class="addrval" id="memo">—</div>
+      </div>
     </div>
   </div>
 
@@ -81,32 +93,35 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
   <div class="rowinfo"><span>عدد التأكيدات</span><b id="conf">—</b></div>
 
   <div class="note"><svg viewBox="0 0 24 24"><path d="M12 2L2 21h20L12 2z"/><path d="M12 9v5M12 17h.01"/></svg>
-    <span>أرسل فقط <b id="warnCoin">USDT</b> عبر شبكة <b id="warnNet">TRC20</b> إلى هذا العنوان. إرسال عملة أو شبكة مختلفة قد يؤدي إلى فقدان الأموال نهائياً.</span></div>
+    <span>أرسل فقط <b id="warnCoin">USDT</b> عبر شبكة <b id="warnNet">TRC20</b> إلى العنوان المعروض. إرسال عملة أو شبكة مختلفة قد يؤدي إلى فقدان الأموال نهائياً.</span></div>
 </div>
 <div class="toast" id="toast"></div>
+
 <script>
-const $=id=>document.getElementById(id);
+/* الإيداع: لا يُولّد المتصفح أي عنوان. العنوان يأتي من الخادم فقط (حساب المستخدم) وإن لم يوجد نعرض حالة "غير متاح". */
+const $=function(id){return document.getElementById(id);};
 function toast(m,t){var e=$('toast');e.textContent=m;e.className='toast show '+(t||'');setTimeout(function(){e.className='toast '+(t||'');},2200);}
-function icoUrl(b){return 'https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@1a63530be6e374711a8554f31b17e4cb92c25fa5/128/color/'+b.toLowerCase()+'.png';}
+function icoUrl(b){return 'https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@1a63530be6e374711a8554f31b17e4cb92c25fa5/128/color/'+String(b).toLowerCase()+'.png';}
 const SESS=(function(){try{return JSON.parse(localStorage.getItem('skygo_session')||'null')||{};}catch(e){return {};}})();
 const TOKEN=(SESS&&SESS.token)||localStorage.getItem('apex_token')||'';
 
 const CATALOG=['USDT','BTC','ETH','BNB','SOL','XRP','ADA','DOGE','TRX','LTC'];
 const NETWORKS={
-  USDT:[['TRC20','TRON (TRC20)','≈ 1 USDT رسوم — الأرخص'],['BEP20','BNB Smart Chain (BEP20)','رسوم منخفضة'],['ERC20','Ethereum (ERC20)','رسوم أعلى'],['MATIC','Polygon',''],['ARBITRUM','Arbitrum One',''],['OP','Optimism',''],['SOL','Solana','']],
+  USDT:[['TRC20','TRON (TRC20)',''],['BEP20','BNB Smart Chain (BEP20)',''],['ERC20','Ethereum (ERC20)',''],['MATIC','Polygon',''],['ARBITRUM','Arbitrum One',''],['OP','Optimism',''],['SOL','Solana','']],
   USDC:[['ERC20','Ethereum (ERC20)',''],['BEP20','BNB Smart Chain (BEP20)',''],['MATIC','Polygon',''],['ARBITRUM','Arbitrum One',''],['OP','Optimism',''],['SOL','Solana','']],
-  BTC:[['BTC','Bitcoin','الشبكة الأصلية'],['BEP20','BNB Smart Chain (BEP20)','BTCB'],['LIGHTNING','Lightning Network','فوري']],
-  ETH:[['ERC20','Ethereum (ERC20)','الشبكة الأصلية'],['BEP20','BNB Smart Chain (BEP20)',''],['ARBITRUM','Arbitrum One',''],['OP','Optimism','']],
-  BNB:[['BEP20','BNB Smart Chain (BEP20)','الموصى به'],['BEP2','BNB Beacon Chain (BEP2)','']],
-  SOL:[['SOL','Solana','الشبكة الأصلية'],['BEP20','BNB Smart Chain (BEP20)','']],
+  BTC:[['BTC','Bitcoin',''],['BEP20','BNB Smart Chain (BEP20)','BTCB'],['LIGHTNING','Lightning Network','']],
+  ETH:[['ERC20','Ethereum (ERC20)',''],['BEP20','BNB Smart Chain (BEP20)',''],['ARBITRUM','Arbitrum One',''],['OP','Optimism','']],
+  BNB:[['BEP20','BNB Smart Chain (BEP20)',''],['BEP2','BNB Beacon Chain (BEP2)','']],
+  SOL:[['SOL','Solana',''],['BEP20','BNB Smart Chain (BEP20)','']],
   XRP:[['XRP','XRP Ledger','يتطلّب Memo/Tag'],['BEP20','BNB Smart Chain (BEP20)','']],
-  ADA:[['ADA','Cardano','الشبكة الأصلية'],['BEP20','BNB Smart Chain (BEP20)','']],
-  DOGE:[['DOGE','Dogecoin','الشبكة الأصلية'],['BEP20','BNB Smart Chain (BEP20)','']],
-  TRX:[['TRC20','TRON (TRC20)','الشبكة الأصلية'],['BEP20','BNB Smart Chain (BEP20)','']],
-  LTC:[['LTC','Litecoin','الشبكة الأصلية'],['BEP20','BNB Smart Chain (BEP20)','']]
+  ADA:[['ADA','Cardano',''],['BEP20','BNB Smart Chain (BEP20)','']],
+  DOGE:[['DOGE','Dogecoin',''],['BEP20','BNB Smart Chain (BEP20)','']],
+  TRX:[['TRC20','TRON (TRC20)',''],['BEP20','BNB Smart Chain (BEP20)','']],
+  LTC:[['LTC','Litecoin',''],['BEP20','BNB Smart Chain (BEP20)','']]
 };
-function netsFor(b){return NETWORKS[b]||[['BEP20','BNB Smart Chain (BEP20)',''],['ERC20','Ethereum (ERC20)','']];}
-var sel='USDT',selNet='TRC20';
+function netsFor(b){return NETWORKS[b]||[['BEP20','BNB Smart Chain (BEP20)','']];}
+var sel='USDT',selNet='TRC20',REQ=0,BUSY=false;
+var curAddr='',curMemo='';
 
 function renderCoins(){
   $('coins').innerHTML=CATALOG.map(function(b){
@@ -120,52 +135,66 @@ function renderNets(){
     return '<div class="net'+(n[0]===selNet?' sel':'')+'" onclick="pickNet(\''+n[0]+'\')"><div class="rd"></div><div class="nt"><b>'+n[0]+'</b><span>'+n[1]+(n[2]?' · '+n[2]:'')+'</span></div></div>';
   }).join('');
 }
-function pickCoin(b){sel=b;selNet='';renderCoins();renderNets();refresh();}
-function pickNet(code){selNet=code;renderNets();refresh();}
+function pickCoin(b){sel=b;selNet='';renderCoins();renderNets();loadAddr();}
+function pickNet(code){selNet=code;renderNets();loadAddr();}
 
-function seedRand(str){var h=2166136261;for(var i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return function(){h+=0x6D2B79F5;var t=Math.imul(h^h>>>15,1|h);t^=t+Math.imul(t^t>>>7,61|t);return ((t^t>>>14)>>>0)/4294967296;};}
-function genAddr(coin,net){
-  var r=seedRand((TOKEN||'guest')+'|'+coin+'|'+net);
-  var HEX='0123456789abcdef',B58='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz',B32='023456789acdefghjklmnpqrstuvwxyz';
-  function pick(chars,n){var s='';for(var i=0;i<n;i++)s+=chars[Math.floor(r()*chars.length)];return s;}
-  if(net==='TRC20')return 'T'+pick(B58,33);
-  if(net==='LIGHTNING')return 'lnbc'+pick(B32,42);
-  if(['ERC20','BEP20','ARBITRUM','OP','MATIC','BEP2'].indexOf(net)>=0)return '0x'+pick(HEX,40);
-  if(net==='BTC')return 'bc1q'+pick(B32,38);
-  if(net==='SOL')return pick(B58,44);
-  if(net==='XRP')return 'r'+pick(B58,32);
-  if(net==='ADA')return 'addr1'+pick(B32,54);
-  if(net==='DOGE')return 'D'+pick(B58,33);
-  if(net==='LTC')return 'ltc1'+pick(B32,38);
-  return '0x'+pick(HEX,40);
+var ADDR_RE=/^[A-Za-z0-9:_\-]{16,110}$/;
+var MEMO_RE=/^[A-Za-z0-9\-]{1,64}$/;
+function show(state){
+  $('stLoad').style.display=(state==='load')?'':'none';
+  $('stOff').style.display=(state==='off')?'':'none';
+  $('stOk').style.display=(state==='ok')?'':'none';
 }
-function depInfo(net){
-  var map={TRC20:['1 USDT','1 تأكيد'],BEP20:['0.0001','15 تأكيداً'],ERC20:['0.001','12 تأكيداً'],BTC:['0.0001','2 تأكيد'],ETH:['0.001','12 تأكيداً'],SOL:['0.01','1 تأكيد'],XRP:['1','1 تأكيد'],LIGHTNING:['0.000001','فوري'],MATIC:['0.01','100 تأكيد'],ARBITRUM:['0.001','1 تأكيد'],OP:['0.001','1 تأكيد'],DOGE:['1','6 تأكيدات'],LTC:['0.001','6 تأكيدات'],ADA:['1','15 تأكيداً'],BEP2:['0.01','1 تأكيد']};
-  return map[net]||['—','—'];
+function setMinConf(min,conf,coin){
+  var okMin=(min!=null&&isFinite(+min)&&+min>=0)?(+min):null;
+  $('minDep').textContent=okMin!=null?(okMin+' '+coin):'—';
+  var okC=(conf!=null&&isFinite(+conf)&&+conf>=0)?Math.floor(+conf):null;
+  $('conf').textContent=okC!=null?String(okC):'—';
 }
-var curAddr='',curMemo='';
-function refresh(){
-  curAddr=genAddr(sel,selNet);
-  $('addr').textContent=curAddr;
+async function loadAddr(){
+  var my=++REQ;
+  curAddr='';curMemo='';
+  $('addr').textContent='—';
   $('netLbl').textContent=selNet;$('coinLbl').textContent=sel;
   $('warnCoin').textContent=sel;$('warnNet').textContent=selNet;
-  var info=depInfo(selNet);
-  $('minDep').textContent=info[0]+(/^[0-9.]+$/.test(info[0])?' '+sel:'');
-  $('conf').textContent=info[1];
-  if(sel==='XRP'&&selNet==='XRP'){curMemo=''+Math.floor(seedRand(curAddr)()*9e8+1e8);$('memo').textContent=curMemo;$('memoWrap').style.display='block';}
-  else{$('memoWrap').style.display='none';curMemo='';}
-  var qr=encodeURIComponent(curAddr);
-  $('qr').style.display='block';
-  $('qr').src='https://api.qrserver.com/v1/create-qr-code/?size=170x170&margin=0&data='+qr;
+  $('memoWrap').style.display='none';$('memo').textContent='—';
+  $('qrBox').style.display='none';
+  var q=$('qr');if(q){q.removeAttribute('src');}
+  setMinConf(null,null,sel);
+  show('load');
+  if(!TOKEN){location.replace('login.html?next=deposit.html');return;}
+  try{
+    var url='/api/deposit/address?coin='+encodeURIComponent(sel)+'&network='+encodeURIComponent(selNet);
+    var r=await fetch(url,{headers:{'Accept':'application/json','Authorization':'Bearer '+TOKEN}});
+    var d={};try{d=await r.json();}catch(e){d={};}
+    if(my!==REQ)return;
+    var o=(d&&d.data&&typeof d.data==='object')?d.data:d;
+    var addr=o?(o.address||o.addr||o.depositAddress||''):'';
+    var memo=(o&&(o.memo||o.tag))?String(o.memo||o.tag):'';
+    if(!r.ok||!addr||!ADDR_RE.test(addr)){show('off');return;}
+    if(memo&&!MEMO_RE.test(memo))memo='';
+    curAddr=addr;curMemo=memo;
+    $('addr').textContent=addr;
+    if(memo){$('memo').textContent=memo;$('memoWrap').style.display='block';}
+    setMinConf(o.minDeposit!=null?o.minDeposit:o.min,o.confirmations!=null?o.confirmations:o.conf,sel);
+    /* QR من الخادم فقط وإن لم يوجد نبقي على العنوان النصي (لا نرسل العنوان لأي خدمة خارجية) */
+    if(o.qr&&/^https:\/\//i.test(String(o.qr))){$('qr').src=String(o.qr);$('qrBox').style.display='flex';}
+    show('ok');
+  }catch(e){
+    if(my!==REQ)return;
+    show('off');
+  }
 }
 function copyAddr(){
+  if(!curAddr){toast('لا يوجد عنوان لنسخه');return;}
   var txt=curAddr+(curMemo?('\nMemo: '+curMemo):'');
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){toast('تم نسخ العنوان','ok');},function(){fallbackCopy(txt);});}
   else fallbackCopy(txt);
 }
 function fallbackCopy(txt){try{var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);toast('تم نسخ العنوان','ok');}catch(e){toast('تعذّر النسخ');}}
 
-renderCoins(); renderNets(); refresh();
+renderCoins(); renderNets(); loadAddr();
+setInterval(function(){if(!document.hidden&&!BUSY){BUSY=true;loadAddr().then(function(){BUSY=false;});}},120000);
 </script>
 </body>
 </html>

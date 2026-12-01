@@ -454,7 +454,7 @@ function renderTradFi(){
   if(QSTR){const s=QSTR.toUpperCase();items=items.filter(a=>a.sym.toUpperCase().includes(s)||a.name.includes(QSTR));}
   if(!items.length){body.innerHTML=emptyState();return;}
   const groups={forex:'العملات (فوركس)',commodity:'السلع',index:'المؤشرات العالمية',stock:'الأسهم الأمريكية'};
-  let html='';
+  let html='<div style="padding:10px 4px 2px;font-size:11.5px;color:var(--muted);line-height:1.7">أسعار توضيحية (محاكاة) للعرض فقط — التداول على هذه الأسواق غير مفعّل على المنصّة.</div>';
   ['forex','commodity','index','stock'].forEach(g=>{
     const gi=items.filter(a=>a.cat===g);if(!gi.length)return;
     html+='<div class="tf-grp">'+groups[g]+'</div>';
@@ -489,7 +489,7 @@ function renderPredict(){
   let items=PREDICT.slice();
   if(QSTR){items=items.filter(p=>p.q.indexOf(QSTR)>=0);}
   if(!items.length){body.innerHTML=emptyState();return;}
-  body.innerHTML='<div class="pm-wrap">'+items.map(p=>{
+  body.innerHTML='<div style="padding:10px 4px 2px;font-size:11.5px;color:var(--muted);line-height:1.7">أسواق توضيحية بنسب واحجام تقديرية — الرهان غير مفعّل ولا تُقبل أي مبالغ.</div><div class="pm-wrap">'+items.map(p=>{
     const no=100-p.yes;
     return '<div class="pm-card"><div class="pm-q">'+esc(p.q)+'</div>'+
       '<div class="pm-meta"><span>ينتهي: '+esc(p.end)+'</span><span>الحجم: $'+fmtVol(p.vol)+'</span></div>'+
@@ -531,6 +531,7 @@ function renderOptions(){
     '</div>';
   });
   body.innerHTML=
+    '<div style="padding:8px 2px 2px;font-size:11.5px;color:var(--muted);line-height:1.7">أسعار عقود توضيحية محسوبة تقديرياً — شراء العقود غير مفعّل.</div>'+
     '<div class="opt-top"><div class="opt-seg">'+
       '<button class="'+(OPT.asset==='BTC'?'on':'')+'" onclick="optAsset(\'BTC\')">BTC</button>'+
       '<button class="'+(OPT.asset==='ETH'?'on':'')+'" onclick="optAsset(\'ETH\')">ETH</button>'+
@@ -555,13 +556,14 @@ function openTradeModal(cfg){
   else if(cfg.kind==='tradfi'){goTxt='فتح صفقة';}
   const priceLine=cfg.price!=null?'<div class="mdl-row"><span>'+(cfg.kind==='predict'?'سعر السهم':'العلاوة للوحدة')+'</span><b>'+(cfg.kind==='predict'?cfg.price+'¢':'$'+fmt(cfg.price,2))+'</b></div>':'';
   sheet.innerHTML='<div class="mdl-grip"></div>'+
-    '<div class="mdl-h">'+cfg.title+'</div>'+
-    '<div class="mdl-sub">'+cfg.sub+'</div>'+
+    '<div class="mdl-h">'+esc(cfg.title)+'</div>'+
+    '<div class="mdl-sub">'+esc(cfg.sub)+'</div>'+
     '<div class="mdl-amt"><input id="mdlAmt" type="text" inputmode="decimal" placeholder="0.00" oninput="mdlCalc()"><span class="cur">'+cfg.cur+'</span></div>'+
     '<div class="mdl-quick"><button onclick="mdlSet(25)">25</button><button onclick="mdlSet(100)">100</button><button onclick="mdlSet(500)">500</button><button onclick="mdlSet(1000)">1000</button></div>'+
     priceLine+
     '<div class="mdl-row"><span>التقدير</span><b id="mdlEst">—</b></div>'+
-    '<button class="mdl-go '+goCls+'" onclick="mdlConfirm()">'+goTxt+'</button>'+
+    (cfg.kind!=='spot'?'<div style="font-size:11.5px;color:#f0b90b;line-height:1.8;margin:2px 0 10px">هذا المنتج للعرض فقط وغير مفعّل — لن يُنفَّذ أي أمر ولن يُخصم أي مبلغ.</div>':'')+
+    '<button class="mdl-go '+goCls+'" onclick="mdlConfirm()">'+(cfg.kind!=='spot'?'غير مفعّل بعد':goTxt)+'</button>'+
     '<button class="mdl-x" onclick="closeMdl()">إلغاء</button>';
   $('mdl').classList.add('on');
   setTimeout(()=>{try{$('mdlAmt').focus();}catch(e){}},200);
@@ -574,12 +576,14 @@ function mdlCalc(){
   else{est.textContent='هامش $'+fmt(v,2);}
 }
 function mdlConfirm(){
+  const k=MDL?MDL.kind:'';
+  /* المنتجات غير المفعّلة تُرفض أولاً — لا تنفيذ ولا خصم مهما كان المبلغ */
+  if(k!=='spot'){closeMdl();toast('هذا المنتج غير مفعّل — لم يُنفَّذ أي أمر ولم يُخصم أي مبلغ');return;}
   const a=$('mdlAmt');const v=a?(parseFloat(a.value)||0):0;
   if(v<=0){toast('أدخل مبلغاً صحيحاً');return;}
-  const k=MDL?MDL.kind:'';const side=MDL?MDL.side:'';closeMdl();
-  if(k==='predict')toast('✓ تم تنفيذ توقّعك ('+(side==='yes'?'نعم':'لا')+') بمبلغ $'+fmt(v,2));
-  else if(k==='option')toast('✓ تم شراء عقد الخيار بمبلغ $'+fmt(v,2));
-  else toast('✓ تم فتح الصفقة بمبلغ $'+fmt(v,2));
+  closeMdl();
+  /* لا تنفيذ محلي ولا خصم: هذه المنتجات غير مفعّلة على السيرفر بعد */
+  toast('هذا المنتج غير مفعّل — لم يُنفَّذ أي أمر ولم يُخصم أي مبلغ');
 }
 function closeMdl(){$('mdl').classList.remove('on');MDL=null;}
 function toast(m){var e=$('toast');if(!e)return;e.textContent=m;e.style.opacity='1';e.style.transform='translate(-50%,0)';clearTimeout(window._tt);window._tt=setTimeout(function(){e.style.opacity='0';e.style.transform='translate(-50%,20px)';},2400);}

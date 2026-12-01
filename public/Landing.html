@@ -107,8 +107,70 @@ h1{font-size:24px;font-weight:800;margin:0 0 8px;letter-spacing:-.2px;animation:
 .legal a{color:var(--muted)}
 .spacer{flex:1}
 @media(max-width:380px){h1{font-size:21px}.wrap{padding:14px 16px 22px}}
+
+.lg-ov{position:fixed;inset:0;z-index:2147483000;display:none;align-items:center;justify-content:center;padding:14px;background:rgba(3,5,8,.8);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.lg-ov.on{display:flex}
+.lg-sheet{width:100%;max-width:720px;max-height:90vh;min-height:0;background:#0f1319;border:1px solid #2b3139;border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.65)}
+.lg-hd{display:flex;align-items:center;gap:10px;padding:14px 16px;min-height:54px;border-bottom:1px solid #2b3139;background:#131920}
+.lg-sum h2{margin:0 0 10px;font-size:14px;color:#fcd535}.lg-sum ul{margin:0;padding-inline-start:19px}.lg-sum li{margin-bottom:9px;font-size:13.5px;color:#e6ebf2;line-height:1.85}.lg-sum{padding-top:2px}.lg-more{margin:12px 0 0;font-size:12px;color:#848e9c}.lg-hd h2{margin:0;font-size:15.5px;line-height:1.45;font-weight:800;color:#eaecef}
+.lg-hd .lg-ver{font-size:11px;line-height:1.6;color:#848e9c;border:1px solid #2b3139;border-radius:999px;padding:1px 9px;white-space:nowrap;flex:0 0 auto}
+.lg-x{margin-inline-start:auto;background:transparent;border:0;color:#848e9c;font-size:24px;line-height:1;cursor:pointer;padding:2px 8px;border-radius:8px}
+.lg-x:hover{color:#fff;background:#1e2329}
+.lg-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;border-bottom:1px solid #2b3139;background:#0f1319}
+.lg-tab{letter-spacing:0;white-space:nowrap;background:transparent;border:1px solid #2b3139;color:#b7c0cc;padding:6px 11px;border-radius:999px;font-size:12px;font-family:inherit;cursor:pointer}
+.lg-tab.on{background:#fcd535;border-color:#fcd535;color:#181a20;font-weight:800}
+.lg-tab:focus-visible,.lg-x:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.lg-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:14px;line-height:1.9;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.lg-hd,.lg-tabs,.lg-ft{flex:0 0 auto}
+.lg-body section{background:#141a22;border:1px solid #293341;border-radius:10px;padding:13px 15px;margin-bottom:10px}
+.lg-body h2{display:flex;gap:8px;align-items:baseline;margin:0 0 8px;font-size:14.5px;color:#fff;font-weight:800}
+.lg-body .num{color:#fcd535;font-size:11.5px;font-weight:800}
+.lg-body ul{margin:0;padding-inline-start:18px}
+.lg-body li{margin-bottom:7px;font-size:13px;color:#dbe1ea}
+.lg-body .draft,.lg-body .alert{border-radius:9px;padding:11px 13px;font-size:12.5px;margin-bottom:10px}
+.lg-body .draft{color:#ffe598;border:1px solid #f0b90b;background:#29230f}
+.lg-body .alert{color:#ffd9dd;border:1px solid rgba(246,70,93,.55);background:#29151b}
+.lg-body .alert b{display:block;margin-bottom:3px}
+.lg-body .alert p{margin:0}
+.lg-ft{display:flex;align-items:center;gap:8px;padding:11px 14px;border-top:1px solid #2b3139;background:#131920}
+.lg-ft .lg-note{font-size:11px;color:#848e9c;margin-inline-end:auto;line-height:1.5}
+.lg-btn{background:#1e2329;border:1px solid #2b3139;color:#eaecef;border-radius:8px;padding:8px 14px;font-size:12.5px;font-family:inherit;cursor:pointer}
+.lg-btn:hover{border-color:#3a424c}
+.lg-btn.gold{background:#fcd535;border-color:#fcd535;color:#181a20;font-weight:800}
+body.lg-lock{overflow:hidden}
+@media(max-width:640px){.lg-ov{padding:8px}.lg-sheet{max-height:94vh;height:auto;border-radius:12px}.lg-tab{font-size:11.5px;padding:6px 9px}.lg-ft .lg-note{display:none}}
+@media print{.lg-ov{position:static;display:block;background:#fff;padding:0}.lg-sheet{max-height:none;max-width:100%;border:0;box-shadow:none}.lg-tabs,.lg-ft,.lg-x{display:none}}
+.lg-more a{color:#fcd535 !important;text-decoration:none !important;font-weight:700;border-bottom:1px solid rgba(252,213,53,.45);padding-bottom:2px}.lg-more{font-size:12.5px;line-height:1.95}
+.pwrules span:last-child{grid-column:1/-1}
+.legal-links{display:flex;justify-content:center;align-items:center;gap:7px;font-size:11.5px;margin-bottom:5px}
+.legal-links a{color:#9aa4b2;text-decoration:none;padding:2px 1px;border-radius:4px;transition:color .15s}
+.legal-links a:hover{color:#fcd535}
+.legal-links a:focus-visible{outline:2px solid #fcd535;outline-offset:2px}
+.legal-links i{font-style:normal;color:#5c6773;font-size:12px;line-height:1;transform:translateY(-1px)}
+.legal-note{font-size:11px;color:#6f7a87;line-height:1.7}
+.consents{margin:2px 0 18px;background:linear-gradient(180deg,#151b23,#11161d);border:1px solid #262f3b;border-radius:12px;padding:2px 14px 0;overflow:hidden}
+.consent{position:relative;display:grid;grid-template-columns:19px 1fr;gap:12px;align-items:start;padding:13px 0;cursor:pointer;transition:background .15s}
+.consent+.consent{border-top:1px solid rgba(255,255,255,.06)}
+.consent:hover{background:rgba(255,255,255,.015)}
+.consent input{position:absolute;opacity:0;width:0;height:0;margin:0}
+.consent .cx{width:19px;height:19px;margin-top:2px;border:1.5px solid #414d5c;border-radius:5px;background:#0d1117;display:grid;place-items:center;transition:background .16s,border-color .16s,box-shadow .16s}
+.consent .cx::after{content:'';width:9px;height:5px;border-left:2px solid #181a20;border-bottom:2px solid #181a20;transform:rotate(-45deg) scale(.4);opacity:0;transition:transform .16s,opacity .16s;margin-top:-2px}
+.consent input:checked+.cx{background:#fcd535;border-color:#fcd535;box-shadow:0 0 0 3px rgba(252,213,53,.12)}
+.consent input:checked+.cx::after{opacity:1;transform:rotate(-45deg) scale(1)}
+.consent input:focus-visible+.cx{outline:2px solid #fcd535;outline-offset:3px}
+.consent .ct{display:block;min-width:0}
+.consent .cmain{display:block;font-size:13.2px;line-height:1.8;color:#dde4ee;letter-spacing:0}
+.consent .csub{display:block;margin-top:4px;font-size:11.6px;line-height:1.7;color:#8b95a1}
+.consent a{color:#fcd535;font-weight:700;text-decoration:underline;text-decoration-color:rgba(252,213,53,.34);text-decoration-thickness:1px;text-underline-offset:4px;white-space:nowrap}
+.consent a:hover{color:#fff;text-decoration-color:rgba(255,255,255,.6)}
+.consent .cver{display:inline-block;margin-inline-start:5px;padding:0 7px;border:1px solid #2f3a48;border-radius:999px;font-size:10px;line-height:17px;color:#8d98a6;vertical-align:1px;white-space:nowrap}
+.consent .copt{display:inline-block;margin-inline-start:5px;padding:0 7px;border-radius:999px;background:#1c2430;font-size:10px;line-height:17px;color:#8d98a6;vertical-align:1px;white-space:nowrap}
+.consents .consent-note{margin:0 -14px;padding:11px 14px 12px;border-top:1px dashed rgba(255,255,255,.09);background:rgba(0,0,0,.16);font-size:11.4px;line-height:1.75;color:#8b95a1}
+@media(max-width:380px){.consent{grid-template-columns:18px 1fr;gap:10px}.consent .cmain{font-size:12.6px;line-height:1.85}}
 </style>
-<script src="i18n.js"></script>
+<script src="i18n.js" defer></script>
+</head>
+
 <body>
 <div class="wrap">
   <div class="topbar">
@@ -233,14 +295,37 @@ h1{font-size:24px;font-weight:800;margin:0 0 8px;letter-spacing:-.2px;animation:
         </div>
         <div class="thumb" id="thumb"><img id="thumbImg" alt="معاينة الوثيقة"></div>
         <input type="file" id="docFile" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="onPickFile(this)">
-        <div class="fhint">ارفع صورة واضحة للوثيقة (JPG/PNG) — الحد الأقصى 2 ميجابايت</div>
+        <div class="fhint">ارفع صورة واضحة للوثيقة · JPG أو PNG · حتى 2 ميجابايت</div>
         <div class="errtx" id="docErr">ارفع صورة واضحة للوثيقة</div>
       </div>
 
-      <label class="terms-check">
-        <input type="checkbox" id="regTerms">
-        <span>أوافق على <a href="terms.html" target="_blank">شروط الخدمة</a> و<a href="privacy.html" target="_blank">سياسة الخصوصية</a> الخاصة بمنصة Apex.</span>
-      </label>
+      <div class="consents" id="consents">
+        <label class="consent">
+          <input type="checkbox" id="regTerms" name="terms" required aria-describedby="consentNote">
+          <span class="cx" aria-hidden="true"></span>
+          <span class="ct">
+            <span class="cmain">أوافق على <a href="terms.html" data-legal="terms">الشروط والأحكام</a> و<a href="privacy.html" data-legal="privacy">سياسة الخصوصية</a></span>
+            <span class="csub">موافقة إلكترونية · إصدار 1.2</span>
+          </span>
+        </label>
+        <label class="consent">
+          <input type="checkbox" id="regRisk" name="risk" required>
+          <span class="cx" aria-hidden="true"></span>
+          <span class="ct">
+            <span class="cmain">قرأت <a href="terms.html#disclaimer" data-legal="risk">إفصاح المخاطر</a> وأفهم أن الأصول الرقمية قد تفقد قيمتها بالكامل.</span>
+            <span class="csub">لا ضمان ربح ولا حماية للودائع · أسعار APX قد تكون محاكاة داخلية.</span>
+          </span>
+        </label>
+        <label class="consent opt">
+          <input type="checkbox" id="regMarketing" name="marketing">
+          <span class="cx" aria-hidden="true"></span>
+          <span class="ct">
+            <span class="cmain">أوافق على استلام الرسائل التسويقية والعروض.</span>
+            <span class="csub">اختياري · قابل للسحب في أي وقت من الإعدادات.</span>
+          </span>
+        </label>
+        <p class="consent-note" id="consentNote">الموافقتان الأولى والثانية مطلوبتان لإنشاء الحساب.</p>
+      </div>
 
       <button class="btn" id="regBtn" onclick="submitRegister()">إنشاء الحساب</button>
       <div class="links">
@@ -249,7 +334,7 @@ h1{font-size:24px;font-weight:800;margin:0 0 8px;letter-spacing:-.2px;animation:
     </div>
   </div>
 
-  <div class="legal">بالمتابعة أنت توافق على <a href="terms.html">شروط الاستخدام</a> و<a href="privacy.html">سياسة الخصوصية</a> الخاصة بـ Apex.</div>
+  <div class="legal"><div class="legal-links"><a href="#" data-legal="terms">الشروط</a><i>·</i><a href="#" data-legal="privacy">الخصوصية</a><i>·</i><a href="#" data-legal="risk">المخاطر</a></div><div class="legal-note">لا نطلب كلمة المرور أو رمز التحقق منك في أي رسالة.</div></div>
 </div>
 <script>
 (function(){
@@ -409,8 +494,9 @@ h1{font-size:24px;font-weight:800;margin:0 0 8px;letter-spacing:-.2px;animation:
       showMsg('msg2','كلمة المرور ضعيفة — ارجع للبيانات وأضف حرف كبير وصغير ورقم ورمز.','err');
       return;
     }
-    var terms=$('regTerms');
-    if(terms&&!terms.checked){ showMsg('msg2','يجب الموافقة على شروط الخدمة وسياسة الخصوصية.','err'); return; }
+    var terms=$('regTerms'), risk=$('regRisk');
+    if(terms&&!terms.checked){ showMsg('msg2','يجب الموافقة على الشروط والأحكام وسياسة الخصوصية قبل إنشاء الحساب.','err'); openLegal('terms'); return; }
+    if(risk&&!risk.checked){ showMsg('msg2','يجب الإقرار بإفصاح المخاطر قبل إنشاء الحساب.','err'); openLegal('risk'); return; }
 
     var payload={
       name:($('regName').value||'').trim(),
@@ -418,7 +504,12 @@ h1{font-size:24px;font-weight:800;margin:0 0 8px;letter-spacing:-.2px;animation:
       password:$('regPass').value||'',
       country:($('regCountry').value||'').trim(),
       idDocType:($('docType').value||'national_id'),
-      idImage:DOC_DATAURL
+      idImage:DOC_DATAURL,
+      legalVersion:'1.2',
+      legalAccepted:true,
+      riskAccepted:true,
+      marketingOptIn:!!($('regMarketing')&&$('regMarketing').checked),
+      legalAcceptedAt:new Date().toISOString()
     };
 
     var btn=$('regBtn'), old=btn.textContent;
@@ -498,6 +589,89 @@ h1{font-size:24px;font-weight:800;margin:0 0 8px;letter-spacing:-.2px;animation:
   window.nextStep=nextStep; window.prevStep=prevStep; window.onPickFile=onPickFile;
   window.submitRegister=submitRegister; window.socialLogin=socialLogin; window.renderPw=renderPw;
   renderPw('');
+})();
+</script>
+<div class="lg-ov" id="lgOv" role="dialog" aria-modal="true" aria-labelledby="lgTitle" aria-describedby="lgDesc" hidden>
+  <div class="lg-sheet">
+    <div class="lg-hd">
+      <h2 id="lgTitle">الشروط والمخاطر</h2>
+      <span class="lg-ver">الإصدار 1.2 · مختصر</span>
+      <button type="button" class="lg-x" id="lgClose" aria-label="إغلاق">&times;</button>
+    </div>
+    <p id="lgDesc" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0">نافذة تقرأ فيها الشروط وسياسة الخصوصية وإفصاح المخاطر وحماية الأصول دون مغادرة صفحة التسجيل.</p>
+    <div class="lg-panels" role="tablist" aria-label="وثائق الاستخدام" style="display:none"></div><div class="lg-tabs" role="tablist" aria-label="أقسام مختصرة مع رابط النص الكامل"><button type="button" class="lg-tab on" id="lgTab-risk" role="tab" aria-controls="lgPanel-risk" aria-selected="true" data-tab="risk">إخلاء المسؤولية</button><button type="button" class="lg-tab" id="lgTab-terms" role="tab" aria-controls="lgPanel-terms" aria-selected="false" data-tab="terms">الشروط والأحكام</button><button type="button" class="lg-tab" id="lgTab-assets" role="tab" aria-controls="lgPanel-assets" aria-selected="false" data-tab="assets">حماية الأصول الرقمية</button><button type="button" class="lg-tab" id="lgTab-privacy" role="tab" aria-controls="lgPanel-privacy" aria-selected="false" data-tab="privacy">سياسة الخصوصية</button></div><div class="lg-body" id="lgBody" tabindex="0"><article class="lg-panel" data-panel="risk" role="tabpanel" aria-labelledby="lgTab-risk"><section class="lg-sum"><h2>باختصار</h2><ul><li>قد تخسر كل المبلغ. لا يوجد ربح مضمون ولا حماية للودائع.</li><li>تقلّب حادّ، وسيولة قد تمنع الخروج، وأعطال تقنية أو هجمات.</li><li>أسعار APX داخلية وقد تكون محاكاة: ليست سعر سوق ولا دليل تنفيذ.</li><li>تأكد أن استخدامك مسموح في بلدك؛ القوانين تختلف.</li><li>لا تشارك رمز التحقق أو عبارة الاسترداد مع أي شخص.</li><li>لا تودع مبلغاً لا تتحمّل خسارته.</li></ul><p class="lg-more">للتفاصيل الكاملة: <a href="terms.html" target="_blank" rel="noopener">الشروط الكاملة</a></p></section></article><article class="lg-panel" data-panel="terms" role="tabpanel" aria-labelledby="lgTab-terms" hidden><section class="lg-sum"><h2>باختصار</h2><ul><li>استخدامك للمنصة يعني موافقتك على الشروط وسياسة الخصوصية وإفصاح المخاطر.</li><li>لازم 18 عاماً أو أكثر، وأهلية قانونية، وحساب واحد ببيانات صحيحة.</li><li>التنفيذ والتسوية على السيرفر؛ الرقم في الواجهة ليس دليلاً على رصيد أو صفقة.</li><li>مسؤوليتك: حماية كلمة المرور والرموز، ومراجعة العنوان والمبلغ قبل أي تحويل.</li><li>ممنوع: غسل الأموال، التلاعب، الاختراق، الحسابات الوهمية. المخالفة تعرّض الحساب للتعليق.</li><li>قد نوقف خدمة أو نعدّل الشروط، وتُنشر التعديلات الجوهرية قبل سريانها.</li></ul><p class="lg-more">للتفاصيل الكاملة: <a href="terms.html" target="_blank" rel="noopener">الشروط الكاملة</a></p></section></article><article class="lg-panel" data-panel="assets" role="tabpanel" aria-labelledby="lgTab-assets" hidden><section class="lg-sum"><h2>باختصار</h2><ul><li>أرصدة المستخدمين مسجّلة منفصلة عن أموال تشغيل المنصة.</li><li>المفاتيح تُدار بفصل واجبات، وأغلب الأصول في حفظ بارد.</li><li>السحب: عنوان موثوق، وقفل مؤقت بعد أي تغيير أمني، وإشعار لك.</li><li>لا نستخدم أصولك أو نقرّضها دون موافقة منفصلة وواضحة.</li><li>أي احتياطي أو تأمين يُعلن بنطاقه ودليله فقط، دون مبالغة.</li><li>التجميد لسبب قانوني موثّق، مع قناة اعتراض ومراجعة.</li></ul><p class="lg-more">للتفاصيل الكاملة: <a href="terms.html" target="_blank" rel="noopener">الشروط الكاملة</a></p></section></article><article class="lg-panel" data-panel="privacy" role="tabpanel" aria-labelledby="lgTab-privacy" hidden><section class="lg-sum"><h2>باختصار</h2><ul><li>نجمع بيانات الحساب والهوية، وسجلات الدخول والعمليات، وبيانات الجهاز.</li><li>نستخدمها لتشغيل الخدمة والتحقق والأمان ومكافحة الاحتيال والامتثال.</li><li>لا نبيع بياناتك؛ نشاركها مع مزوّدي الخدمة أو السلطات عند وجود سند قانوني.</li><li>نحتفظ بها للمدة اللازمة قانوناً، ثم نحذفها أو نجعلها مجهولة.</li><li>حقوقك: اطلاع، تصحيح، حذف، اعتراض، وسحب موافقة التسويق.</li><li>طلبات الخصوصية عبر قناة الدعم الرسمية مع وسم «طلب خصوصية».</li></ul><p class="lg-more">للتفاصيل الكاملة: <a href="privacy.html" target="_blank" rel="noopener">سياسة الخصوصية الكاملة</a></p></section></article></div>
+    <div class="lg-ft">
+      <span class="lg-note">مختصر. النص الكامل في terms.html وprivacy.html. الإغلاق لا يعني الموافقة.</span>
+      <button type="button" class="lg-btn" id="lgPrint">طباعة</button>
+      <button type="button" class="lg-btn gold" id="lgAgree">أوافق على الشروط</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id);};
+  var OV=$('lgOv'), BODY=$('lgBody'), CLOSE=$('lgClose'), lastFocus=null, cur='risk';
+  if(!OV||!BODY) return;
+  var tabs=OV.querySelectorAll('.lg-tab'), panels=OV.querySelectorAll('.lg-panel');
+  function showTab(key){
+    var ok=false;
+    for(var i=0;i<panels.length;i++){
+      var on=panels[i].getAttribute('data-panel')===key;
+      panels[i].hidden=!on; if(on) ok=true;
+    }
+    if(!ok){ key='risk'; for(var j=0;j<panels.length;j++){ panels[j].hidden=panels[j].getAttribute('data-panel')!=='risk'; } }
+    for(var k=0;k<tabs.length;k++){
+      var sel=tabs[k].getAttribute('data-tab')===key;
+      tabs[k].classList.toggle('on',sel);
+      tabs[k].setAttribute('aria-selected',sel?'true':'false');
+      tabs[k].tabIndex=sel?0:-1;
+    }
+    cur=key;
+    BODY.scrollTop=0;
+  }
+  function openLegal(key){
+    lastFocus=document.activeElement;
+    OV.hidden=false; OV.classList.add('on');
+    document.body.classList.add('lg-lock');
+    showTab(key||'risk');
+    setTimeout(function(){ CLOSE.focus(); },0);
+  }
+  function closeLegal(){
+    OV.classList.remove('on'); OV.hidden=true;
+    document.body.classList.remove('lg-lock');
+    if(lastFocus&&lastFocus.focus){ try{ lastFocus.focus(); }catch(e){} }
+  }
+  window.openLegal=openLegal; window.closeLegal=closeLegal;
+  CLOSE.addEventListener('click',closeLegal);
+  OV.addEventListener('click',function(e){ if(e.target===OV) closeLegal(); });
+  document.addEventListener('keydown',function(e){
+    if(OV.hidden) return;
+    if(e.key==='Escape'){ e.preventDefault(); closeLegal(); return; }
+    if(e.key==='Tab'){
+      var f=OV.querySelectorAll('button:not([tabindex="-1"]),[href],input,select,textarea');
+      if(!f.length) return;
+      var first=f[0], last=f[f.length-1];
+      if(e.shiftKey&&document.activeElement===first){ e.preventDefault(); last.focus(); }
+      else if(!e.shiftKey&&document.activeElement===last){ e.preventDefault(); first.focus(); }
+    }
+  });
+  OV.addEventListener('click',function(e){
+    var t=e.target.closest?e.target.closest('.lg-tab'):null;
+    if(t) showTab(t.getAttribute('data-tab'));
+  });
+  var PR=$('lgPrint'); if(PR) PR.addEventListener('click',function(){ window.print(); });
+  var AG=$('lgAgree');
+  if(AG) AG.addEventListener('click',function(){
+    var c=$('regTerms');
+    if(c){ c.checked=true; try{ c.dispatchEvent(new Event('change',{bubbles:true})); }catch(e){} }
+    closeLegal();
+  });
+  document.addEventListener('click',function(e){
+    var a=e.target.closest?e.target.closest('a[data-legal]'):null;
+    if(!a) return;
+    e.preventDefault();
+    openLegal(a.getAttribute('data-legal'));
+  });
 })();
 </script>
 </body>

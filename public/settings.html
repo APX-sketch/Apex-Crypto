@@ -140,8 +140,8 @@ async function emailSend(){
     $('emStep1').classList.add('hidden');
     $('emStep2').classList.remove('hidden');
     $('emOtp').focus();
-    if(d.devCode){showMsg('emMsg','info','وضع التجربة — الرمز: '+d.devCode);}
-    else{showMsg('emMsg','ok','أرسلنا رمزاً إلى '+pendingEmail+'. الرمز صالح لمدة 5 دقائق.');}
+    /* لا نعرض أي رمز من الخادم — الرمز يوصل للبريد الجديد فقط */
+    showMsg('emMsg','ok','أرسلنا رمزاً إلى '+pendingEmail+'. الرمز صالح لمدة 5 دقائق.');
   }catch(e){showMsg('emMsg','err','تعذّر الاتصال بالخادم.');}
   finally{b.disabled=false;b.textContent='إرسال رمز التأكيد';}
 }

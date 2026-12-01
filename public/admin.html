@@ -712,6 +712,8 @@ const $=id=>document.getElementById(id);
 let TOKEN=localStorage.getItem('apex_admin_token')||'';
 let USERS=[],FILTER='',CHATS=[],CURCHAT=null,POLL=null;
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+/* literal JS آمن داخل خاصية HTML: JSON + HTML-escape، فما ينكسر الخيط ولا ينفّذ كود */
+function jsq(v){return JSON.stringify(String(v==null?'':v)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function toast(m){const t=$('toast');t.textContent=m;t.className='toast show';setTimeout(()=>t.className='toast',2200);}
 function fmtNum(n){n=+n||0;if(n>=1e6)return (n/1e6).toFixed(n>=1e7?0:1).replace(/\.0$/,'')+'M';if(n>=1e3)return (n/1e3).toFixed(n>=1e4?0:1).replace(/\.0$/,'')+'K';return ''+n;}
 function fmtTime(ms){const d=new Date(ms);return d.toLocaleString('ar',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}
@@ -724,7 +726,7 @@ function idCell(u){
   return '<td><span class="doctype">لا توجد وثيقة</span></td>';
 }
 async function viewId(id){
-  try{const d=await api('/api/admin/users/'+id+'/id-doc');
+  try{const d=await api('/api/admin/users/'+encodeURIComponent(id)+'/id-doc');
     $('idModalType').textContent=docLabel(d.type);
     $('idModalImg').src=d.image;
     $('idModal').classList.add('on');
@@ -766,7 +768,7 @@ async function renderBal(){
           '<td style="direction:ltr;text-align:right;color:var(--muted)">'+fmt(spot[k])+'</td>'+
           '<td style="direction:ltr;text-align:right;color:var(--muted)">'+fmt(fut[k])+'</td>'+
           '<td style="direction:ltr;text-align:right;font-weight:800">'+fmt(ov[k])+'</td>'+
-          '<td style="text-align:left"><button class="btn ghost sm" onclick="pickCoin(\''+esc(k)+'\')">تعديل</button></td>'+
+          '<td style="text-align:left"><button class="btn ghost sm" onclick="pickCoin('+jsq(k)+')">تعديل</button></td>'+
         '</tr>';
       }).join('')+'</tbody></table>';
   }catch(e){$('balList').innerHTML='<div class="empty">تعذّر تحميل الأرصدة</div>';}
@@ -1247,7 +1249,7 @@ async function axLoadHoldings(){
   if($('axHoldTot'))$('axHoldTot').textContent='السعر $'+Number(price).toFixed(4)+' · الإجمالي '+Number(totQty).toLocaleString('en-US')+' APX ≈ $'+Number(totUsd).toLocaleString('en-US',{maximumFractionDigits:2});
   if(!items.length){ box.innerHTML='<div style="color:var(--muted);padding:14px">لا توجد أرصدة APX بعد.</div>'; return; }
   box.innerHTML='<table><thead><tr><th>البريد</th><th>رصيد APX</th><th>القيمة (USDT)</th><th>إجراء</th></tr></thead><tbody>'+
-    items.map(function(it){return '<tr><td>'+esc(it.email)+'</td><td>'+Number(it.qty).toLocaleString('en-US',{maximumFractionDigits:6})+'</td><td>$'+Number(it.usdt).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+'</td><td><button class="btn ghost sm" onclick="axPickHold('+"'"+esc(it.email).replace(/'/g,"\\'")+"'"+','+Number(it.qty)+')">تعديل</button></td></tr>';}).join('')+
+    items.map(function(it){return '<tr><td>'+esc(it.email)+'</td><td>'+Number(it.qty).toLocaleString('en-US',{maximumFractionDigits:6})+'</td><td>$'+Number(it.usdt).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+'</td><td><button class="btn ghost sm" onclick="axPickHold('+jsq(it.email)+','+Number(it.qty)+')">تعديل</button></td></tr>';}).join('')+
     '</tbody></table>';
 }
 /* اختيار مستخدم من الجدول لتعبئة نموذج الإدارة */
@@ -1472,7 +1474,7 @@ async function loadUsers(){
     if(!users.length){$('usersTable').innerHTML='<div class="empty">لا يوجد مستخدمون</div>';return;}
     const st={pending:'قيد المراجعة',approved:'موافَق',rejected:'مرفوض',banned:'محظور'};
     $('usersTable').innerHTML='<table><thead><tr><th>الاسم</th><th>البريد</th><th>UID</th><th>الهوية</th><th>الحالة</th><th></th></tr></thead><tbody>'+
-      users.map(u=>{let a='';var nm=esc(u.name).replace(/'/g,"\\'");
+      users.map(u=>{let a='';var nm=String(u.name||'');
         // زر فك التجميد بارز وواضح أولاً عندما يكون الرصيد مجمّداً
         if(u.frozen){a+='<button class="btn green sm" style="background:var(--green);color:#06281b;font-weight:800;border:0;box-shadow:0 0 0 2px rgba(14,203,129,.35)" onclick="unfreeze(\''+u.id+'\')">❄ فك التجميد</button>';}
         if(u.status==='pending')a+='<button class="btn green sm" onclick="approve(\''+u.id+'\')">موافقة</button><button class="btn red sm" onclick="reject(\''+u.id+'\')">رفض</button>';
@@ -1480,9 +1482,9 @@ async function loadUsers(){
         else if(u.status==='banned')a+='<button class="btn green sm" onclick="unban(\''+u.id+'\')">رفع الحظر</button>';
         else if(u.status==='rejected')a+='<button class="btn green sm" onclick="approve(\''+u.id+'\')">موافقة</button>';
         if(u.status!=='rejected'&&!u.frozen){a+='<button class="btn ghost sm" onclick="freeze(\''+u.id+'\')">❄ تجميد الرصيد</button>';}
-        if(!u.banPermanent){a+='<button class="btn ghost sm" style="color:var(--red)" onclick="banPermanent(\''+u.id+'\',\''+nm+'\')">🚫 حظر نهائي</button>';}
-        a+='<button class="btn ghost sm" onclick="openNotify(\''+u.id+'\',\''+nm+'\')">🔔 إشعار/رصيد</button>';
-        a+='<button class="btn ghost sm" onclick="openBal(\''+u.id+'\',\''+nm+'\')">أرصدة وعملات</button>';
+        if(!u.banPermanent){a+='<button class="btn ghost sm" style="color:var(--red)" onclick="banPermanent('+u.id+','+jsq(nm)+')">🚫 حظر نهائي</button>';}
+        a+='<button class="btn ghost sm" onclick="openNotify('+u.id+','+jsq(nm)+')">🔔 إشعار/رصيد</button>';
+        a+='<button class="btn ghost sm" onclick="openBal('+u.id+','+jsq(nm)+')">أرصدة وعملات</button>';
         a+='<button class="btn ghost sm" onclick="delUser(\''+u.id+'\')">حذف</button>';
         var badges='<span class="pill '+u.status+'">'+st[u.status]+'</span>';
         if(u.status==='banned'&&u.banUntil&&u.banUntil>Date.now())badges+=' <span class="pill pending" title="حظر مؤقّت">⏱ '+banLeft(u.banUntil)+'</span>';
@@ -1959,7 +1961,7 @@ async function loadReports(){
           '<td class="acts">'+
             '<button class="btn ghost sm" style="color:var(--red);border-color:rgba(246,70,93,.4)" onclick="adminDelPost('+p.id+',this);setTimeout(loadReports,600)">حذف المنشور</button>'+
             '<button class="btn ghost sm" onclick="markHandled('+p.id+',this)">✓ تمت المعالجة</button>'+
-            '<button class="btn red sm" onclick="banPermanent('+p.user_id+',\''+esc(p.author||'').replace(/'/g,"\\'")+'\',this)">🚫 حظر نهائي</button>'+
+            '<button class="btn red sm" onclick="banPermanent('+p.user_id+','+jsq(p.author==null?'':p.author)+',this)">🚫 حظر نهائي</button>'+
           '</td></tr>';
       }).join('')+'</tbody></table>';
   }catch(e){box.innerHTML='<div class="empty">تعذّر تحميل البلاغات — تحقّق من الصلاحية</div>';}
@@ -2011,13 +2013,13 @@ async function loadSecurity(){
 async function loadChats(){
   try{const {chats}=await api('/api/admin/chats');CHATS=chats;
     if(!chats.length){$('chatList').innerHTML='<div class="empty">لا توجد محادثات</div>';return;}
-    $('chatList').innerHTML=chats.map(c=>'<div class="ci'+(CURCHAT===c.userId?' on':'')+'" onclick="openChat(\''+c.userId+'\')"><div class="top"><span class="nm">'+esc(c.name)+'</span>'+(c.unread>0?'<span class="un">'+c.unread+'</span>':'')+'</div><div class="pv">'+(c.last.from==='admin'?'أنت: ':'')+esc(c.last.text)+'</div></div>').join('');
+    $('chatList').innerHTML=chats.map(c=>'<div class="ci'+(CURCHAT===c.userId?' on':'')+'" onclick="openChat('+jsq(c.userId)+')"><div class="top"><span class="nm">'+esc(c.name)+'</span>'+(c.unread>0?'<span class="un">'+c.unread+'</span>':'')+'</div><div class="pv">'+(c.last.from==='admin'?'أنت: ':'')+esc(c.last.text)+'</div></div>').join('');
   }catch(e){}
 }
 async function openChat(userId){
   CURCHAT=userId;
   const c=CHATS.find(x=>x.userId===userId);
-  $('chatHead').innerHTML=c?esc(c.name)+' <span>('+esc(c.email)+' · UID '+c.uid+')</span>':'محادثة';
+  $('chatHead').innerHTML=c?esc(c.name)+' <span>('+esc(c.email)+' · UID '+esc(c.uid)+')</span>':'محادثة';
   $('chatInputWrap').style.display='flex';
   document.querySelectorAll('.ci').forEach(el=>el.classList.remove('on'));
   await renderChat();refreshStats();
