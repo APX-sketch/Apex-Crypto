@@ -214,7 +214,7 @@ h1{font-size:24px;font-weight:800;margin:0 0 18px;letter-spacing:-.2px;animation
       <div class="fld" id="fldEmail">
         <label for="email" data-i18n="email">البريد الإلكتروني/رقم الهاتف</label>
         <div class="box">
-          <input id="email" type="text" inputmode="email" autocomplete="username" placeholder="" dir="ltr" style="text-align:right">
+          <input id="email" name="email" type="email" inputmode="email" autocomplete="username" placeholder="" dir="ltr" style="text-align:right">
           <button class="clear" id="emailClear" type="button" onclick="clearEmail()" aria-label="مسح">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></svg>
           </button>
@@ -253,7 +253,7 @@ h1{font-size:24px;font-weight:800;margin:0 0 18px;letter-spacing:-.2px;animation
       <div class="fld" id="fldPass">
         <label for="pass" data-i18n="password">كلمة المرور</label>
         <div class="box">
-          <input id="pass" type="password" autocomplete="current-password" placeholder="">
+          <input id="pass" name="password" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" placeholder="">
           <button class="eye" type="button" onclick="togglePass(this)" aria-label="إظهار كلمة المرور">
             <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/><path class="slash" d="M4 4l16 16" style="display:none"/></svg>
           </button>
@@ -668,35 +668,55 @@ function otpBack(){
 /* حُذف جلب الرمز من الخادم: كان يكشف رمز أي حساب لأي زائر (استيلاء حسابات) */
 function fetchDevCode(email, cb){ if(cb)cb(''); }
 
+var LOGIN_BUSY=false;
+function loginFailureText(status,code){
+  var messages={
+    invalid_credentials:'البريد أو كلمة المرور غير صحيحة.',
+    mail_unavailable:'تم التحقق من كلمة المرور، لكن تعذّر إرسال رمز الدخول بالبريد. يلزم إصلاح إعداد إرسال البريد على الخادم.',
+    otp_storage_unavailable:'خدمة حفظ رموز الدخول غير متاحة. المشكلة من الخادم، وليست من كلمة المرور.',
+    password_required:'أعد إدخال كلمة المرور ثم اطلب رمزاً جديداً.',
+    otp_resend_failed:'تعذّر إرسال رمز جديد بسبب عطل بالخادم.',
+    banned:'تم حظر هذا الحساب. تواصل مع الدعم.',
+    pending:'حسابك قيد المراجعة من الإدارة.',
+    rejected:'تم رفض طلب الحساب. تواصل مع الدعم.'
+  };
+  var text=messages[code] || (status===429?'طلبات كثيرة — انتظر قليلاً ثم حاول مجدداً.':
+    (status>=500?'تعذّر تسجيل الدخول بسبب عطل بالخادم. ليست رسالة رفض لكلمة المرور.':
+     (status===404?'مسار تسجيل الدخول غير موجود على الخادم المنشور.':
+      (status===401?'تعذّر التحقق من بيانات الدخول.':'تعذّر إتمام تسجيل الدخول.'))));
+  // Only a short machine code + HTTP status, never a token/password/raw server response.
+  var safe=String(code||'unexpected_response').replace(/[^a-zA-Z0-9_]/g,'_').slice(0,48);
+  return text+' [HTTP '+status+' / '+safe+']';
+}
 async function doLogin(){
-  const email=EMAIL_OK||document.getElementById('email').value.trim(), pass=document.getElementById('pass').value;
+  if(LOGIN_BUSY)return;
+  const email=String(EMAIL_OK||document.getElementById('email').value).trim().toLowerCase();
+  const pass=document.getElementById('pass').value;
   if(!email||!pass)return showMsg('الرجاء إدخال البريد وكلمة المرور');
-  const btn=document.getElementById('submitBtn'); btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true');
+  clearMsgSoft();setFieldErr('fldPass','passErr','');
+  const btn=document.getElementById('submitBtn');LOGIN_BUSY=true;
+  btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true');
+  const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),30000);
   try{
-    const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:pass})});
-    const d=await r.json();
+    const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:pass}),signal:controller.signal});
+    const d=await r.json().catch(()=>({error:'non_json_response'}));
     if(!r.ok){
       if(d.error==='locked_24h'){openOtpScreen(email);showMsg(' ','ok');otpLock(d.retryAfterSec||86400);}
-      else if(d.error==='pending')showMsg('حسابك قيد المراجعة من الإدارة. الرجاء الانتظار حتى الموافقة.','warn');
-      else if(d.error==='rejected')showMsg('تم رفض طلبك'+(d.reason?(': '+d.reason):'.'),'err');
-      else if(d.error==='banned')showMsg('تم حظر هذا الحساب. تواصل مع الدعم.','err');
-      else{showMsg('البريد أو كلمة المرور غير صحيحة','err');var pe=document.getElementById('passErr');if(pe)pe.textContent='كلمة المرور غير صحيحة';document.getElementById('fldPass').classList.add('bad');}
-      btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy');return;
-    }
-    btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy');
-    if(d.otpRequired){
-      openOtpScreen(d.email||email);
-      otpStartTimer();
-      /* لا نعرض أي رمز من الخادم ولا نجلبه: الرمز يصل للبريد فقط */
-      if(d.mailSent===false){
-        showMsg('تعذّر إرسال البريد. اطلب رمزاً جديداً أو تواصل مع الدعم.','warn');
-      } else {
-        showMsg('تم إرسال رمز التحقق إلى بريدك — صالح 59 ثانية.','ok');
+      else{
+        showMsg(loginFailureText(r.status,d.error),'err');
+        if(r.status===401&&d.error==='invalid_credentials')setFieldErr('fldPass','passErr','البريد أو كلمة المرور غير صحيحة');
       }
       return;
     }
+    if(d.otpRequired){
+      openOtpScreen(d.email||email);otpStartTimer();
+      showMsg('تم إرسال رمز التحقق إلى بريدك — صالح '+(Number(d.expiresInSec)||59)+' ثانية.','ok');
+      return;
+    }
+    if(!d.ok||!d.token||!d.user){showMsg('ردّ الدخول غير مكتمل من الخادم [HTTP '+r.status+' / invalid_login_response]','err');return;}
     finishLogin(d);
-  }catch(e){showMsg('خطأ في الاتصال بالخادم','err');btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy');}
+  }catch(e){showMsg(e.name==='AbortError'?'انتهت مهلة اتصال الدخول. حاول مجدداً — لم تُرفض كلمة المرور.':'تعذّر الاتصال بالخادم. تحقّق من الشبكة وحاول مجدداً.','err');}
+  finally{clearTimeout(timeout);LOGIN_BUSY=false;btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy');}
 }
 
 function mapOtpErr(e){
@@ -752,12 +772,12 @@ async function doResend(){
   var rs=document.getElementById('otpResend'); if(rs)rs.classList.add('dis');
   showMsg('جارٍ إرسال رمز جديد...','ok');
   try{
-    const r=await fetch('/api/auth/login/resend-otp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:OTP_EMAIL})});
+    const r=await fetch('/api/auth/login/resend-otp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:OTP_EMAIL,password:document.getElementById('pass').value})});
     const d=await r.json().catch(function(){return{};});
     if(!r.ok){
       if(d.error==='locked_24h'){otpLock(d.retryAfterSec||86400);showMsg(' ','ok');return;}
       if(rs)rs.classList.remove('dis');
-      showMsg('تعذّر إعادة الإرسال، حاول مجدداً.','err');
+      showMsg(loginFailureText(r.status,d.error),'err');
       return;
     }
     OTP_TRIES=OTP_MAX_TRIES;
@@ -776,7 +796,7 @@ function finishLogin(d){
       id: d.user.id,
       uid: d.user.id,
       username: d.user.username,
-      name: d.user.username,
+      name: d.user.name || d.user.username || '',
       email: d.user.email,
       token: d.token
     };

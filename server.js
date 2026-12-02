@@ -2867,7 +2867,7 @@ app.post('/api/auth/login', strictLimiter, async (req, res) => {
     // 4. خطوة OTP لتسجيل الدخول (تحقق ثنائي):
     //    بعد نجاح كلمة المرور نُرسِل رمزاً للبريد ولا نُصدِر التوكن
     //    إلا بعد التحقق من الرمز (/api/auth/login/verify-otp).
-    //    يُعطّل بضبط LOGIN_OTP=false.
+    //    رمز البريد إلزامي؛ لا يُسمح بتعطيله في هذا الإصدار.
     if (String(process.env.LOGIN_OTP || 'true') !== 'false') {
       // 4-أ. جهاز موثوق؟ إن أرسل العميل trustToken + deviceId صالحين
       //      لهذا المستخدم → نتجاوز OTP ونُصدِر التوكن مباشرة.
@@ -3832,6 +3832,87 @@ setInterval(() => {
   markets.setRequiredSymbols(orders.filter(o => o.status === 'open').map(o => o.sym));
   markets.refreshWatch().catch(e => console.warn('[order-price-feed]',e.message));
 }, 10000).unref();
+
+// Read-only canonical valuation: one snapshot for Home and Wallet.
+// No browser balances, URL user IDs or local futures positions are trusted.
+const walletSummaryInflight = new Map();
+const walletSummaryCache = new Map();
+function summaryBalances(raw) {
+  const out = {};
+  for (const [key, value] of Object.entries(raw || {})) {
+    const c = String(key).toUpperCase();
+    const n = Number(value);
+    if (/^[A-Z0-9]{1,20}$/.test(c) && Number.isFinite(n) && n !== 0) out[c] = n;
+  }
+  return out;
+}
+async function readWalletSummary(user) {
+  const balances = summaryBalances(user.balances);
+  const futures = summaryBalances(futuresBalances(user.id));
+  const apxQty = Math.max(0, Number(apx.getHold(user.email)) || 0);
+  // APX has its own central holdings store. Override, never count twice.
+  if (apxQty) balances.APX = apxQty; else delete balances.APX;
+  const apxPrice = Number(apx.config().price);
+  const signature = JSON.stringify([balances, futures, apxPrice]);
+  const key = String(user.id);
+  const cached = walletSummaryCache.get(key);
+  if (cached && cached.signature === signature && Date.now()-cached.at < 10000) return cached.data;
+  const flightKey = key + '|' + signature;
+  if (walletSummaryInflight.has(flightKey)) return walletSummaryInflight.get(flightKey);
+  const task = (async () => {
+    const coins = [...new Set(Object.keys(balances).concat(Object.keys(futures)))];
+    const symbols = coins.filter(c => c !== 'APX' && !STABLES.has(c) && ((balances[c] || 0) !== 0 || (futures[c] || 0) !== 0)).map(c => c+'USDT');
+    let refreshFailed = false;
+    try {
+      markets.touch(symbols);
+      if (typeof markets.refreshSymbols === 'function') await markets.refreshSymbols(symbols);
+      else refreshFailed = true;
+    } catch (_) { refreshFailed = true; }
+    const quotes = {}, missing = [], staleSymbols = [];
+    for (const c of coins) {
+      let px = null, pct = 0;
+      if (STABLES.has(c)) px = 1;
+      else if (c === 'APX') px = apxPrice;
+      else {
+        const sym = c+'USDT';
+        px = priceOf(sym);
+        const ticker = markets.get(sym);
+        pct = Number(ticker && (ticker.P != null ? ticker.P : ticker.priceChangePercent)) || 0;
+        const at = markets.freshAt && markets.freshAt.get(sym);
+        if (!at || Date.now()-at > 30000) staleSymbols.push(sym);
+      }
+      if (!(Number.isFinite(px) && px > 0)) { px = null; missing.push(c); }
+      quotes[c] = { price: px, pct };
+    }
+    function value(b) {
+      let n = 0;
+      for (const [c, amount] of Object.entries(b)) {
+        if (quotes[c].price === null) return null;
+        n += amount * quotes[c].price;
+      }
+      return Number.isFinite(n) ? n : null;
+    }
+    const spotUsd = value(balances), futuresUsd = value(futures);
+    const totalUsd = spotUsd === null || futuresUsd === null ? null : spotUsd + futuresUsd;
+    const status = missing.length ? 'incomplete' : (refreshFailed || staleSymbols.length ? 'stale' : 'ok');
+    const data = { ok: true, version: 'wallet-summary-1', status, asOf: Date.now(),
+      balances, futures, prices: quotes, spotUsd, futuresUsd, totalUsd,
+      missingPrices: missing, staleSymbols,
+      scope: 'server_spot_plus_futures_balances_plus_apx',
+      localFuturesPositionsIncluded: false };
+    walletSummaryCache.set(key, { at: Date.now(), signature, data });
+    // Bounded cache; no account data is ever shared across IDs.
+    if (walletSummaryCache.size > 500) walletSummaryCache.delete(walletSummaryCache.keys().next().value);
+    return data;
+  })().finally(() => walletSummaryInflight.delete(flightKey));
+  walletSummaryInflight.set(flightKey, task);
+  return task;
+}
+app.get('/api/wallet/summary', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try { res.json(await readWalletSummary(req.user)); }
+  catch (e) { console.error('[wallet/summary]', e.message); res.status(503).json({error:'wallet_summary_unavailable'}); }
+});
 
 // ---- Wallet: my deposit address + incoming-deposit ledger ----
 // The client credits its local wallet from any new deposits (idempotent by id)
@@ -7414,12 +7495,12 @@ app.post('/api/admin/square/users/:uid/ban-permanent', requireAdmin, async (req,
 // الحل: قائمة صفحات عامة مسموحة صراحةً، وكل ما عداها يتطلّب توكناً موقّعاً صالحاً.
 const PUBLIC_PAGES = new Set([
   'index.html', 'login.html', 'register.html', 'landing.html', 'Landing.html',
-  'guide.html', 'quick-start.html', 'markets.html', 'square-guide.html',
+  'guide.html', 'quick-start.html', 'markets.html', 'trading.html', 'futures.html', 'square-guide.html',
   'square-stats.html', 'reset-password.html', 'verify.html', 'terms.html',
   'privacy.html', '404.html', 'offline.html', 'trast.html', 'favicon.ico', 'robots.txt',
 ]);
 // تنبيه: أي صفحة جديدة تُضاف لاحقاً تُعتبر محمية تلقائياً إلا إذا أُدرجت هنا.
-// الصفحات المحمية الحالية: wallet, trading, futures, admin, settings, profile,
+// الصفحات المحمية الحالية: wallet, admin, settings, profile,
 // deposit, withdraw, transfer, copy, square, assets, convert, notifications ...
 
 // اقبل التوكن من هيدر Authorization أو من الكوكي (cookie) — الصفحات تُفتح
@@ -7444,15 +7525,20 @@ function tokenFromRequest(req) {
   return tok;
 }
 
-function pageIsAuthed(req) {
+async function pageIsAuthed(req) {
   const tok = verifyUserToken(tokenFromRequest(req));
   if (!tok) return false;
   const activeSid = getActiveSid(tok.id);
   if (!activeSid || !tok.sid || tok.sid !== activeSid) return false;   // جهاز آخر سجّل دخوله
-  return true;
+  try {
+    const dbu = await dbGetUserById(tok.id);
+    if (!dbu) return false;
+    await maybeExpireTempBan(dbu);
+    return dbu.status !== 'banned';
+  } catch (_) { return false; }
 }
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   const rawPath = String(req.path || '/');
   if (rawPath.startsWith('/api/')) return next();          // الـAPI يحمي نفسه بـrequireUser
@@ -7469,7 +7555,7 @@ app.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     return next();
   }
-  if (pageIsAuthed(req)) return next();                    // مسجّل دخول → اسمح
+  if (await pageIsAuthed(req)) return next();                    // مسجّل دخول → اسمح
 
   // غير مسجّل حاول فتح صفحة محمية: أعِده لتسجيل الدخول مع وجهته
   const nxt = encodeURIComponent('/' + name);

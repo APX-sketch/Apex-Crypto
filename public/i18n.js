@@ -29,7 +29,7 @@
         localStorage.removeItem('apex_token');
         localStorage.setItem('apex_logout_reason','device');
       }catch(e){}
-      try{ location.replace('login.html?reason=device'); }
+      try{ if(/(?:^|\/)(?:index|markets|trading|futures)\.html$/.test(_p)||_p==='/'){location.replace(location.pathname+'?guest=1');}else{location.replace('login.html?reason=device');} }
       catch(e){ location.href='login.html?reason=device'; }
     }
     window.fetch=function(){

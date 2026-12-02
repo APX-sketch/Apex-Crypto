@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
+<script src="guest-session.js"></script>
+<link rel="stylesheet" href="guest-session.css">
 <meta charset="utf-8">
 <script src="api-config.js"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
@@ -934,7 +936,7 @@ let chartFit=true;   /* true = اضبط العرض تلقائياً مرة وا�
 
 /* ===== المحفظة (السيرفر هو المصدر الموثوق، مع نسخة محلية لكل حساب) ===== */
 /* ===== وضع الزائر: التداول يُعرض كاملاً، لكن الشراء/البيع يطلب تسجيل الدخول ===== */
-var GUEST_MODE=(function(){try{var x=JSON.parse(localStorage.getItem('skygo_session')||'null');return !(x&&x.email);}catch(e){return true;}})();
+var GUEST_MODE=(function(){try{var x=JSON.parse(localStorage.getItem('skygo_session')||'null');return !(x&&x.token)&&!localStorage.getItem('apex_token');}catch(e){return true;}})();
 function guestGo(to){location.href=(to||'login.html')+'?next='+encodeURIComponent('trading.html');}
 function needLogin(){guestGo('login.html');}
 (function(){
@@ -962,12 +964,12 @@ function setFav(sym,on){var a=loadFavArr();var i=a.indexOf(sym);if(on&&i<0)a.pus
 function loadWallet(){var w=localStorage.getItem(WKEY());if(w){try{return JSON.parse(w);}catch(e){}}
   var init={USDT:0,ETH:0,BTC:0,BNB:0,SOL:0,XRP:0};localStorage.setItem(WKEY(),JSON.stringify(init));return init;}
 /* ===== التداول الافتراضي (Demo) — محفظة وهمية معزولة تماماً ===== */
-var DEMO=localStorage.getItem('apex_demo')==='1';
+var DEMO=!GUEST_MODE&&localStorage.getItem('apex_demo')==='1';
 function DWKEY(){return 'apex_demo_wallet_'+_uid(TSESS.email);}
 function loadDemoWallet(){var w=localStorage.getItem(DWKEY());if(w){try{return JSON.parse(w);}catch(e){}}
   var init={USDT:50000,BTC:0,ETH:0,BNB:0,SOL:0,XRP:0};localStorage.setItem(DWKEY(),JSON.stringify(init));return init;}
 function useServer(){return TOK && !DEMO;}
-let wallet=DEMO?loadDemoWallet():loadWallet();
+let wallet=GUEST_MODE?{USDT:0,BTC:0,ETH:0,BNB:0,SOL:0,XRP:0}:(DEMO?loadDemoWallet():loadWallet());
 function saveWallet(){localStorage.setItem(DEMO?DWKEY():WKEY(),JSON.stringify(wallet));}
 /* السيرفر هو مصدر الحقيقة للرصيد. نبثّ "نبضة" فقط (دون إرسال الرصيد) حتى تبقى
    حالة "نشط" دقيقة أثناء التصفّح، ونعكس الرصيد المعتمد من السيرفر محلياً. */
@@ -978,7 +980,7 @@ function syncSeen(){heartbeat();}
 /* يطبّق تغييرات الرصيد (موجب/سالب) على السيرفر جمعياً ثم يعكس الناتج المعتمد.
    التحديث المحلي المتفائل يكون قد طُبّق من المُستدعي قبل النداء. الضيف (بلا توكن)
    يكتفي بالحفظ المحلي. */
-async function applyDelta(deltas){if(DEMO||!TOK){saveWallet();return true;}try{var r=await fetch('/api/wallet/apply',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOK},body:JSON.stringify({deltas:deltas||{}})});if(r.ok){var d=await r.json();if(d&&d.balances)mirrorBalances(d.balances);if(d&&d.locked)mirrorLocked(d.locked);return true;}}catch(e){}saveWallet();return false;}
+async function applyDelta(deltas){if(!ApexGuest.verified())return false;if(DEMO){saveWallet();return true;}try{var r=await fetch('/api/wallet/apply',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOK},body:JSON.stringify({deltas:deltas||{}})});if(r.ok){var d=await r.json();if(d&&d.balances)mirrorBalances(d.balances);if(d&&d.locked)mirrorLocked(d.locked);return true;}}catch(e){}saveWallet();return false;}
 async function pullWallet(){if(!TOK)return;try{var r=await fetch('/api/wallet/me',{headers:{'Authorization':'Bearer '+TOK}});if(!r.ok)return;var d=await r.json();mirrorBalances(d.balances||{});mirrorLocked(d.locked||{});}catch(e){}}
 function bal(c){if(window.APX&&c===APX.BASE)return APX.hold();return +(wallet[c]||0);}
 /* الرصيد المحجوز (موجود بالمحفظة لكن غير قابل للتصرّف حتى يُفكّ الأمر) */
@@ -989,20 +991,20 @@ function lockedOf(c){return +(lockedMap[c]||0);}
 function avail(c){var v=bal(c)-lockedOf(c);return v>0?v:0;}
 /* للضيوف: احسب المحجوز محلياً من الأوامر المعلّقة */
 function recomputeLocalLocked(){if(useServer())return;var m={};for(var i=0;i<pendingOrders.length;i++){var o=pendingOrders[i];var c,a;if(o.type==='tpsl'||o.side==='sell'){c=o.b;a=o.q;}else{c=o.qc||'USDT';a=o.p*o.q*(1+FEE_RATE);}c=String(c).toUpperCase();m[c]=(m[c]||0)+a;}lockedMap=m;}
-let feeTotal=parseFloat(localStorage.getItem('apex_fees_collected')||'0');
+let feeTotal=GUEST_MODE?0:parseFloat(localStorage.getItem('apex_fees_collected')||'0');
 function addFee(f){feeTotal+=f;localStorage.setItem('apex_fees_collected',feeTotal.toFixed(8));const ft=$('feeTotal');if(ft)ft.textContent=fmt(feeTotal,2)+' USDT';reportFee(f,'spot');}
 /* يُبلّغ السيرفر بقيمة العمولة ليُحوّلها إلى حساب عمولات المنصة (منفصل عن أرصدة المستخدمين) */
 function reportFee(f,src){if(DEMO||!TOK||!(f>0))return;try{fetch('/api/wallet/fee',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOK},body:JSON.stringify({amount:f,currency:'USDT',source:src||'spot'})}).catch(function(){});}catch(e){}}
 function loadHist(){return JSON.parse(localStorage.getItem(HKEY())||'[]');}
 function HKEY(){return 'skygo_hist_'+_uid(TSESS.email);}
 function saveHist(h){localStorage.setItem(HKEY(),JSON.stringify(h.slice(0,60)));}
-let history=loadHist();
+let history=GUEST_MODE?[]:loadHist();
 let statsFromTicker=false;
 /* الأوامر المعلّقة (Limit) — مفصولة لكل حساب على حدة (لا تتسرّب بين الحسابات) */
 function PKEY(){return 'skygo_pending_'+_uid(TSESS.email);}
 function loadPend(){return JSON.parse(localStorage.getItem(PKEY())||'[]');}
 function savePend(){localStorage.setItem(PKEY(),JSON.stringify(pendingOrders));}
-let pendingOrders=loadPend();
+let pendingOrders=GUEST_MODE?[]:loadPend();
 
 /* ===== أدوات ===== */
 function fmt(n,d){n=+n;if(!isFinite(n))return'0';return n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});}
@@ -1324,7 +1326,7 @@ async function syncLastCandles(){
   }catch(e){}
 }
 /* ===== شيت إدخال الأمر ===== */
-function openSheet(s){otype='limit';
+function openSheet(s){if(!ApexGuest.allow())return;otype='limit';
   $('shTitle').textContent=cur.b+'/'+quoteCcy();
   if($('shChg')&&$('chg')){$('shChg').textContent=$('chg').textContent;$('shChg').className='chg '+($('chg').className.indexOf('down')>=0?'down':'up');}
   if($('priceUnit'))$('priceUnit').textContent=quoteCcy();
@@ -1447,7 +1449,7 @@ function recalc(src){const p=curPrice();
 function setPct(pct){const p=curPrice();if(p<=0){$('err').textContent='أدخل السعر أولاً';return;}
   if(side==='buy'){const usable=avail(quoteCcy())/(1+FEE_RATE)*pct/100;const q=usable/p;$('inQty').value=q.toFixed(qdec());}
   else{const q=avail(cur.b)*pct/100;$('inQty').value=q.toFixed(qdec());}recalc('qty');}
-function placeOrder(){
+function placeOrder(){if(!ApexGuest.allow())return;
   if(window.APX&&APX.is(cur.s)){return placeApxOrder();}
   /* أمر جني الأرباح/إيقاف الخسارة: أمر بيع مشروط يُراقَب على السيرفر */
   if($('tpslChk')&&$('tpslChk').checked){ return placeTpslOrder(); }
@@ -1483,7 +1485,7 @@ function placeOrder(){
   toast((side==='buy'?'تم تنفيذ أمر الشراء':'تم تنفيذ أمر البيع')+' • '+fmt(q,qdec())+' '+cur.b);
 }
 /* ===== تنفيذ أوامر عملة المنصّة APX (محلياً بالسوق — USDT من السيرفر ورصيد APX محفوظ محلياً) ===== */
-function placeApxOrder(){
+function placeApxOrder(){if(!ApexGuest.allow())return;
   var e=$('err');if(e)e.textContent='';
   if(DEMO){if(e)e.textContent='عملة المنصّة APX غير متاحة في الوضع التجريبي';toast('عملة APX غير متاحة في الوضع التجريبي');return;}
   var q=parseFloat($('inQty').value)||0;
@@ -1528,7 +1530,7 @@ function execApxNow(side,q,px){
   toast((side==='buy'?'تم شراء':'تم بيع')+' '+fmt(q,qdec())+' APX @ '+fmt(px,pdec(px)));
 }
 /* تنفيذ أمر APX معلّق عند وصول السعر */
-function settleFillApx(o){
+function settleFillApx(o){if(!ApexGuest.verified())return;
   var px=o.p;var val=px*o.q, fee=val*FEE_RATE;
   if(o.side==='buy'){
     if(bal('USDT')<val+fee-1e-9){toast('أُلغي أمر APX معلّق: رصيد USDT غير كافٍ');return false;}
@@ -1549,7 +1551,7 @@ function settleFillApx(o){
   return true;
 }
 /* مراقب دائم لأوامر APX المعلّقة (محلية دائماً): تنفّذ عند نزول/صعود السعر لحد الأمر */
-function checkApxPending(){
+function checkApxPending(){if(!ApexGuest.verified())return;
   if(!window.APX||!pendingOrders.length)return;
   var price=APX.live();if(!(price>0))return;
   var changed=false;
@@ -1561,7 +1563,7 @@ function checkApxPending(){
 /* تفريغ حقول الإدخال مع البقاء بنفس صفحة الأمر (لا نرجع لصفحة التداول) */
 function clearEntry(){if($('inQty'))$('inQty').value='';if($('inTotal'))$('inTotal').value='';}
 /* وضع أمر TP/SL (بيع مشروط) — يُراقَب على السيرفر ويُحجز الرصيد (base) */
-function placeTpslOrder(){
+function placeTpslOrder(){if(!ApexGuest.allow())return;
   const e=$('err');e.textContent='';
   const q=parseFloat($('inQty').value)||0;
   const tp=parseFloat($('inTP').value)||0, sl=parseFloat($('inSL').value)||0;
@@ -1576,7 +1578,7 @@ function placeTpslOrder(){
   toast('تم وضع أمر TP/SL • بيع '+fmt(q,qdec())+' '+cur.b);
 }
 /* فحص الأوامر المعلّقة محلياً — للضيوف فقط. المسجّلون تُطابَق أوامرهم على السيرفر */
-function checkPending(price){
+function checkPending(price){if(!ApexGuest.verified())return;
   if(useServer())return;
   if(!isFinite(price)||!pendingOrders.length)return;let changed=false;
   for(let i=pendingOrders.length-1;i>=0;i--){const o=pendingOrders[i];if(o.sym!==cur.s)continue;
@@ -1587,7 +1589,7 @@ function checkPending(price){
   if(changed){savePend();renderPending();updateBalDisplay();}
 }
 /* التنفيذ: هنا فقط يتم الخصم وتحويل العملة من عملة لأخرى. إن لم يكفِ الرصيد لحظة التنفيذ يُلغى الأمر. */
-function settleFill(o){
+function settleFill(o){if(!ApexGuest.verified())return;
   const px=(o.type==='tpsl')?(o._ex||mark||o.p):o.p;
   const val=px*o.q, fee=val*FEE_RATE;
   var _d3={};
@@ -1606,7 +1608,7 @@ function settleFill(o){
   toast((o.type==='tpsl'?'تم تنفيذ أمر TP/SL • ':'تم تنفيذ أمر معلّق • ')+(o.side==='buy'?'شراء':'بيع')+' '+fmt(o.q,qdec())+' '+o.b+' @ '+fmt(px,pdec(px)));
   return true;
 }
-function cancelPending(id){
+function cancelPending(id){if(!ApexGuest.allow())return;
   if(useServer()){
     fetch('/api/orders/'+encodeURIComponent(id)+'/cancel',{method:'POST',headers:{'Authorization':'Bearer '+TOK}})
       .then(function(r){return r.json();}).then(function(d){if(d&&d.balances)mirrorBalances(d.balances);if(d&&d.locked)mirrorLocked(d.locked);loadServerOrders();updateBalDisplay();toast('تم إلغاء الأمر وفُكّ الرصيد المحجوز');})
@@ -1622,7 +1624,7 @@ function cancelPending(id){
 /* ترجمة أكواد أخطاء السيرفر لرسائل عربية مختصرة */
 function trErr(c){return ({insufficient_balance:'الرصيد غير كافٍ',no_price:'السعر غير متاح الآن',bad_qty:'كمية غير صالحة',bad_price:'سعر غير صالح',bad_trigger:'حدّد سعر التفعيل (TP/SL)',too_large:'المبلغ كبير جداً',bad_symbol:'زوج غير صالح',bad_currency:'عملة غير صالحة',symbol_mismatch:'زوج غير متطابق',too_many_open_orders:'عدد كبير من الأوامر المفتوحة'})[c]||c;}
 /* تنفيذ أمر سوق/فوري على السيرفر: السعر والرسوم والخصم كلها سيرفر-side */
-async function placeMarketServer(side,q,QC){
+async function placeMarketServer(side,q,QC){if(!ApexGuest.allow())return;
   try{
     const r=await fetch('/api/orders/market',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOK},
       body:JSON.stringify({sym:cur.s,base:cur.b,quote:QC,side:side,qty:q})});
@@ -1637,7 +1639,7 @@ async function placeMarketServer(side,q,QC){
     toast((side==='buy'?'تم تنفيذ أمر الشراء':'تم تنفيذ أمر البيع')+' • '+fmt(q,qdec())+' '+cur.b+' @ '+fmt(px,pdec(px)));
   }catch(e){toast('تعذّر الاتصال بالسيرفر');}
 }
-async function placeServerOrder(side,p,q,QC){
+async function placeServerOrder(side,p,q,QC){if(!ApexGuest.allow())return;
   try{
     const r=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOK},
       body:JSON.stringify({sym:cur.s,base:cur.b,quote:QC,side:side,price:p,qty:q})});
@@ -1650,7 +1652,7 @@ async function placeServerOrder(side,p,q,QC){
   }catch(e){toast('تعذّر الاتصال بالسيرفر');}
 }
 /* أمر TP/SL على السيرفر: بيع مشروط، يُحجز base الآن ويُراقَب بحلقة المطابقة */
-async function placeTpslServer(q,QC,tp,sl){
+async function placeTpslServer(q,QC,tp,sl){if(!ApexGuest.allow())return;
   try{
     const r=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOK},
       body:JSON.stringify({sym:cur.s,base:cur.b,quote:QC,side:'sell',type:'tpsl',qty:q,tp:tp,sl:sl})});
@@ -1706,7 +1708,7 @@ function renderPending(){
   }).join('');
   if(typeof renderSheetLists==='function')renderSheetLists();
 }
-function updateBalDisplay(){
+function updateBalDisplay(){if(!ApexGuest.verified()){if($('usdtBal'))$('usdtBal').textContent='—';return;}
   if(!useServer())recomputeLocalLocked();
   const QC=quoteCcy();
   if($('qccy'))$('qccy').textContent=QC;
@@ -1757,7 +1759,7 @@ async function pullXfers(){
   }catch(e){}
 }
 /* ===== وضع التداول الافتراضي (ديمو) + شريط التنقل + تبويبات البيانات ===== */
-function toggleDemo(on){
+function toggleDemo(on){if(!ApexGuest.allow())return;
   DEMO=!!on;
   try{localStorage.setItem('apex_demo',DEMO?'1':'0');}catch(e){}
   wallet=DEMO?loadDemoWallet():loadWallet();
@@ -2069,7 +2071,7 @@ async function refreshSymTicks(){
     visible.forEach(function(el){var t=symTick[el.dataset.symbol];if(!t)return;el.querySelector('.sd-px').textContent=fmt(t.p,pdec(t.p));var cg=el.querySelector('.sd-cg');cg.textContent=(t.c>=0?'+':'')+t.c.toFixed(2)+'%';cg.classList.toggle('up',t.c>=0);cg.classList.toggle('down',t.c<0);});
   }catch(_){}finally{symTickBusy=false;}
 }
-setInterval(refreshSymTicks,10000);
+setInterval(function(){if(!document.hidden)refreshSymTicks();},10000);
 var symScrollTimer;
 document.addEventListener('scroll',function(e){if(e.target&&e.target.closest&&e.target.closest('#symDrop')){clearTimeout(symScrollTimer);symScrollTimer=setTimeout(refreshSymTicks,180);}},true);
 document.addEventListener('visibilitychange',function(){if(!document.hidden)refreshSymTicks();});

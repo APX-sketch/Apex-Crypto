@@ -1,17 +1,12 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script src="guest-session.js"></script>
+<link rel="stylesheet" href="guest-session.css">
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<script>
-(function(){
-  try{
-    var s=JSON.parse(localStorage.getItem('skygo_session')||'null');
-    if(!s||!s.email){location.replace('login.html?next=futures.html');}
-  }catch(e){location.replace('login.html');}
-})();
-</script>
+
 <script>
 /* عزل الحسابات: عند تبديل الحساب على نفس المتصفح نمسح أي حالة محلية قديمة (صفقات/سجل/أوامر/عمولات/توثيق) حتى يبدأ كل حساب من الصفر ولا تتسرّب بيانات بين الحسابات */
 (function(){try{var s=JSON.parse(localStorage.getItem('skygo_session')||'null')||{};var tok=(s&&s.token)||localStorage.getItem('apex_token')||'';var owner=(((s&&s.email)||'')+'').toLowerCase()||tok||'';if(!owner)return;var prev=localStorage.getItem('apex_acct_owner')||'';if(prev!==owner){var KEEP={'apex_lang':1,'apex_acct_owner':1,'apex_admin_token':1,'skygo_session':1,'apex_token':1,'apex_2fa':1,'apex_bio':1,'apex_hidebal':1,'apex_anti':1};var PFX=['skygo_wallet_','skygo_futures_','apex_apx','apex_fees_collected','apex_kyc_status','apex_favs_','apex_alerts_','apex_scan_addr','apex_sup_'];var kill=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(!k||KEEP[k])continue;for(var j=0;j<PFX.length;j++){if(k.indexOf(PFX[j])===0){kill.push(k);break;}}}kill.forEach(function(k){try{localStorage.removeItem(k);}catch(e){}});localStorage.setItem('apex_acct_owner',owner);}}catch(e){}})();
@@ -485,7 +480,7 @@ function _uid(e){var h=0;e=(e||'').toLowerCase();for(var i=0;i<e.length;i++){h=(
 function WKEY(){return 'skygo_futwallet_'+_uid(FSESS.email);}
 function loadWallet(){var w=localStorage.getItem(WKEY());if(w){try{return JSON.parse(w);}catch(e){}}
   var init={USDT:0,ETH:0,BTC:0,BNB:0,SOL:0,XRP:0};localStorage.setItem(WKEY(),JSON.stringify(init));return init;}
-let wallet=loadWallet();
+let wallet=FTOK?loadWallet():{USDT:0,ETH:0,BTC:0,BNB:0,SOL:0,XRP:0};
 /* السيرفر هو المصدر الوحيد لرصيد العقود: لا نظهر أي قيمة مخزّنة محلياً قبل ردّ السيرفر. */
 if(FTOK){for(var _fk in wallet)wallet[_fk]=0;}
 function saveWallet(){localStorage.setItem(WKEY(),JSON.stringify(wallet));}
@@ -496,7 +491,7 @@ function mirrorBalances(b){if(!b)return;for(var k in wallet){wallet[k]=0;}for(va
 function heartbeat(){if(!FTOK)return;try{fetch('/api/wallet/sync',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+FTOK}}).catch(function(){});}catch(e){}}
 function syncSeen(){heartbeat();}
 /* فتح/إغلاق الصفقات يعدّل محفظة العقود فقط (منفصلة عن الفوري) */
-async function applyDelta(deltas){if(!FTOK){saveWallet();return true;}try{var r=await fetch('/api/wallet/futures/apply',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+FTOK},body:JSON.stringify({deltas:deltas||{}})});if(r.ok){var d=await r.json();if(d&&d.balances)mirrorBalances(d.balances);return true;}}catch(e){}saveWallet();return false;}
+async function applyDelta(deltas){if(!ApexGuest.verified())return false;try{var r=await fetch('/api/wallet/futures/apply',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+FTOK},body:JSON.stringify({deltas:deltas||{}})});if(r.ok){var d=await r.json();if(d&&d.balances)mirrorBalances(d.balances);return true;}}catch(e){}saveWallet();return false;}
 /* قراءة رصيد العقود الآجلة فقط من السيرفر (ليس الفوري) */
 async function pullWallet(){if(!FTOK)return;try{var r=await fetch('/api/wallet/futures',{headers:{'Authorization':'Bearer '+FTOK}});if(!r.ok)return;var d=await r.json();mirrorBalances(d.balances||{});}catch(e){}}
 
@@ -508,13 +503,13 @@ function cleanPos(p){if(!p||typeof p!=='object')return null;var sym=String(p.sym
     side:(p.side==='short'?'short':'long'),lev:Math.max(1,Math.min(125,Math.floor(num(p.lev,1))||1)),margin:num(p.margin),notional:num(p.notional),
     entry:num(p.entry),qty:num(p.qty),openFee:num(p.openFee),t:num(p.t,Date.now()),tp:(p.tp==null?null:num(p.tp)),sl:(p.sl==null?null:num(p.sl))};}
 function cleanPosList(a){return (Array.isArray(a)?a:[]).map(cleanPos).filter(Boolean);}
-let positions=cleanPosList(JSON.parse(localStorage.getItem('skygo_futures_pos')||'[]'));
+let positions=FTOK?cleanPosList(JSON.parse(localStorage.getItem('skygo_futures_pos')||'[]')):[];
 let lockedMargin=0,uPnL=0;
-let history=JSON.parse(localStorage.getItem('skygo_futures_hist')||'[]');
-let pending=JSON.parse(localStorage.getItem('skygo_futures_ord')||'[]');
+let history=FTOK?JSON.parse(localStorage.getItem('skygo_futures_hist')||'[]'):[];
+let pending=FTOK?JSON.parse(localStorage.getItem('skygo_futures_ord')||'[]'):[];
 let reservedMargin=0;var orderType='market';
 function saveOrd(){localStorage.setItem('skygo_futures_ord',JSON.stringify(pending));try{pushStateDebounced();}catch(e){}}
-let feeTotal=parseFloat(localStorage.getItem('apex_fees_collected')||'0');
+let feeTotal=FTOK?parseFloat(localStorage.getItem('apex_fees_collected')||'0'):0;
 function savePos(){localStorage.setItem('skygo_futures_pos',JSON.stringify(positions));try{pushStateDebounced();}catch(e){}}
 function saveHist(){localStorage.setItem('skygo_futures_hist',JSON.stringify(history.slice(0,40)));try{pushStateDebounced();}catch(e){}}
 /* ===== مزامنة الصفقات والأوامر والسجل مع السيرفر =====
@@ -798,12 +793,12 @@ function updateSummary(){
     const dd=pdec(mark);
     $('liqPx').textContent='Long '+fmt(mark*(1-1/lev),dd)+' / Short '+fmt(mark*(1+1/lev),dd);
   }else{$('liqPx').textContent='--';}
-  $('fbal').textContent=fmt(wallet.USDT||0,2);
+  $('fbal').textContent=ApexGuest.verified()?fmt(wallet.USDT||0,2):'—';
 }
 /* الرصيد الظاهر = حقوق الملكية = (المتاح) + (الهامش المحجوز) + (الربح/الخسارة غير المحقق).
    هيك فتح الصفقة لا يُنقِص الرصيد الظاهر، بل يتحرك مع ربح/خسارة الصفقة.
    المتاح (availBal) = رصيد العقود الحر الذي يمكن تحويله للفوري أو فتح صفقات جديدة به. */
-function updateBalanceDisplay(){
+function updateBalanceDisplay(){if(!ApexGuest.verified()){['fbal','availBal','lockBal'].forEach(function(id){if($(id))$(id).textContent='—';});return;}
   reservedMargin=0;for(var _r=0;_r<pending.length;_r++)reservedMargin+=(pending[_r].margin+pending[_r].fee);
   var avail=wallet.USDT||0;var equity=avail+lockedMargin+reservedMargin+uPnL;
   var fb=$('fbal');if(fb)fb.textContent=fmt(equity,2);
@@ -812,7 +807,7 @@ function updateBalanceDisplay(){
 }
 
 /* ===== فتح صفقة ===== */
-function openPos(side){
+function openPos(side){if(!ApexGuest.allow())return;
   const m=parseFloat($('marginInp').value)||0;
   if(m<=0)return toast('أدخل قيمة الهامش أولاً');
   const notional=m*lev;const fee=notional*FEE_RATE;
@@ -840,7 +835,7 @@ function openPos(side){
 function pnlOf(p,px){const diff=(px-p.entry)/p.entry;return (p.side==='long'?1:-1)*diff*p.notional;}
 
 /* ===== إغلاق صفقة ===== */
-function closePos(id,liquidated){
+function closePos(id,liquidated){if(!ApexGuest.allow())return;
   const i=positions.findIndex(p=>p.id===id);if(i<0)return;
   const p=positions[i];const px=pxCache[p.sym]||mark||p.entry;
   const gross=pnlOf(p,px);
@@ -866,7 +861,7 @@ function openTpSlSheet(id){var p=positions.find(function(x){return x.id===id;});
   $('tpInp').value=(p.tp!=null?p.tp:'');$('slInp').value=(p.sl!=null?p.sl:'');
   openModal('mTpsl');
 }
-function confirmTpSl(){var p=positions.find(function(x){return x.id===_actId;});if(!p)return;
+function confirmTpSl(){if(!ApexGuest.allow())return;var p=positions.find(function(x){return x.id===_actId;});if(!p)return;
   var tp=parseFloat($('tpInp').value),sl=parseFloat($('slInp').value),entry=p.entry;
   if(!isNaN(tp)){if(p.side==='long'&&tp<=entry)return toast('حد الربح لازم يكون أعلى من سعر الدخول');
     if(p.side==='short'&&tp>=entry)return toast('حد الربح لازم يكون أقل من سعر الدخول');}
@@ -874,14 +869,14 @@ function confirmTpSl(){var p=positions.find(function(x){return x.id===_actId;});
     if(p.side==='short'&&sl<=entry)return toast('حد الخسارة لازم يكون أعلى من سعر الدخول');}
   p.tp=isNaN(tp)?null:tp;p.sl=isNaN(sl)?null:sl;savePos();renderPositions();closeModal('mTpsl');toast('تم ضبط حد الربح/الخسارة');
 }
-function clearTpSl(){var p=positions.find(function(x){return x.id===_actId;});if(!p)return;p.tp=null;p.sl=null;savePos();renderPositions();closeModal('mTpsl');toast('تمت إزالة الحدود');}
+function clearTpSl(){if(!ApexGuest.allow())return;var p=positions.find(function(x){return x.id===_actId;});if(!p)return;p.tp=null;p.sl=null;savePos();renderPositions();closeModal('mTpsl');toast('تمت إزالة الحدود');}
 function openLevSheet(id){var p=positions.find(function(x){return x.id===id;});if(!p)return;_actId=id;setLevUI(p.lev);openModal('mLev');}
 function setLevUI(v){v=Math.max(1,Math.min(125,Math.round(v)));_levVal=v;$('levBig').textContent=v+'x';$('levRange').value=v;
   var p=positions.find(function(x){return x.id===_actId;});var notnl=p?p.notional:0;
   $('levMax').textContent='الهامش المطلوب عند '+v+'x: '+fmt(notnl/v,2)+' USDT';}
 function stepLev(d){setLevUI(_levVal+d);}
 function onLevRange(v){setLevUI(+v);}
-function confirmLev(){var p=positions.find(function(x){return x.id===_actId;});if(!p)return;var nl=_levVal;
+function confirmLev(){if(!ApexGuest.allow())return;var p=positions.find(function(x){return x.id===_actId;});if(!p)return;var nl=_levVal;
   if(nl===p.lev){closeModal('mLev');return;}
   var newMargin=p.notional/nl;var diff=p.margin-newMargin;/* موجب=يُحرّر للمتاح، سالب=يحتاج هامش إضافي */
   if(diff<0&&(-diff)>(wallet.USDT||0)+1e-9)return toast('المتاح لا يكفي لتقليل الرافعة');
@@ -919,13 +914,13 @@ function renderOrders(){
       '<button class="cls" onclick="cancelOrder(\''+sid(o.id)+'\')">إلغاء الأمر</button></div>';
   }).join('');
 }
-function cancelOrder(id){
+function cancelOrder(id){if(!ApexGuest.allow())return;
   var i=pending.findIndex(function(o){return o.id===id;});if(i<0)return;
   var o=pending[i];
   wallet.USDT=(wallet.USDT||0)+(o.margin+o.fee);saveWallet();applyDelta({USDT:(o.margin+o.fee)});
   pending.splice(i,1);saveOrd();renderOrders();updateSummary();renderPositions();toast('تم إلغاء الأمر المعلّق');
 }
-async function checkOrders(){
+async function checkOrders(){if(!ApexGuest.verified())return;
   if(!pending.length)return;
   var changed=false;
   for(var i=pending.length-1;i>=0;i--){
@@ -953,9 +948,9 @@ function setClosePct(v){v=Math.max(1,Math.min(100,Math.round(v)));_closePct=v;
   $('closeEst').innerHTML='الكمية المغلقة: '+fmt(p.notional*frac,2)+' USDT · ربح/خسارة تقديري: <b class="'+(g>=0?'up':'dn')+'">'+(g>=0?'+':'')+fmt(g,2)+' USDT</b>';}
 function stepClosePct(d){setClosePct(_closePct+d);}
 function onCloseRange(v){setClosePct(+v);}
-function confirmClose(){var frac=_closePct/100;closeModal('mClose');if(frac>=1){closePos(_actId);return;}partialClose(_actId,frac);}
-function closeAll(){if(!positions.length)return;var ids=positions.map(function(p){return p.id;});for(var i=0;i<ids.length;i++)closePos(ids[i]);toast('تم إغلاق جميع الصفقات');}
-function partialClose(id,frac){
+function confirmClose(){if(!ApexGuest.allow())return;var frac=_closePct/100;closeModal('mClose');if(frac>=1){closePos(_actId);return;}partialClose(_actId,frac);}
+function closeAll(){if(!ApexGuest.allow())return;if(!positions.length)return;var ids=positions.map(function(p){return p.id;});for(var i=0;i<ids.length;i++)closePos(ids[i]);toast('تم إغلاق جميع الصفقات');}
+function partialClose(id,frac){if(!ApexGuest.allow())return;
   frac=Math.max(0,Math.min(1,frac));
   var i=positions.findIndex(function(p){return p.id===id;});if(i<0)return;
   var p=positions[i];var px=pxCache[p.sym]||mark||p.entry;
@@ -1073,8 +1068,8 @@ function init(){
   $('levLbl').textContent=lev+'x';
   updateSummary();renderPositions();renderHistory();renderOrders();renderXfers();initChart();setupSearch();refreshAll();
   /* توفير باندويث: كان السعر كل 1.5ث والعمق كل 2.5ث — صار 6ث/6ث + توقّف عند الإخفاء */
-  setInterval(function(){if(!document.hidden)loadTicker();},6000);
-  setInterval(function(){if(!document.hidden)loadDepth();},6000);
+  setInterval(function(){if(!document.hidden)loadTicker();},10000);
+  setInterval(function(){if(!document.hidden)loadDepth();},10000);
   setInterval(function(){if(!document.hidden)loadKlines();},60000);
   setInterval(function(){if(!document.hidden)syncLastCandles();},15000);
 }

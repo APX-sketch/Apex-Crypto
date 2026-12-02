@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script src="guest-session.js"></script>
+<link rel="stylesheet" href="guest-session.css">
 <script src="apx-ico.js"></script>
 <script>
 (function(){
@@ -9,7 +11,7 @@
   try{
     var s=JSON.parse(localStorage.getItem('skygo_session')||'null');
     var p0=new URLSearchParams(location.search);
-    var GUEST=(p0.get('guest')==='1')||(!s||!s.email);
+    var GUEST=(p0.get('guest')==='1')||(!(s&&s.token)&&!localStorage.getItem('apex_token'));
     if(GUEST){
       if(p0.get('guest')!=='1'){try{history.replaceState(null,'',location.pathname+'?guest=1');}catch(e){}}
       document.documentElement.classList.add('guest-mode');
@@ -23,6 +25,7 @@
 </script>
 <meta charset="UTF-8">
 <script src="api-config.js"></script>
+<script src="wallet.js?v=summary-1"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Apex — الرئيسية</title>
 <style>
@@ -81,6 +84,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
   z-index:44;opacity:0;pointer-events:none;transition:opacity .18s ease}
 .hs-scrim.on{opacity:1;pointer-events:auto}
 body.hs-open .hdr2{position:relative;z-index:50}
+body.hs-open .hs-wrap{z-index:45}
 .hsdrop{position:absolute;left:0;right:0;top:calc(100% + 10px);background:var(--panel);border:1px solid var(--border);
   border-radius:16px;padding:6px;box-shadow:0 22px 50px rgba(0,0,0,.65);z-index:46;display:none;max-height:300px;overflow:auto}
 .hsdrop.on{display:block;animation:hsPop .16s cubic-bezier(.22,.61,.36,1)}
@@ -442,7 +446,7 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
   <div class="hs-wrap" id="hsWrap">
     <div class="hsearch" id="hsearchBox">
       <span class="hs-ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg></span>
-      <input id="searchInp" aria-label="بحث عن عملة" autocomplete="off" spellcheck="false" data-i18n-ph="searchPh" placeholder="ابحث عن عملة… (BTC، ETH)">
+      <input id="searchInp" type="search" name="crypto-coin-search" role="searchbox" aria-label="بحث عن عملة" autocomplete="off" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" spellcheck="false" data-i18n-ph="searchPh" placeholder="ابحث عن عملة… (BTC، ETH)">
       <button class="hs-clear" id="hsClear" type="button" aria-label="مسح البحث"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
       <span class="hs-key" id="hsKey" aria-hidden="true">↵</span>
     </div>
@@ -993,7 +997,7 @@ $('dUid').textContent=UID;
     }).catch(function(){location.replace('login.html?oauth_error=failed');});
   }catch(e){}
 })();
-var GUEST_MODE=(function(){try{return document.documentElement.classList.contains('guest-mode')||(!sess||!sess.email);}catch(e){return false;}})();
+var GUEST_MODE=(function(){try{return document.documentElement.classList.contains('guest-mode')||(!(sess&&sess.token)&&!localStorage.getItem('apex_token'));}catch(e){return false;}})();
 function needLogin(next){
   var n=next||'index.html';
   location.href='login.html?next='+encodeURIComponent(n);
@@ -1208,39 +1212,12 @@ async function fetchRetry(url,opt,tries,gap){
 }
 /* الرصيد لا يُصفّر بسبب فشل الطلب: نُبقي آخر رقم مؤكَّد معروضاً ونوضّح الحالة. */
 async function refreshWallet(manual){
-  if(typeof GUEST_MODE!=='undefined'&&GUEST_MODE)return;
-  if(!SUP_TOKEN)return;
-  const prev=balState;
-  balState='loading';
-  clearTimeout(_balSlowT);
-  if(prev!=='ok'||manual){paintBalState();}
-  else{_balSlowT=setTimeout(function(){if(balState==='loading')paintBalState();},900);}
-  const r=await fetchRetry('/api/wallet/me',{headers:{'Authorization':'Bearer '+SUP_TOKEN}},3,2000);
-  let d=null;
-  if(r&&r.ok){try{d=await r.json();}catch(e){d=null;}}
-  if(!d||!d.balances||typeof d.balances!=='object'){
-    balState='stale';paintBalState();renderBalance();return;
-  }
-  const bals=d.balances;
-  for(const k in wallet){wallet[k]=0;}
-  for(const k in bals){wallet[String(k).toUpperCase()]=Number(bals[k])||0;}
-  try{localStorage.setItem(walletKey(),JSON.stringify(wallet));}catch(e){}
-  walletKnown=true;balState='ok';
-  if(prev!=='ok'||manual){paintBalState();}
-  else{const _bs=$('balStat');if(_bs){_bs.className='balstat';_bs.innerHTML='';}}
-  renderBalance();
+  if(!SUP_TOKEN||GUEST_MODE)return;
+  return APEX_WALLET_VIEW.refresh(false);
 }
-/* ===== رصيد محفظة العقود الآجلة (لدمجه ضمن نظرة عامة) ===== */
-async function refreshFutures(){if(typeof GUEST_MODE!=='undefined'&&GUEST_MODE)return;
-  if(!SUP_TOKEN)return;
-  /* نفس منطق الإعادة: عند الفشل نُبقي آخر رصيد عقود معروف بدل تصفيره */
-  const r=await fetchRetry('/api/wallet/futures',{headers:{'Authorization':'Bearer '+SUP_TOKEN}},3,2000);
-  let d=null;
-  if(r&&r.ok){try{d=await r.json();}catch(e){d=null;}}
-  if(!d||!d.balances||typeof d.balances!=='object')return;
-  const b=d.balances;const m={};
-  for(const k in b){m[String(k).toUpperCase()]=Number(b[k])||0;}
-  futBal=m;renderBalance();
+async function refreshFutures(){
+  if(!SUP_TOKEN||GUEST_MODE)return;
+  return APEX_WALLET_VIEW.refresh(false);
 }
 /* ===== شارة الإشعارات غير المقروءة ===== */
 async function refreshNotifBadge(){
@@ -1311,29 +1288,37 @@ setTimeout(function(){try{paintBalState();}catch(e){}},0);
 /* نظرة عامة = الرصيد الفوري + رصيد العقود الآجلة (مثل تبويب "نظرة عامة" في المحفظة) */
 /* رصيد العقود كحقوق ملكية: الحر + المحجوز بالصفقات + الربح/الخسارة غير المحقق
    (نفس منطق صفحة المحفظة) حتى لا يظهر الإجمالي منقوصاً عند فتح صفقة عقود. */
-function futPosStats(){
-  let locked=0,upnl=0;
-  try{const ps=JSON.parse(localStorage.getItem('skygo_futures_pos')||'[]');
-    if(Array.isArray(ps))ps.forEach(p=>{
-      locked+=(+p.margin||0);
-      const px=priceMap[p.sym]||(+p.entry||0);
-      if(p.entry>0&&p.notional){const diff=(px-p.entry)/p.entry;upnl+=(p.side==='long'?1:-1)*diff*(+p.notional||0);}
-    });
-  }catch(e){}
-  return {locked,upnl};
-}
-function futEquityUSDT(){const s=futPosStats();return (futBal.USDT||0)+s.locked+s.upnl;}
+var HOME_SUMMARY=null, HOME_SUMMARY_ERROR=null;
+function futPosStats(){return {locked:0,upnl:0};}
+function futEquityUSDT(){return +futBal.USDT||0;}
 function renderBalance(){
-  let total=wallet.USDT||0;
-  for(const k in wallet){if(k==='USDT')continue;const p=priceMap[k+'USDT'];if(p)total+=(wallet[k]||0)*p;}
-  total+=futEquityUSDT();
-  for(const k in futBal){if(k==='USDT')continue;const p=priceMap[k+'USDT'];if(p)total+=(futBal[k]||0)*p;}
-  if(window.APX){const ah=APX.hold();if(ah>0&&priceMap[APX.SYM])total+=ah*priceMap[APX.SYM];}
-  /* لا رقم مؤكَّد بعد: نعرض شرطتين بدل 0.00 حتى لا يبدو الرصيد صفراً وهو ليس كذلك */
-  const waiting=!!SUP_TOKEN&&!walletKnown&&balState!=='ok';
-  if(waiting){$('balAmt').textContent='--';$('balUsd').textContent='--';return;}
-  if(balHidden){$('balAmt').textContent='••••••';$('balUsd').textContent='••••';}
-  else{$('balAmt').textContent=fmt(total,2);$('balUsd').textContent=fmt(total,2);}
+  const d=HOME_SUMMARY;
+  const total=d&&d.totalUsd;
+  if(balHidden){$('balAmt').textContent='••••••';$('balUsd').textContent='••••';return;}
+  if(!d||total===null){$('balAmt').textContent='--';$('balUsd').textContent='--';return;}
+  $('balAmt').textContent=fmt(total,2);$('balUsd').textContent=fmt(total,2);
+}
+if(window.APEX_WALLET_VIEW&&SUP_TOKEN){
+ APEX_WALLET_VIEW.subscribe(function(d,error){
+  HOME_SUMMARY=d;HOME_SUMMARY_ERROR=error;
+  if(d){
+   Object.keys(wallet).forEach(function(c){delete wallet[c];});
+   Object.keys(d.balances).forEach(function(c){wallet[c]=d.balances[c];});
+   futBal=Object.assign({},d.futures);
+   Object.keys(d.prices).forEach(function(c){if(d.prices[c].price!==null)priceMap[c+'USDT']=d.prices[c].price;});
+   walletKnown=true;
+   try{localStorage.setItem(walletKey(),JSON.stringify(wallet));}catch(e){}
+  }
+  balState=(!d?(error?'stale':'loading'):((error||d.status!=='ok')?'stale':'ok'));
+  paintBalState();renderBalance();
+  const state=$('balStat');
+  if(state&&(error||d&&d.status!=='ok')){
+    state.className='balstat show err';
+    state.textContent=error==='login_required'?'انتهت الجلسة — سجّل الدخول':
+      (d&&d.status==='incomplete'?'أسعار بعض الأصول غير متاحة — الإجمالي غير مكتمل':
+       (error&&!d?'تعذّر تحميل الرصيد — حاول مجدداً':'آخر لقطة محفوظة — جارٍ انتظار تحديث الأسعار'));
+  }
+ });
 }
 function toggleBal(){balHidden=!balHidden;renderBalance();}
 
@@ -1500,7 +1485,7 @@ async function poll(){
     const need=new Set();
     document.querySelectorAll('#cmpBody tr[data-sym]').forEach(function(el){var r=el.getBoundingClientRect();if(r.bottom>0&&r.top<innerHeight&&el.getClientRects().length)need.add(el.dataset.sym);});
     // Portfolio valuation is displayed even when the individual asset rows are hidden.
-    Object.keys(wallet).concat(Object.keys(futBal||{})).forEach(function(k){if(k!=='USDT'&&((wallet[k]||0)>0||(futBal[k]||0)>0))need.add(k+'USDT');});
+    /* Account holdings are priced together by /api/wallet/summary. */
     if(!window.__homeCatalogLoaded){
       const cr=await fetch(API_BASE+MARKETS_PATH+'?limit=500');
       if(cr.ok){const catalog=await cr.json();if(Array.isArray(catalog)){catalog.forEach(function(d){mktMap[d.s]={c:d.c,P:d.P,h:d.h,l:d.l,v:d.q};});window.__homeCatalogLoaded=true;renderMarkets();}}
@@ -1551,6 +1536,20 @@ if(window.APX&&APX.onChange){APX.onChange(function(){try{poll();}catch(e){}});}
 (function(){
   const box=$('hsearchBox'),inp=$('searchInp'),drop=$('hsDrop'),clr=$('hsClear'),scrim=$('hsScrim');
   if(!box||!inp||!drop)return;
+  // This field is exclusively a coin query, never account identity.
+  function resetCoinSearch(){inp.value='';inp.defaultValue='';inp.removeAttribute('value');}
+  resetCoinSearch();
+  function isAccountQuery(q){
+    q=String(q||'').trim().toLowerCase();
+    if(!q)return false;
+    if(q.indexOf('@')>=0)return true;
+    return [sess.email,sess.name,sess.username,sess.user].some(function(x){
+      x=String(x||'').trim().toLowerCase();
+      return x&&x===q&&!pool().some(function(s){return s.toLowerCase()===q||s.replace(/USDT$/,'').toLowerCase()===q;});
+    });
+  }
+  window.addEventListener('pageshow',function(){resetCoinSearch();render();});
+
   function openD(){drop.classList.add('on');if(scrim)scrim.classList.add('on');document.body.classList.add('hs-open');}
   function closeD(){drop.classList.remove('on');if(scrim)scrim.classList.remove('on');document.body.classList.remove('hs-open');}
   let sel=-1,items=[];
@@ -1562,17 +1561,19 @@ if(window.APX&&APX.onChange){APX.onChange(function(){try{poll();}catch(e){}});}
     });
     return out;
   }
+  const COIN_SEARCH_NAMES={"BTC": "Bitcoin بيتكوين", "ETH": "Ethereum إيثريوم ايثريوم", "SOL": "Solana سولانا", "BNB": "Binance Coin بينانس", "XRP": "Ripple ريبل", "DOGE": "Dogecoin دوجكوين", "ADA": "Cardano كاردانو", "TRX": "TRON ترون", "TON": "Toncoin تون", "AVAX": "Avalanche أفالانش", "LINK": "Chainlink تشين لينك", "DOT": "Polkadot بولكادوت", "MATIC": "Polygon بوليغون", "LTC": "Litecoin لايتكوين", "BCH": "Bitcoin Cash بيتكوين كاش", "SHIB": "Shiba Inu شيبا", "UNI": "Uniswap يونيسواب", "ATOM": "Cosmos كوزموس", "ETC": "Ethereum Classic إيثريوم كلاسيك", "NEAR": "Near Protocol نير", "APT": "Aptos أبتوس", "FIL": "Filecoin فايلكوين", "ARB": "Arbitrum أربيتروم", "OP": "Optimism أوبتيميزم", "APX": "Apex Coin أبيكس", "SUI": "Sui سوي", "SEI": "Sei سي", "TIA": "Celestia سيليستيا", "PEPE": "Pepe بيبي", "WIF": "Dogwifhat", "JUP": "Jupiter جوبيتر", "PYTH": "Pyth Network", "ENA": "Ethena إيثينا", "WLD": "Worldcoin وورلدكوين", "ORDI": "ORDI", "STRK": "Starknet ستارك نت", "ONDO": "Ondo أوندو", "NOT": "Notcoin نوتكوين", "FET": "Fetch Artificial Superintelligence", "RNDR": "Render رندر"};
   function results(q){
     let list=pool().filter(s=>mktMap[s]);
     if(!list.length)list=pool();
     q=String(q||'').trim().toLowerCase();
     if(!q)return list.slice(0,5);
-    return list.filter(s=>s.toLowerCase().indexOf(q)>=0).slice(0,6);
+    return list.filter(s=>(s+' '+(COIN_SEARCH_NAMES[s.replace(/USDT$/,'')]||'')).toLowerCase().indexOf(q)>=0).slice(0,6);
   }
   function logo(b){
     return (window.APX&&APX.BASE===b)?'<span class="ico apxlogo">A</span>':icoEl(b);
   }
   function render(){
+    if(isAccountQuery(inp.value))resetCoinSearch();
     const q=inp.value;
     const has=!!q.trim();
     box.classList.toggle('hasq',has);
@@ -1602,7 +1603,9 @@ if(window.APX&&APX.onChange){APX.onChange(function(){try{poll();}catch(e){}});}
     location.href='trading.html?symbol='+encodeURIComponent(String(sym).toLowerCase());
   }
   inp.addEventListener('input',()=>{sel=-1;render();});
-  inp.addEventListener('focus',()=>{if(inp.value.trim())render();});
+  inp.addEventListener('focus',()=>{render();});
+  inp.addEventListener('change',()=>{render();});
+  inp.addEventListener('blur',()=>{if(isAccountQuery(inp.value)){resetCoinSearch();render();}});
   inp.addEventListener('keydown',e=>{
     if(e.key==='Escape'){closeD();inp.blur();return;}
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){
@@ -1615,6 +1618,7 @@ if(window.APX&&APX.onChange){APX.onChange(function(){try{poll();}catch(e){}});}
     }
     if(e.key==='Enter'){
       if(sel>=0&&items[sel]){goSym(items[sel]);return;}
+      if(isAccountQuery(inp.value)){resetCoinSearch();render();return;}
       const q=inp.value.trim();
       location.href='markets.html'+(q?'?q='+encodeURIComponent(q):'');
     }
