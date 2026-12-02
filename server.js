@@ -2109,6 +2109,10 @@ app.use(helmet({
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
 }));
+app.get('/health', (req, res) => {
+  res.status(200).send('OK');
+});
+
 // SECURITY EMERGENCY CONTAINMENT: unsupported client-authoritative money paths.
 const securityBlockedWrites = new Set([
   '/api/wallet/apply', '/api/wallet/futures/apply', '/api/wallet/fee',
