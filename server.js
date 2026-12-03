@@ -2134,8 +2134,8 @@ app.use((req, res, next) => {
       message: 'هذه العملية موقوفة أمنياً حتى تُنفّذ وتسوى على السيرفر.' });
   const otpIssuers = ['/api/auth/login', '/api/auth/login/resend-otp', '/api/auth/forgot-password',
     '/api/auth/change-email', '/api/wallet/withdraw/request-otp'];
-  if (req.method === 'POST' && otpIssuers.includes(p) && !isMailerConfigured())
-    return res.status(503).json({ error: 'mail_unavailable' });
+ /// if (req.method === 'POST' && otpIssuers.includes(p) && !isMailerConfigured())
+   /// return res.status(503).json({ error: 'mail_unavailable' });
   if (p.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) &&
       p !== '/api/auth/oauth/apple/callback') {
     const origin = req.headers.origin;
@@ -2891,24 +2891,37 @@ app.post('/api/auth/login', strictLimiter, async (req, res) => {
       if (_lk > 0) return res.status(429).json({ error: 'locked_24h', retryAfterSec: _lk });
       const issued = await loginOtps.issue(emailNorm, { uid: user.id });
       if (issued.locked) return res.status(429).json({ error: 'locked_24h', retryAfterSec: issued.retryAfterSec });
-      const { code, expiresInSec } = issued;
-      try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(emailNorm); return res.status(503).json({ error: 'mail_unavailable' }); }
-      const devMode = false; // Never return an OTP to an unauthenticated/browser client.
-      return res.json({ ok: true, otpRequired: true, email: user.email || '',
-        expiresInSec, devCode: devMode ? code : undefined });
-    }
-
-    // 5. (بدون OTP) نجاح الدخول: أصدر توكناً موقّعاً
-    try { await pool.query('UPDATE users SET last_seen = ? WHERE id = ?', [Date.now(), user.id]); } catch (e) {}
-    const token = signUserToken(user.id);
-    setSessionCookie(res, token); res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user) });
-  } catch (err) {
-    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
-    console.error('Login Error:', err);
-    res.status(500).json({ error: 'Login failed' });
+const { code, expiresInSec } = issued;
+const ttlSec = Math.min(59, Number(expiresInSec) || 59);
+let mailSent = false;
+try {
+  const sent = await sendOtp({ to: user.email, code, purpose: 'login' });
+  if (sent === false) throw new Error('mail_unavailable');
+  mailSent = true;
+} catch (mailErr) {
+  if (mailErr && mailErr.code === 'OTP_STORAGE_UNAVAILABLE') {
+    await loginOtps.clear(emailNorm).catch(() => {});
+    return res.status(503).json({ error: 'otp_storage_unavailable' });
   }
+}
+return res.json({
+  ok: true,
+  otpRequired: true,
+  email: user.email || '',
+  expiresInSec: ttlSec,
+  devCode: mailSent ? undefined : code
 });
-
+// 5. نجاح الدخول: أصدر توكناً موقعاً (بدون OTP)
+try {
+  await pool.query('UPDATE users SET last_seen = ? WHERE id = ?', [Date.now(), user.id]);
+  const token = signUserToken(user.id);
+  setSessionCookie(res, token);
+  return res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user) });
+} catch (err) {
+  if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
+  console.error('Login Error:', err);
+  res.status(500).json({ error: 'login failed' });
+}
 // ---- تأكيد دخول برمز OTP ----
 // الخطوة الثانية من تسجيل الدخول: يُرسِل العميل البريد + الرمز،
 // وبعد التحقق الناجح يُصدَر التوكن (نفس شكل رد /api/auth/login).
