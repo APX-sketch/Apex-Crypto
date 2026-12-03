@@ -62,7 +62,8 @@
       }).then(function (data) {
         if (!data) return;
         if (!data.ok || !data.user) throw new Error('invalid_session_response');
-        state = 'verified'; document.documentElement.classList.remove('auth-pending', 'guest-mode');
+        state = 'verified'; document.documentElement.classList.remove('auth-pending', 'guest-mode'); document.documentElement.classList.add('auth-verified');
+        window.dispatchEvent(new CustomEvent('apex:session-verified', { detail: { user: data.user } }));
       }).catch(function () { state = 'unavailable'; document.documentElement.classList.remove('auth-pending'); document.documentElement.classList.add('auth-unavailable'); })
       .finally(function () { clearTimeout(timer); });
   }

@@ -673,7 +673,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
       تسجيل / تسجيل دخول
     </button>
   </div>
-  <div class="feebar">
+  <div class="feebar account-only">
     <span>رصيد <span id="qccy">USDT</span>: <b id="usdtBal">--</b></span>
     <span id="feeTotal" style="display:none"></span>
   </div>
@@ -682,7 +682,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
     <div class="mkt-tabs">
       <div class="mkt-tab on" data-mk="book" onclick="pickMkt('book')">قائمة الطلب</div>
       <div class="mkt-tab" data-mk="depth" onclick="pickMkt('depth')">مخطط الطلبات</div>
-      <div class="mkt-tab" data-mk="trades" onclick="pickMkt('trades')">تنفيذاتي</div>
+      <div class="mkt-tab account-only" data-mk="trades" onclick="pickMkt('trades')">تنفيذاتي</div>
       <div class="mkt-tab" data-mk="grid" onclick="pickMkt('grid')">الشبكة</div>
     </div>
     <div id="mkBook"></div>
@@ -705,13 +705,13 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
     </div>
   </div>
 
-  <div id="pendBox" style="display:none">
+  <div id="pendBox" class="account-only" style="display:none">
     <div class="seclbl">الأوامر المعلّقة <span id="pendCnt">0</span></div>
     <div class="pendwrap" id="pendList"></div>
   </div>
 
   <!-- تبويبات البيانات: الطلبات المفتوحة / الأرصدة / بوتات -->
-  <div class="dtabs-wrap">
+  <div class="dtabs-wrap account-only">
     <div class="dtabs">
       <button class="dtab on" data-dt="orders" onclick="pickDtab('orders')">الطلبات المفتوحة <span class="dtc" id="dtOrdCnt">(0)</span></button>
       <button class="dtab" data-dt="bal" onclick="pickDtab('bal')">الأرصدة <span class="dtc" id="dtBalCnt">(0)</span></button>
@@ -864,7 +864,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 </div>
 
 <!-- السجل (بيع/شراء + كافة العمليات) -->
-<div class="bsheet" id="histSheet">
+<div class="bsheet account-only" id="histSheet">
   <div class="bs-h"><b>السجل</b><button class="bs-x" onclick="closeSheets()">✕</button></div>
   <div class="bs-body">
     <div class="hstabs">
@@ -877,13 +877,13 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 </div>
 
 <!-- الأرصدة -->
-<div class="bsheet" id="balSheet">
+<div class="bsheet account-only" id="balSheet">
   <div class="bs-h"><b>الأرصدة</b><button class="bs-x" onclick="closeSheets()">✕</button></div>
   <div class="bs-body" id="balBody"></div>
 </div>
 
 <!-- الطلبات المفتوحة -->
-<div class="bsheet" id="ordSheet">
+<div class="bsheet account-only" id="ordSheet">
   <div class="bs-h"><b>الطلبات المفتوحة</b><button class="bs-x" onclick="closeSheets()">✕</button></div>
   <div class="bs-body" id="ordBody"></div>
 </div>
@@ -1880,7 +1880,7 @@ function tradeMode(){_openSheet('modeSheet');}
 
 /* ---- السجل: بيع/شراء + كافة العمليات ---- */
 var _histTab='all';
-function openHist(){_histTab='all';_syncHistTabs();_openSheet('histSheet');if(TOK&&typeof pullXfers==='function')pullXfers().then(renderHist).catch(function(){});renderHist();}
+function openHist(){if(!ApexGuest.allow())return;_histTab='all';_syncHistTabs();_openSheet('histSheet');if(TOK&&typeof pullXfers==='function')pullXfers().then(renderHist).catch(function(){});renderHist();}
 function histTab(t){_histTab=t;_syncHistTabs();renderHist();}
 function _syncHistTabs(){document.querySelectorAll('#histSheet .hstab').forEach(function(x){x.classList.toggle('on',x.dataset.h===_histTab);});}
 function _opLabel(t){
@@ -1916,7 +1916,7 @@ function renderHist(){
 }
 
 /* ---- الأرصدة ---- */
-function openBal(){_openSheet('balSheet');if(TOK&&typeof pullWallet==='function')pullWallet().then(renderBal).catch(function(){});renderBal();}
+function openBal(){if(!ApexGuest.allow())return;_openSheet('balSheet');if(TOK&&typeof pullWallet==='function')pullWallet().then(renderBal).catch(function(){});renderBal();}
 function renderBal(){
   var el=$('balBody');if(!el)return;
   var items=[];
@@ -1933,7 +1933,7 @@ function renderBal(){
 }
 
 /* ---- الطلبات المفتوحة (نفس الأوامر المعلّقة) ---- */
-function openOrders(){_openSheet('ordSheet');if(TOK&&typeof loadServerOrders==='function'){try{loadServerOrders();}catch(e){}}renderOrd();}
+function openOrders(){if(!ApexGuest.allow())return;_openSheet('ordSheet');if(TOK&&typeof loadServerOrders==='function'){try{loadServerOrders();}catch(e){}}renderOrd();}
 function renderOrd(){
   var el=$('ordBody');if(!el)return;
   if(!pendingOrders.length){el.innerHTML='<div class="hempty">لا توجد طلبات مفتوحة</div>';return;}
@@ -2352,7 +2352,7 @@ function gridCalcUpdate(){var el=$('gridCalc');if(!el)return;var g=gridNums();if
   var step=(g.up-g.lo)/g.n;var pctPer=(step/g.lo*100);var perGrid=(g.inv>0)?(g.inv/g.n):0;
   el.innerHTML='عدد الشبكات: <b>'+g.n+'</b> · المسافة/شبكة: <b>'+fmt(step,pdec(step))+'</b> ('+pctPer.toFixed(2)+'٪)'+(perGrid>0?(' · لكل شبكة: <b>'+fmt(perGrid,2)+' '+quoteCcy()+'</b>'):'');}
 ['gUpper','gLower','gCount','gInvest'].forEach(function(id){var e=$(id);if(e)e.addEventListener('input',gridCalcUpdate);});
-function createGrid(){var g=gridNums();
+function createGrid(){if(!ApexGuest.allow())return;var g=gridNums();
   if(!(g.up>0)||!(g.lo>0)){toast('أدخل النطاق الأعلى والأدنى');return;}
   if(g.up<=g.lo){toast('السعر الأعلى يجب أن يكون أكبر من الأدنى');return;}
   if(!(g.n>=2)){toast('عدد الشبكات 2 على الأقل');return;}
@@ -2360,8 +2360,8 @@ function createGrid(){var g=gridNums();
   var arr=gridLoad();arr.unshift({id:Date.now(),sym:cur.s,b:cur.b,q:quoteCcy(),up:g.up,lo:g.lo,n:g.n,inv:g.inv,at:Date.now()});gridSave(arr);
   var u=$('gUpper'),l=$('gLower'),iv=$('gInvest');if(u)u.value='';if(l)l.value='';if(iv)iv.value='';gridCalcUpdate();
   toast('تم إنشاء شبكة '+cur.s);renderGridActive();if(typeof updateDtCounts==='function')updateDtCounts();if(curDtab==='bots'&&typeof renderDtBots==='function')renderDtBots();}
-function gridDel(id){var arr=gridLoad().filter(function(x){return x.id!==id;});gridSave(arr);toast('تم حذف الشبكة');renderGridActive();if(typeof updateDtCounts==='function')updateDtCounts();}
-function renderGridActive(){var el=$('gridActive');if(!el)return;var arr=gridLoad().filter(function(x){return x.sym===cur.s;});
+function gridDel(id){if(!ApexGuest.allow())return;var arr=gridLoad().filter(function(x){return x.id!==id;});gridSave(arr);toast('تم حذف الشبكة');renderGridActive();if(typeof updateDtCounts==='function')updateDtCounts();}
+function renderGridActive(){if(!ApexGuest.verified())return;var el=$('gridActive');if(!el)return;var arr=gridLoad().filter(function(x){return x.sym===cur.s;});
   if(!arr.length){el.innerHTML='';return;}
   el.innerHTML='<div class="seclbl" style="margin:4px 0">الشبكات النشطة ('+arr.length+')</div>'+arr.map(function(x){
     var step=(x.up-x.lo)/x.n;

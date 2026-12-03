@@ -2,3 +2,6 @@ html.guest-mode .bal,html.auth-pending .bal,html.auth-unavailable .bal{display:n
 html.guest-mode #buySellRow,html.guest-mode .lsbtns{display:none!important}
 .guest-login-button{display:block;width:100%;margin-top:14px;padding:15px;border:0;border-radius:14px;background:linear-gradient(135deg,#f8d979,#e0a615);color:#231a02;font:800 15px inherit;cursor:pointer}
 html.auth-pending #buySellRow,html.auth-pending .lsbtns,html.auth-unavailable #buySellRow,html.auth-unavailable .lsbtns{opacity:.55}
+
+/* Private account sections stay hidden until the server confirms authentication. */
+html:not(.auth-verified) .account-only,html:not(.auth-verified) #kBanner,html:not(.auth-verified) #vfBadge,html:not(.auth-verified) #pfKycBadge,html:not(.auth-verified) #shKyc{display:none!important}

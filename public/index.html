@@ -1816,6 +1816,7 @@ function paintProfileBadge(status){
   }
 }
 function applyKycStatus(status){
+  if(!window.ApexGuest||!ApexGuest.verified()){var b=$('kBanner');if(b)b.classList.remove('show');return;}
   KYC_CUR=status||'pending';
   paintProfileBadge(KYC_CUR);
   var badge=$('vfBadge'),ban=$('kBanner'),btn=$('kBanBtn'),tx=$('kBanTx'),ico=$('kBanIco');
@@ -1841,7 +1842,7 @@ function applyKycStatus(status){
   }
 }
 /* عند فتح الملف الشخصي: اعرض الحالة المعروفة فوراً ثم حدّثها من الخادم */
-function refreshProfileBadge(){
+function refreshProfileBadge(){if(!ApexGuest.verified())return;
   var cached=localStorage.getItem('apex_kyc_status')||'pending';
   paintProfileBadge(cached);
   fetchKyc();
@@ -1872,13 +1873,13 @@ function renderFrozenBanner(){
   else el.style.display='none';
 }
 function initKycStatus(){
-  var cached=localStorage.getItem('apex_kyc_status')||'pending';
-  applyKycStatus(cached);   /* الافتراضي: قيد المراجعة — لا "موثّق" قبل تأكيد الخادم */
+  /* No account status is shown before the server confirms the session. */
   fetchKyc();
   if(KYC_POLL)clearInterval(KYC_POLL);
   KYC_POLL=setInterval(function(){if(!document.hidden)fetchKyc();},60000);
 }
 window.onApexLang=function(){if(KYC_CUR)applyKycStatus(KYC_CUR);};
+window.addEventListener('apex:session-verified',function(ev){var u=ev.detail.user||{};handleKyc(u.status||'pending');});
 
 /* تهيئة */
 function initAll(){initSecurity();initKyc();initKycStatus();applyLang(curLang);}
