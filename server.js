@@ -2968,6 +2968,7 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
 
 // ---- تسجيل الخروج: يبطل الجلسة النشطة ويمسح الكوكي ----
 app.post('/api/auth/logout', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
     if (tok && tok.id && tok.sid && tok.sid === getActiveSid(tok.id)) {
@@ -7524,8 +7525,7 @@ function tokenFromRequest(req) {
       }
     }
   }
-  // بعض الصفحات ترسل التوكن كبارامتر عند الانتقال (window.location + '?t=' )
-  if (!tok && req.query && req.query.t) tok = String(req.query.t);
+  // Session tokens are never accepted from a URL; use a signed cookie or header.
   return tok;
 }
 
