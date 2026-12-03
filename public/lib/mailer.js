@@ -5,7 +5,7 @@
 //    فـ Gmail SMTP يفشل بلا أي رسالة واضحة → كل مسارات الرمز ترجّع 503.
 //    الحل: إرسال عبر HTTPS API (Resend / Brevo / SendGrid) وهو مسموح دائماً.
 // 2) الأسرار لا تُطبع في السجلات أبداً (كان يظهر جزء من الرسائل/المزوّد).
-// 3) مهلة قصوى + محاولة واحدة، فلا تتعلّق الطلبات عند تعطّل المزوّد.
+// 3) مهلة قصوى + محاولة إعادة واحدة، فلا تتعلّق الطلبات عند تعطّل المزوّد.
 //
 // التهيئة (متغيرات بيئة على Render فقط — لا ملفات ولا Git):
 //   الخيار A (موصى به): RESEND_API_KEY + MAIL_FROM_EMAIL
@@ -58,13 +58,7 @@ function pickProvider() {
 }
 
 export function isMailerConfigured() {
-  const p = pickProvider();
-  if (!fromAddress()) return false;
-  if (p === 'resend') return !!env('RESEND_API_KEY');
-  if (p === 'brevo') return !!env('BREVO_API_KEY');
-  if (p === 'sendgrid') return !!env('SENDGRID_API_KEY');
-  if (p === 'smtp') return !!(env('SMTP_USER') || env('EMAIL_USER')) && !!(env('SMTP_PASS') || env('EMAIL_PASS'));
-  return false;
+  return pickProvider() !== 'none';
 }
 
 export function mailerProvider() {
@@ -80,7 +74,7 @@ function fromAddress() {
 
 export async function initMailer() {
   _provider = pickProvider();
-  if (!isMailerConfigured()) {
+  if (_provider === 'none') {
     console.warn('[mailer] لا يوجد إعداد بريد: اضبط RESEND_API_KEY أو BREVO_API_KEY أو SENDGRID_API_KEY أو SMTP_*. ');
     return false;
   }
@@ -144,7 +138,9 @@ async function _sendHttp(provider, from, to, subject, text, html) {
     }
     const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal });
     if (res.ok) return { ok: true };
-    return { ok: false, error: 'http_' + res.status };
+    let detail = '';
+    try { const j = await res.json(); detail = (j && (j.message || j.error || (j.errors && j.errors[0] && j.errors[0].message))) || ''; } catch (e) {}
+    return { ok: false, error: 'http_' + res.status + (detail ? (': ' + String(detail).slice(0, 120)) : '') };
   } catch (e) {
     return { ok: false, error: e && e.name === 'AbortError' ? 'timeout' : (e.code || e.message) };
   } finally {
@@ -171,7 +167,7 @@ export async function sendMail({ to, subject, text, html, kind } = {}) {
   html = html || '<p>' + escapeHtml(text) + '</p>';
 
   let result = { ok: false, error: 'not_sent' };
-  for (let attempt = 0; attempt < 1 && !result.ok; attempt++) {
+  for (let attempt = 0; attempt < 2 && !result.ok; attempt++) {
     if (provider === 'smtp') {
       if (!_transport) { try { await initMailer(); } catch (e) {} }
       if (!_transport) { result = { ok: false, error: 'no_transport' }; break; }
@@ -190,6 +186,7 @@ export async function sendMail({ to, subject, text, html, kind } = {}) {
       result = await _sendHttp(provider, from, to, subject, text, html);
       if (result.ok || /http_4\d\d/.test(result.error || '')) break;
     }
+    if (!result.ok) await new Promise((r) => setTimeout(r, 600));
   }
 
   if (result.ok) {
@@ -208,12 +205,11 @@ export async function sendOtp(input, otp) {
   const code = String(d.code == null ? '' : d.code);
   if (!/^\d{6}$/.test(code)) return false;
   const purpose = d.purpose === 'login' ? 'الدخول' : (d.amount != null ? 'السحب' : 'التحقق');
-  const validity = d.purpose === 'login' ? '59 ثانية' : 'مدة قصيرة وفق شاشة التحقق';
   return sendMail({
     to: d.to, kind: 'otp', subject: 'رمز تأكيد ' + purpose + ' - Apex Crypto',
-    text: 'رمز التحقق الخاص بك هو: ' + code + '. صالح ' + validity + '. لا تشاركه مع أحد، وفريق الدعم لا يطلبه أبداً.',
+    text: 'رمز التحقق الخاص بك هو: ' + code + '. صالح 5 دقائق. لا تشاركه مع أحد، وفريق الدعم لا يطلبه أبداً.',
     html: '<div style="font-family:Tahoma,Arial,sans-serif"><h3>رمز التحقق: <b style="font-size:26px;letter-spacing:6px">' + escapeHtml(code) + '</b></h3>' +
-      '<p style="color:#555">صالح ' + validity + '. لا تشاركه مع أحد — فريق Apex لا يطلب هذا الرمز إطلاقاً.</p></div>',
+      '<p style="color:#555">صالح 5 دقائق. لا تشاركه مع أحد — فريق Apex لا يطلب هذا الرمز إطلاقاً.</p></div>',
   });
 }
 

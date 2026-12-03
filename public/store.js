@@ -6,7 +6,7 @@
 // DEMO-GRADE persistence: a single JSON file with synchronous writes.
 // For production replace with a real database + migrations + backups.
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, copyFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
@@ -21,8 +21,14 @@ export class Store {
     if (existsSync(this.file)) {
       try {
         this.db = JSON.parse(readFileSync(this.file, 'utf8'));
-      } catch {
-        this.db = null;
+      } catch (e) {
+        // لا تصفير صامت: ملف تالف كان يعني البدء بقاعدة فارغة وضياع كل الأرصدة.
+        // نحتفظ بنسخة ونرفض الإقلاع حتى يتدخّل المشغّل بدل مسح بيانات المستخدمين.
+        const bak = this.file + '.corrupt-' + Date.now();
+        try { copyFileSync(this.file, bak); } catch (_) {}
+        const err = new Error('store_file_corrupt: ' + this.file + ' (backup: ' + bak + ')');
+        err.code = 'STORE_CORRUPT';
+        throw err;
       }
     }
     if (!this.db || typeof this.db !== 'object') {
@@ -56,7 +62,14 @@ export class Store {
   }
 
   _save() {
-    writeFileSync(this.file, JSON.stringify(this.db, null, 2));
+    // كتابة ذرّية: writeFileSync مباشرة تعني أن أي انقطاع أثناء الكتابة يترك
+    // JSON مبتوراً = ضياع كل الأرصدة. نكتب لملف مؤقت ثم نستبدل (rename)،
+    // والصلاحيات 0600 لأن الملف يحوي وثائق هوية وأرصدة.
+    const tmp = this.file + '.tmp-' + process.pid;
+    const data = JSON.stringify(this.db, null, 2);
+    writeFileSync(tmp, data, { mode: 0o600 });
+    try { renameSync(tmp, this.file); }
+    catch (e) { writeFileSync(this.file, data, { mode: 0o600 }); }
   }
 
   // ---- password hashing (scrypt, built-in) ----
@@ -198,14 +211,18 @@ export class Store {
   }
 
   // ---- live balances (reported by the client) ----
+  // ADMIN ONLY — تكتب خريطة الأرصدة كاملة. لا يجوز استدعاؤها من أي مسار يمرّره
+  // المستخدم وإلا صار بإمكانه اختراع رصيد. المسار المسموح: /api/admin/users/:id/portfolio.
   setBalances(id, balances) {
     const u = this.findUserById(id);
     if (!u) return null;
     const clean = {};
+    const MAX_BAL = 1e12;
     for (const k in (balances || {})) {
+      if (!Object.prototype.hasOwnProperty.call(balances, k)) continue;
       const sym = String(k).toUpperCase().slice(0, 12);
       const n = Number(balances[k]);
-      if (/^[A-Z0-9]{2,12}$/.test(sym) && isFinite(n) && n >= 0) clean[sym] = n;
+      if (/^[A-Z0-9]{2,12}$/.test(sym) && isFinite(n) && n >= 0 && n <= MAX_BAL) clean[sym] = n;
     }
     u.balances = clean;
     u.lastSeen = Date.now();
@@ -237,10 +254,11 @@ export class Store {
     const next = { ...u.balances };
     const EPS = 1e-8;
     for (const k in (deltas || {})) {
+      if (!Object.prototype.hasOwnProperty.call(deltas, k)) continue;
       const sym = String(k).toUpperCase().slice(0, 12);
       if (!/^[A-Z0-9]{2,12}$/.test(sym)) continue;
       const d = Number(deltas[k]);
-      if (!isFinite(d)) continue;
+      if (!isFinite(d) || Math.abs(d) > 1e12) continue;
       const v = (Number(next[sym]) || 0) + d;
       if (v < -EPS) return null; // insufficient balance for this delta
       next[sym] = v < 0 ? 0 : +v.toFixed(8);
@@ -420,6 +438,10 @@ export class Store {
     const n = this.db.users.length;
     this.db.users = this.db.users.filter((u) => u.id !== id);
     delete this.db.chats[id];
+    // جلسات المستخدم المحذوف تُبطَل فوراً (كان التوكن يبقى صالحاً بعد الحذف)
+    for (const t of Object.keys(this.db.sessions)) {
+      if (this.db.sessions[t].userId === id) delete this.db.sessions[t];
+    }
     this._save();
     return this.db.users.length < n;
   }
@@ -440,21 +462,52 @@ export class Store {
   }
 
   // ---- sessions (user) ----
+  // صلاحية محدودة (30 يوماً افتراضياً) + حد 10 جلسات لكل حساب + حذف المستخدم
+  // يُبطل جلساته. بدون ذلك يبقى أي توكن مسرَّب صالحاً للأبد.
+  _sessionTtl() {
+    const d = Number(process.env.SESSION_TTL_DAYS || 30);
+    return (isFinite(d) && d > 0 ? d : 30) * 86400000;
+  }
+
   createSession(userId) {
     const token = randomBytes(24).toString('hex');
-    this.db.sessions[token] = { userId, createdAt: Date.now() };
+    const now = Date.now();
+    const mine = Object.keys(this.db.sessions).filter((t) => this.db.sessions[t].userId === userId);
+    if (mine.length >= 10) {
+      mine.sort((a, b) => (this.db.sessions[a].createdAt || 0) - (this.db.sessions[b].createdAt || 0));
+      for (const old of mine.slice(0, mine.length - 9)) delete this.db.sessions[old];
+    }
+    this.db.sessions[token] = { userId, createdAt: now, lastAt: now };
     this._save();
     return token;
   }
 
   userIdForToken(token) {
     const s = this.db.sessions[token];
-    return s ? s.userId : null;
+    if (!s) return null;
+    const now = Date.now();
+    if (now - Number(s.createdAt || 0) > this._sessionTtl()) {
+      delete this.db.sessions[token];
+      this._save();
+      return null;
+    }
+    if (now - Number(s.lastAt || 0) > 3600000) { s.lastAt = now; }
+    return s.userId;
   }
 
   destroySession(token) {
     delete this.db.sessions[token];
     this._save();
+  }
+
+  // إبطال كل جلسات حساب (حذف/حظر/تغيير كلمة مرور)
+  destroySessionsForUser(userId) {
+    let killed = 0;
+    for (const t of Object.keys(this.db.sessions)) {
+      if (this.db.sessions[t].userId === userId) { delete this.db.sessions[t]; killed++; }
+    }
+    if (killed) this._save();
+    return killed;
   }
 
   // ---- admin sessions ----

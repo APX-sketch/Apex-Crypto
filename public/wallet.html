@@ -1,11 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script src="session-core.js"></script>
-<script src="guest-session.js"></script>
-<link rel="stylesheet" href="guest-session.css">
 <script src="apx-ico.js"></script>
-<script src="wallet.js?v=summary-1"></script>
 <script>
 (function(){
   try{
@@ -270,9 +266,8 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
   <div class="hero">
     <div class="lbl"><span>القيمة الإجمالية المقدرة</span>
       <span class="eye" onclick="toggleEye()"><svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></span></div>
-    <div class="big" id="ovBig">-- <small>USDT</small></div>
-    <div class="ovloc" id="ovLoc">--</div>
-    <div id="walletSummaryState" role="status" style="color:var(--muted);font-size:12px;margin-top:8px">جارٍ تحميل الرصيد…</div>
+    <div class="big" id="ovBig">$0.00 <small>USDT</small></div>
+    <div class="ovloc" id="ovLoc">≈ 0.00 USDT</div>
     <div id="ovFrozen" style="display:none;margin-top:10px;background:rgba(246,70,93,.14);border:1px solid rgba(246,70,93,.5);color:#f6465d;font-weight:900;font-size:13px;padding:9px 12px;border-radius:12px">⛔ الرصيد مجمّد</div>
   </div>
   <!-- today's PnL + mini chart -->
@@ -310,7 +305,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="hero">
   <div class="lbl"><span data-i18n="wEstBalance">الرصيد التقديري</span>
     <span class="eye" id="eye" onclick="toggleEye()"><svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></span></div>
-  <div class="big" id="heroBig">--</div>
+  <div class="big" id="heroBig">$0.00</div>
   <div class="pnl" id="heroPnl"><span class="cur">أرباح اليوم</span> <span id="pnlVal">+0.00 (0.00%)</span></div>
   <div id="heroFrozen" style="display:none;margin:12px 0 0;background:rgba(246,70,93,.14);border:1px solid rgba(246,70,93,.5);color:#f6465d;font-weight:900;font-size:13px;padding:9px 12px;border-radius:12px">⛔ الرصيد مجمّد — لا يمكن تنفيذ عمليات الإيداع أو السحب أو التحويل أو التداول</div>
 </div>
@@ -349,7 +344,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
   <div class="hero">
     <div class="lbl"><span>رصيد العقود الآجلة</span>
       <span class="eye" onclick="toggleEye()"><svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></span></div>
-    <div class="big" id="futBig">--</div>
+    <div class="big" id="futBig">$0.00</div>
     <div class="pnl"><span class="cur">محفظة منفصلة عن الفوري</span></div>
     <div class="ovloc" id="futBrk" style="margin-top:8px;line-height:1.7"></div>
   </div>
@@ -445,10 +440,10 @@ const WKEY='skygo_wallet_'+UID,FAVKEY='apex_favs_'+UID,ALKEY='apex_alerts_'+UID;
 function loadWallet(){try{return JSON.parse(localStorage.getItem(WKEY)||'{}')||{};}catch(e){return{};}}
 function loadFavs(){try{return JSON.parse(localStorage.getItem(FAVKEY)||'[]');}catch(e){return[];}}
 function loadAlerts(){try{return JSON.parse(localStorage.getItem(ALKEY)||'{}')||{};}catch(e){return{};}}
-let wallet={},FAVS=loadFavs(),ALERTS=loadAlerts();
+let wallet=loadWallet(),FAVS=loadFavs(),ALERTS=loadAlerts();
 function saveFavs(){localStorage.setItem(FAVKEY,JSON.stringify(FAVS));}
 function saveAlerts(){localStorage.setItem(ALKEY,JSON.stringify(ALERTS));}
-let PRICES={};var WALLET_SUMMARY=null,WALLET_SUMMARY_ERROR=null;const pxPrev={};let HIDE=localStorage.getItem('apex_hidebal')==='1';
+let PRICES={};const pxPrev={};let HIDE=localStorage.getItem('apex_hidebal')==='1';
 const STAR='<svg viewBox="0 0 24 24"><path d="M12 3l2.9 6 6.1.9-4.5 4.4 1.1 6.3L12 18.6 6.4 20.6l1.1-6.3L3 9.9 9.1 9z"/></svg>';
 /* ===== أصوات + إشعارات المتصفح ===== */
 function beep(){try{const a=new (window.AudioContext||window.webkitAudioContext)();const o=a.createOscillator(),g=a.createGain();o.connect(g);g.connect(a.destination);o.type='sine';o.frequency.value=880;g.gain.setValueAtTime(.001,a.currentTime);g.gain.exponentialRampToValueAtTime(.25,a.currentTime+.02);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+.5);o.start();o.stop(a.currentTime+.5);}catch(e){}}
@@ -461,24 +456,18 @@ function pickTab(btn){document.querySelectorAll('.tabs button').forEach(b=>b.cla
 window.actMsg=actMsg;window.toggleEye=toggleEye;window.pickTab=pickTab;window.askPerm=askPerm;
 </script>
 <script>
-function priceOf(coin){if(['USDT','USDC','BUSD','FDUSD','TUSD','DAI'].indexOf(coin)>=0)return 1;const p=PRICES[coin+'USDT'];return p&&Number.isFinite(p.price)?p.price:0;}
+function priceOf(coin){if(coin==='USDT'||coin==='USDC'||coin==='BUSD'||coin==='FDUSD')return 1;if(window.APX&&coin===APX.BASE)return APX.live();const p=PRICES[coin+'USDT'];return p?p.price:0;}
 /* أيقونة العملة: شعار A الذهبي لـAPX */
 /* أيقونة العملة: الحلّ المشترك الثابت — دائرة ملونة بالحرف وتحتها الصورة،
    فلا يوجد أي لحظة فراغ حتى لو فشل تحميل الصورة أو انقطع الإنترنت. */
 function coinIcon(c,size){return (window.APX&&c===APX.BASE)?'<span class="apxlogo">A</span>':((window.APXICO)?APXICO.html(c,size||30):'<span style="width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#2a3441;color:#fff;font-weight:900">'+String(c||'?').slice(0,1)+'</span>');}
 /* حقن عملة APX ضمن المحفظة (الرصيد محفوظ لكل حساب) + سعرها الحيّ */
 function injectApx(){
-  // Central APX holdings/prices come from the same authenticated summary.
-  // Never overwrite a confirmed balance with APX.hold() from browser cache.
-}
-function paintWalletSummaryState(){
-  var el=$('walletSummaryState');if(!el)return;
-  var d=WALLET_SUMMARY,e=WALLET_SUMMARY_ERROR;
-  el.textContent=e==='login_required'?'انتهت الجلسة — سجّل الدخول':
-    (!d?(e?'تعذّر تحميل الرصيد — حاول مجدداً':'جارٍ تحميل الرصيد…'):
-     (d.status==='incomplete'?'أسعار بعض الأصول غير متاحة — الإجمالي غير مكتمل':
-      (e||d.status==='stale'?'آخر لقطة محفوظة — جارٍ انتظار تحديث الأسعار':'')));
-  el.hidden=!el.textContent;
+  if(!window.APX)return;
+  var c=APX.cfg();
+  if(c.enabled!==false){var tk=APX.ticker();PRICES[APX.SYM]={price:APX.live(),pct:parseFloat(tk.priceChangePercent)||0};}
+  var h=APX.hold();
+  if(h>0)wallet[APX.BASE]=h; else if(wallet[APX.BASE]!=null)delete wallet[APX.BASE];
 }
 function mask(s){return HIDE?'∗∗∗∗∗∗':s;}
 function renderBalances(){
@@ -490,7 +479,7 @@ function renderBalances(){
   let total=0,pnlUsd=0;
   Object.keys(wallet).forEach(c=>{const amt=+wallet[c]||0;if(amt<=0)return;const v=amt*priceOf(c);total+=v;const pm=PRICES[c+'USDT'];const pct=pm?pm.pct:0;if(pct)pnlUsd+=v-(v/(1+pct/100));});
   const base=total-pnlUsd;const pnlPct=base>0?(pnlUsd/base*100):0;const up=pnlUsd>=0;
-  $('heroBig').textContent=mask(WALLET_SUMMARY&&WALLET_SUMMARY.spotUsd!==null?'$'+fmt(WALLET_SUMMARY.spotUsd,2):'--');
+  $('heroBig').textContent=mask('$'+fmt(total,2));
   const hp=$('heroPnl');hp.className='pnl '+(up?'up':'dn');
   $('pnlVal').textContent=(up?'+':'')+fmt(pnlUsd,2)+' ('+(up?'+':'')+pnlPct.toFixed(2)+'%)';
   // إن وصلت أرقام «أرباح اليوم» الحقيقية من السيرفر فهي المرجع (تستثني الإيداع/السحب)
@@ -609,10 +598,10 @@ function checkAlerts(){
       notify('🔔 تنبيه سعر '+sp.base,sp.base+'/'+sp.quote+' وصل إلى '+fmt(pm.price,pdec(pm.price))+' '+sp.quote);}
   });
 }
-async function poll(){
-  if(document.hidden||!window.APEX_WALLET_VIEW)return;
-  return APEX_WALLET_VIEW.refresh(false);
-}
+async function poll(){try{const r=await fetch(API_BASE+MARKETS_PATH,{headers:{'Accept':'application/json'}});if(!r.ok)throw 0;const raw=await r.json();const arr=Array.isArray(raw)?raw:(Array.isArray(raw.data)?raw.data:Object.values(raw));
+  const map={};arr.forEach(d=>{const sym=d.symbol||d.s;if(!sym)return;const last=d.lastPrice!=null?d.lastPrice:(d.c!=null?d.c:(d.price!=null?d.price:d.p));const pct=d.priceChangePercent!=null?d.priceChangePercent:(d.P!=null?d.P:0);map[sym]={price:parseFloat(last),pct:parseFloat(pct)||0};});PRICES=map;injectApx();
+  checkAlerts();renderBalances();renderFavs();
+}catch(e){}}
 if('Notification' in window&&Notification.permission==='default')$('permbar').style.display='flex';
 /* ===== الرصيد يُقرأ من السيرفر (المصدر الموثوق) =====
    شحن الإدارة والتحويلات تُحدّث الرصيد على السيرفر، وهذه الصفحة تسحبه دورياً
@@ -633,15 +622,9 @@ function renderFrozen(){
 }
 function frozenGuard(msg){if(FROZEN){toast(msg||(freezeMsg()+' — لا يمكن تنفيذ العملية'));return true;}return false;}
 function saveWallet(){try{localStorage.setItem(WKEY,JSON.stringify(wallet));}catch(e){}}
-function mirrorBalances(b){
-  // Write responses do not carry an atomic valuation. Re-read the summary.
-  if(window.APEX_WALLET_VIEW)APEX_WALLET_VIEW.refresh(false);
-}
-async function pullWallet(){if(TOK&&window.APEX_WALLET_VIEW)return APEX_WALLET_VIEW.refresh(false);}
-function syncSeen(){
-  if(!TOK||document.hidden)return;
-  fetch('/api/wallet/sync',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOK}}).catch(function(){});
-}
+function mirrorBalances(b){if(!b)return;for(var k in wallet){wallet[k]=0;}for(var k2 in b){wallet[String(k2).toUpperCase()]=Number(b[k2])||0;}injectApx();saveWallet();renderBalances();}
+async function pullWallet(){if(!TOK)return;try{var r=await fetch('/api/wallet/me',{headers:{'Authorization':'Bearer '+TOK}});if(!r.ok)return;var d=await r.json();mirrorBalances(d.balances||{});}catch(e){}}
+function syncSeen(){if(!TOK)return;try{fetch('/api/wallet/sync',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOK}}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(d&&d.balances)mirrorBalances(d.balances);}).catch(function(){});}catch(e){}}
 /* ===== إشعارات المحفظة (الإيداعات/السحوبات/التحويلات) ===== */
 var NOTIFS=[], _notifLastAt=0, _notifFirst=true, NOTIF_FILTER='all';
 function notifTime(ts){try{return new Date(ts).toLocaleString('en-GB',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}catch(e){return '';}}
@@ -718,6 +701,7 @@ _startPoll();
 /* تحديث حيّ للسعر كل 3 ثوان (بدل ثانية) — renderBalances أصبحت تحدّث
    الأرقام فقط لا تبني الصفوف، فالأيقونات ثابتة ولا ترمش. */
 /* APX محلي بالكامل (بلا شبكة) — تحديث العرض فقط عند حركته فعلياً */
+if(window.APX){APX.onChange&&APX.onChange(function(){injectApx();renderBalances();});setInterval(function(){if(!document.hidden){injectApx();renderBalances();}},10000);}
 /* مزامنة الحساب: أبطأ + تتوقف عند إخفاء التبويب (كانت 8ث/12ث دائماً) */
 if(TOK){
   pullWallet();syncSeen();pullNotif();
@@ -740,8 +724,18 @@ if(TOK){
 var FUT={bal:{},dir:'spot2fut'};
 /* هامش الصفقات المفتوحة + الربح/الخسارة غير المحقق (نفس مفتاح صفحة العقود)
    حتى لا يظهر رصيد العقود منقوصاً: المحجوز يُضاف للرصيد، والربح/الخسارة يتحرك. */
-function futPosStats(){return {locked:0,upnl:0};}
-function futEquityUSDT(){return +FUT.bal.USDT||0;}
+function futPosStats(){
+  var locked=0,upnl=0;
+  try{var ps=JSON.parse(localStorage.getItem('skygo_futures_pos')||'[]');
+    if(Array.isArray(ps))ps.forEach(function(p){
+      var m=+p.margin||0;locked+=m;
+      var pm=PRICES[p.sym];var px=(pm&&pm.price)?pm.price:(+p.entry||0);
+      if(p.entry>0&&p.notional){var diff=(px-p.entry)/p.entry;upnl+=(p.side==='long'?1:-1)*diff*(+p.notional||0);}
+    });
+  }catch(e){}
+  return {locked:locked,upnl:upnl};
+}
+function futEquityUSDT(){var st=futPosStats();return (+FUT.bal.USDT||0)+st.locked+st.upnl;}
 function usdValue(cur,amt){amt=+amt||0;return amt*priceOf(cur);}
 function switchAccView(v){
   document.querySelectorAll('.accnav button').forEach(function(b){b.classList.toggle('on',b.dataset.v===v);});
@@ -751,20 +745,6 @@ function switchAccView(v){
   if(v==='funding')openXfer();
 }
 window.switchAccView=switchAccView;
-if(window.APEX_WALLET_VIEW&&TOK){
- APEX_WALLET_VIEW.subscribe(function(d,error){
-  WALLET_SUMMARY=d;WALLET_SUMMARY_ERROR=error;
-  if(d){
-    wallet=Object.assign({},d.balances);FUT.bal=Object.assign({},d.futures);
-    PRICES={};Object.keys(d.prices).forEach(function(c){PRICES[c+'USDT']={price:d.prices[c].price,pct:d.prices[c].pct};});
-    saveWallet();
-  }else if(error==='login_required'||error==='account_changed'){
-    wallet={};FUT.bal={};PRICES={};
-  }
-  renderBalances();renderOverview();renderFutures();renderFavs();checkAlerts();
- });
-}
-
 /* ===== السحب بالإصبع بين تبويبات الحساب =====
    سحب لليمين ينتقل للتبويب التالي (نظرة عامة ← فورية ← العقود الآجلة ← التمويل)
    وسحب لليسار يرجع للتبويب السابق. الضغط على التابات يبقى شغّالاً كما هو. */
@@ -808,9 +788,9 @@ function swipeBlocked(t){
   },{passive:true});
   document.addEventListener('touchcancel',function(){act=false;},{passive:true});
 })();
-async function fetchFutures(){if(TOK&&window.APEX_WALLET_VIEW)return APEX_WALLET_VIEW.refresh(false);}
-function spotTotal(){return WALLET_SUMMARY&&WALLET_SUMMARY.spotUsd!==null?WALLET_SUMMARY.spotUsd:0;}
-function futTotal(){return WALLET_SUMMARY&&WALLET_SUMMARY.futuresUsd!==null?WALLET_SUMMARY.futuresUsd:0;}
+async function fetchFutures(){if(!TOK)return;try{var r=await fetch('/api/wallet/futures',{headers:{'Authorization':'Bearer '+TOK}});if(!r.ok)return;var d=await r.json();var b=d.balances||{};var m={};for(var k in b){m[String(k).toUpperCase()]=Number(b[k])||0;}FUT.bal=m;renderOverview();renderFutures();if($('view-funding').classList.contains('on'))updateXferAvail();}catch(e){}}
+function spotTotal(){var t=0;for(var c in wallet){var a=+wallet[c]||0;if(a>0)t+=usdValue(c,a);}return t;}
+function futTotal(){var t=0;for(var c in FUT.bal){if(c==='USDT')continue;var a=+FUT.bal[c]||0;if(a>0)t+=usdValue(c,a);}var eq=futEquityUSDT();if(eq>0)t+=eq;return t;}
 /* ألوان مخطط التوزيع + تاريخ القيمة للرسم المصغّر */
 var DIST_COLORS=['#f0b90b','#2f80ed','#0ecb81','#f6465d','#9b59b6','#1abc9c','#e67e22','#8a94a3'];
 var OV_HIST=[];
@@ -835,12 +815,10 @@ function renderSpark(){
 function renderOverview(){
   if(typeof renderFrozen==='function')renderFrozen();
   var s=spotTotal(),f=futTotal(),total=s+f;
-  var complete=!!WALLET_SUMMARY&&WALLET_SUMMARY.totalUsd!==null;
-  if($('ovBig'))$('ovBig').textContent=mask(complete?'$'+fmt(WALLET_SUMMARY.totalUsd,2)+' USDT':'--');
-  paintWalletSummaryState();
-  if($('ovLoc'))$('ovLoc').textContent=mask(complete?'≈ '+fmt(WALLET_SUMMARY.totalUsd,2)+' USDT':'--');
-  if($('ovSpot'))$('ovSpot').textContent=mask(WALLET_SUMMARY&&WALLET_SUMMARY.spotUsd!==null?'$'+fmt(s,2):'--');
-  if($('ovFut'))$('ovFut').textContent=mask(WALLET_SUMMARY&&WALLET_SUMMARY.futuresUsd!==null?'$'+fmt(f,2):'--');
+  if($('ovBig'))$('ovBig').innerHTML=mask('$'+fmt(total,2))+' <small>USDT</small>';
+  if($('ovLoc'))$('ovLoc').textContent=mask('≈ '+fmt(total,2)+' USDT');
+  if($('ovSpot'))$('ovSpot').textContent=mask('$'+fmt(s,2));
+  if($('ovFut'))$('ovFut').textContent=mask('$'+fmt(f,2));
   // أرباح وخسائر اليوم: من تغيّر قيمة المحفظة فعلياً (سيرفر) مع استثناء
   // الإيداع/السحب. لو تعذّر الاتصال نرجع لحساب تغيّر 24 ساعة كتقدير مؤقت.
   var rows=combinedHoldings();
@@ -889,7 +867,7 @@ function renderOverview(){
   }
 }
 function renderFutures(){
-  if($('futBig'))$('futBig').textContent=mask(WALLET_SUMMARY&&WALLET_SUMMARY.futuresUsd!==null?'$'+fmt(futTotal(),2):'--');
+  if($('futBig'))$('futBig').textContent=mask('$'+fmt(futTotal(),2));
   var _st=futPosStats();var _feq=futEquityUSDT();var _av=+FUT.bal.USDT||0;
   var brk=$('futBrk');
   if(brk){if(_st.locked>0||_st.upnl){var _up=_st.upnl>=0;
@@ -1199,8 +1177,6 @@ setInterval(function(){if(!document.hidden)window.refreshTodayPnl();},60000);
   },{passive:true});
   document.addEventListener('touchend',function(){armed=false;},{passive:true});
 })();
-
-ApexSession.onReset(function(){wallet={};FAVS=[];ALERTS={};TOK='';WALLET_SUMMARY=null;NOTIFS=[];REC_DATA=[];OV_HIST=[];FUT={bal:{},dir:'spot2fut'};if(_pollTimer)clearInterval(_pollTimer);if(REC_TIMER)clearInterval(REC_TIMER);Object.keys(SESS).forEach(function(k){delete SESS[k];});});
 </script>
 </body>
 </html>
