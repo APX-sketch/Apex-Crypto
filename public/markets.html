@@ -1,14 +1,9 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script>
-(function(){
-  try{
-    var s=JSON.parse(localStorage.getItem('skygo_session')||'null');
-    if(!s||!s.email){location.replace('login.html?next=markets.html');}
-  }catch(e){location.replace('login.html');}
-})();
-</script>
+<script src="guest-session.js"></script>
+<link rel="stylesheet" href="guest-session.css">
+
 <script>
 (function(){try{var s=JSON.parse(localStorage.getItem('skygo_session')||'null')||{};var tok=(s&&s.token)||localStorage.getItem('apex_token')||'';var owner=(((s&&s.email)||'')+'').toLowerCase()||tok||'';if(!owner)return;var prev=localStorage.getItem('apex_acct_owner')||'';if(prev!==owner){var KEEP={'apex_lang':1,'apex_acct_owner':1,'apex_admin_token':1,'skygo_session':1,'apex_token':1,'apex_2fa':1,'apex_bio':1,'apex_hidebal':1,'apex_anti':1};var PFX=['skygo_wallet_','skygo_futures_','apex_apx','apex_fees_collected','apex_kyc_status','apex_favs_','apex_alerts_','apex_scan_addr','apex_sup_','apex_square_'];var kill=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(!k||KEEP[k])continue;for(var j=0;j<PFX.length;j++){if(k.indexOf(PFX[j])===0){kill.push(k);break;}}}kill.forEach(function(k){try{localStorage.removeItem(k);}catch(e){}});localStorage.setItem('apex_acct_owner',owner);}}catch(e){}})();
 </script>
@@ -679,7 +674,7 @@ $('mdl').addEventListener('click',e=>{if(e.target===$('mdl'))closeMdl();});
    • الأسعار الحيّة: فقط الصفوف الظاهرة على الشاشة (IntersectionObserver)،
      وتُحدَّث في مكانها بلا إعادة بناء → لا تختفي الأيقونات ولا تتغيّر الألوان.
    • العملات اللي تطلع من الشاشة تتوقّف أسعارها، واللي تدخل تتحرّك فوراً. */
-var VIS=new Set(),_io=null,PRICE_MS=6000,LIST_MS=90000;
+var VIS=new Set(),_io=null,PRICE_MS=10000,LIST_MS=3600000;
 function observeRows(){
   var body=$('mktBody');if(!body)return;
   if(!('IntersectionObserver' in window)){
@@ -689,17 +684,14 @@ function observeRows(){
   if(!_io){
     _io=new IntersectionObserver(function(es){
       es.forEach(function(e){var s=e.target.dataset.sym;if(!s)return;if(e.isIntersecting)VIS.add(s);else VIS.delete(s);});
-    },{rootMargin:'250px 0px'});
+    },{rootMargin:'0px',threshold:0.01});
   }
+  _io.disconnect(); VIS.clear();
   [].forEach.call(body.querySelectorAll('.mrow'),function(el){_io.observe(el);});
 }
 function visibleList(){
-  var arr=[];VIS.forEach(function(s){if(s)arr.push(s);});
-  if(!arr.length){
-    var body=$('mktBody');
-    if(body)arr=[].slice.call(body.querySelectorAll('.mrow'),0,30).map(function(el){return el.dataset.sym;}).filter(Boolean);
-  }
-  return arr.slice(0,60);
+  var body=$('mktBody');if(!body)return [];
+  return [].filter.call(body.querySelectorAll('.mrow'),function(el){var r=el.getBoundingClientRect();return el.getClientRects().length&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;}).map(el=>el.dataset.sym).filter(Boolean).slice(0,80);
 }
 function paintPrice(sym,price,pct){
   var body=$('mktBody');if(!body||!isFinite(price)||price<=0)return;
@@ -722,12 +714,13 @@ function paintPrice(sym,price,pct){
   }
   for(var j=0;j<ROWS.length;j++){if(ROWS[j].sym===sym){ROWS[j].price=price;if(pct!=null)ROWS[j].pct=pct;break;}}
 }
-var _tickBusy=false;
+var _tickBusy=false,marketPriceAt={};
 async function tickVisible(){
   if(document.hidden||_tickBusy)return;
   /* العملات الرقمية فقط — أزواج الفوركس/المعادن تُحدَّث محلياً في الصفحة */
   var syms=visibleList().filter(function(s){return s.indexOf('/')<0;});if(!syms.length)return;
   if(window.APX&&APX.cfg&&APX.cfg().enabled){syms=syms.filter(function(s){return s!==APX.SYM;});}
+  syms=syms.filter(function(s){return !marketPriceAt[s]||Date.now()-marketPriceAt[s]>=10000;});
   if(!syms.length)return;
   _tickBusy=true;
   try{
@@ -736,7 +729,7 @@ async function tickVisible(){
     arr.forEach(function(d){var s=d.s||d.symbol;if(!s)return;
       var p=parseFloat(d.c!=null?d.c:d.lastPrice);
       var pc=(d.P!=null?d.P:d.priceChangePercent);
-      paintPrice(s,p,pc==null?null:parseFloat(pc));});
+      marketPriceAt[s]=Date.now();paintPrice(s,p,pc==null?null:parseFloat(pc));});
   }catch(e){}finally{_tickBusy=false;}
 }
 /* الإقلاع: وتيرة التحديث تُقرأ من السيرفر (قابلة للضبط بمتغيرات بيئة) */
@@ -745,11 +738,12 @@ async function tickVisible(){
     poll();
     setInterval(function(){if(!document.hidden)poll();},LIST_MS);
     setInterval(tickVisible,PRICE_MS);
+    var scrollTimer;window.addEventListener('scroll',function(){clearTimeout(scrollTimer);scrollTimer=setTimeout(tickVisible,180);},{passive:true});
     document.addEventListener('visibilitychange',function(){if(!document.hidden)tickVisible();});
   }
   fetch(API_BASE+'/api/client-config',{headers:{'Accept':'application/json'}})
     .then(function(r){return r.json();})
-    .then(function(c){if(c&&c.priceMs)PRICE_MS=Math.max(2000,c.priceMs);if(c&&c.listMs)LIST_MS=Math.max(20000,c.listMs);start();})
+    .then(function(c){if(c&&c.priceMs)PRICE_MS=10000;if(c&&c.listMs)LIST_MS=Math.max(3600000,c.listMs);start();})
     .catch(start);
 })();
 /* APX يتحرّك محلياً — نحدّث الظاهر فقط بلا سحب قائمة السوق */
