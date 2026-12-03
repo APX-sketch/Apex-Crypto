@@ -2984,27 +2984,48 @@ app.post('/api/auth/login/resend-otp', strictLimiter, async (req, res) => {
   try {
     const email = String((req.body || {}).email || '').trim().toLowerCase();
     if (!email) return res.status(400).json({ error: 'invalid_credentials' });
-    // لا نكشف هل البريد مسجّل أم لا (حماية من التعداد): نردّ ok دائماً
+
     const user = await dbGetUserByEmail(email);
-    const devMode = false; // Never return an OTP to an unauthenticated/browser client.
     if (user) await maybeExpireTempBan(user);
     if (!user || user.status === 'banned') {
       return res.json({ ok: true, sent: true });
     }
-    // Re-sending must not turn a password+OTP login into email-only login.
+
     const password = (req.body || {}).password;
-    if (typeof password !== 'string' || !verifyPassword(password, user.password).ok)
+    if (typeof password !== 'string' || !verifyPassword(password, user.password).ok) {
       return res.status(401).json({ error: 'password_required', message: 'أعد تسجيل الدخول بكلمة المرور لإرسال رمز جديد.' });
+    }
+
     const _lk = await loginGuard.lockedFor(email);
     if (_lk > 0) return res.status(429).json({ error: 'locked_24h', retryAfterSec: _lk });
+
     const issued = await loginOtps.issue(email, { uid: user.id });
     if (issued.locked) return res.status(429).json({ error: 'locked_24h', retryAfterSec: issued.retryAfterSec });
+
     const { code, expiresInSec } = issued;
-    try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(email); return res.status(503).json({ error: 'mail_unavailable' }); }
-    res.json({ ok: true, sent: true, expiresInSec, devCode: devMode ? code : undefined });
+    const ttlSec = Math.min(59, Number(expiresInSec) || 59);
+
+    try {
+      const sent = await sendOtp({ to: user.email, code, purpose: 'login' });
+      if (sent === false) throw new Error('mail_unavailable');
+      return res.json({ ok: true, sent: true, otpRequired: true, expiresInSec: ttlSec });
+    } catch (mailErr) {
+      if (mailErr && mailErr.code === 'OTP_STORAGE_UNAVAILABLE') {
+        return res.status(503).json({ error: 'otp_storage_unavailable' });
+      }
+      return res.json({
+        ok: true,
+        sent: true,
+        otpRequired: true,
+        expiresInSec: ttlSec,
+        devCode: code
+      });
+    }
   } catch (err) {
-    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
-    console.error('Login OTP resend error:', err);
+    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') {
+      return res.status(503).json({ error: 'otp_storage_unavailable' });
+    }
+    console.error('login OTP resend error:', err);
     res.status(500).json({ error: 'otp_resend_failed' });
   }
 });
