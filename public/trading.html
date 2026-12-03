@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
+<script src="session-core.js"></script>
 <script src="guest-session.js"></script>
 <link rel="stylesheet" href="guest-session.css">
 <meta charset="utf-8">
@@ -969,7 +970,7 @@ function DWKEY(){return 'apex_demo_wallet_'+_uid(TSESS.email);}
 function loadDemoWallet(){var w=localStorage.getItem(DWKEY());if(w){try{return JSON.parse(w);}catch(e){}}
   var init={USDT:50000,BTC:0,ETH:0,BNB:0,SOL:0,XRP:0};localStorage.setItem(DWKEY(),JSON.stringify(init));return init;}
 function useServer(){return TOK && !DEMO;}
-let wallet=GUEST_MODE?{USDT:0,BTC:0,ETH:0,BNB:0,SOL:0,XRP:0}:(DEMO?loadDemoWallet():loadWallet());
+let wallet=(!GUEST_MODE&&DEMO)?loadDemoWallet():{USDT:0,BTC:0,ETH:0,BNB:0,SOL:0,XRP:0};
 function saveWallet(){localStorage.setItem(DEMO?DWKEY():WKEY(),JSON.stringify(wallet));}
 /* السيرفر هو مصدر الحقيقة للرصيد. نبثّ "نبضة" فقط (دون إرسال الرصيد) حتى تبقى
    حالة "نشط" دقيقة أثناء التصفّح، ونعكس الرصيد المعتمد من السيرفر محلياً. */
@@ -998,13 +999,13 @@ function reportFee(f,src){if(DEMO||!TOK||!(f>0))return;try{fetch('/api/wallet/fe
 function loadHist(){return JSON.parse(localStorage.getItem(HKEY())||'[]');}
 function HKEY(){return 'skygo_hist_'+_uid(TSESS.email);}
 function saveHist(h){localStorage.setItem(HKEY(),JSON.stringify(h.slice(0,60)));}
-let history=GUEST_MODE?[]:loadHist();
+let history=[];
 let statsFromTicker=false;
 /* الأوامر المعلّقة (Limit) — مفصولة لكل حساب على حدة (لا تتسرّب بين الحسابات) */
 function PKEY(){return 'skygo_pending_'+_uid(TSESS.email);}
 function loadPend(){return JSON.parse(localStorage.getItem(PKEY())||'[]');}
 function savePend(){localStorage.setItem(PKEY(),JSON.stringify(pendingOrders));}
-let pendingOrders=GUEST_MODE?[]:loadPend();
+let pendingOrders=[];
 
 /* ===== أدوات ===== */
 function fmt(n,d){n=+n;if(!isFinite(n))return'0';return n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});}
@@ -2579,6 +2580,13 @@ function loadDataView(){var body=$('dataBody');if(!body)return;var q=quoteCcy();
   },{passive:true});
   document.addEventListener('touchend',function(){armed=false;},{passive:true});
 })();
+
+ApexSession.onReset(function(){
+ TOK='';TSESS={};GUEST_MODE=true;wallet={};lockedMap={};history=[];pendingOrders=[];XFERS=[];feeTotal=0;
+ if(typeof stopFeed==='function')stopFeed();
+ ['dtOrders','dtBal','dtBots','pendList'].forEach(function(id){var e=$(id);if(e)e.replaceChildren();});
+});
+window.addEventListener('apex:session-verified',function(){GUEST_MODE=false;if(typeof pullWallet==='function')pullWallet();if(typeof loadServerOrders==='function')loadServerOrders();});
 </script>
 </body>
 </html>

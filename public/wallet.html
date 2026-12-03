@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script src="session-core.js"></script>
+<script src="guest-session.js"></script>
+<link rel="stylesheet" href="guest-session.css">
 <script src="apx-ico.js"></script>
 <script src="wallet.js?v=summary-1"></script>
 <script>
@@ -442,7 +445,7 @@ const WKEY='skygo_wallet_'+UID,FAVKEY='apex_favs_'+UID,ALKEY='apex_alerts_'+UID;
 function loadWallet(){try{return JSON.parse(localStorage.getItem(WKEY)||'{}')||{};}catch(e){return{};}}
 function loadFavs(){try{return JSON.parse(localStorage.getItem(FAVKEY)||'[]');}catch(e){return[];}}
 function loadAlerts(){try{return JSON.parse(localStorage.getItem(ALKEY)||'{}')||{};}catch(e){return{};}}
-let wallet=loadWallet(),FAVS=loadFavs(),ALERTS=loadAlerts();
+let wallet={},FAVS=loadFavs(),ALERTS=loadAlerts();
 function saveFavs(){localStorage.setItem(FAVKEY,JSON.stringify(FAVS));}
 function saveAlerts(){localStorage.setItem(ALKEY,JSON.stringify(ALERTS));}
 let PRICES={};var WALLET_SUMMARY=null,WALLET_SUMMARY_ERROR=null;const pxPrev={};let HIDE=localStorage.getItem('apex_hidebal')==='1';
@@ -1196,6 +1199,8 @@ setInterval(function(){if(!document.hidden)window.refreshTodayPnl();},60000);
   },{passive:true});
   document.addEventListener('touchend',function(){armed=false;},{passive:true});
 })();
+
+ApexSession.onReset(function(){wallet={};FAVS=[];ALERTS={};TOK='';WALLET_SUMMARY=null;NOTIFS=[];REC_DATA=[];OV_HIST=[];FUT={bal:{},dir:'spot2fut'};if(_pollTimer)clearInterval(_pollTimer);if(REC_TIMER)clearInterval(REC_TIMER);Object.keys(SESS).forEach(function(k){delete SESS[k];});});
 </script>
 </body>
 </html>

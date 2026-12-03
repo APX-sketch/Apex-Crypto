@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script src="session-core.js"></script>
 <script src="guest-session.js"></script>
 <link rel="stylesheet" href="guest-session.css">
 <script src="apx-ico.js"></script>
@@ -1046,13 +1047,7 @@ function moreSoon(){
 }
 window.moreSoon=moreSoon;
 function copyUid(){navigator.clipboard&&navigator.clipboard.writeText(''+UID);toast('تم نسخ رقم المستخدم');}
-function doLogout(){
-  var _t=(function(){try{return (JSON.parse(localStorage.getItem('skygo_session')||'{}')||{}).token||localStorage.getItem('apex_token')||'';}catch(e){return localStorage.getItem('apex_token')||'';}})();
-  // أبلغ الخادم ليُبطل الجلسة ويمسح كوكي apex_token (وإلا بقي حارس الصفحات يسمح بالدخول)
-  try{fetch('/api/auth/logout',{method:'POST',headers:_t?{'Authorization':'Bearer '+_t}:{}}).catch(function(){});}catch(e){}
-  try{document.cookie='apex_token=; Path=/; Max-Age=0; SameSite=Lax';}catch(e){}
-  localStorage.removeItem('skygo_session');localStorage.removeItem('apex_token');localStorage.removeItem('apex_kyc_status');location.replace('login.html');
-}
+function doLogout(){return ApexSession.logout();}
 async function deleteAccount(){
   var inp=$('delPass'),btn=$('delBtn');
   var pass=(inp&&inp.value||'').trim();
@@ -1253,7 +1248,7 @@ if(SUP_TOKEN){
 /* ===== الرصيد والمحفظة ===== */
 function loadWallet(){const k=walletKey();const w=localStorage.getItem(k);if(w){try{return JSON.parse(w);}catch(e){}}
   const init={USDT:0,ETH:0,BTC:0,BNB:0,SOL:0,XRP:0};localStorage.setItem(k,JSON.stringify(init));return init;}
-const wallet=loadWallet();
+const wallet={};
 let balHidden=false, priceMap={}, futBal={};
 /* لا نصفّر الرصيد عند التحميل: التصفير كان سبب ظهور 0.00 وهمياً بينما السيرفر
    يستيقظ من السكون. نعرض آخر رصيد مؤكَّد، ونستبدله فقط بردّ 200 من السيرفر —
@@ -1974,6 +1969,8 @@ function stopScan(){
 }
 
 initAll();
+
+ApexSession.onReset(function(){Object.keys(wallet).forEach(function(k){delete wallet[k];});Object.keys(sess).forEach(function(k){delete sess[k];});GUEST_MODE=true;priceMap={};futBal={};HOME_SUMMARY=null;HOME_SUMMARY_ERROR='login_required';walletKnown=false;KYC_TOKEN='';KYC_CUR='';SCAN_TOKEN='';if(KYC_POLL)clearInterval(KYC_POLL);clearTimeout(_balSlowT);clearTimeout(_balHideT);});
 </script>
 <!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
 <script>

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script src="session-core.js"></script>
 <meta charset="UTF-8">
 <script src="api-config.js"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -771,17 +772,11 @@ function finishLogin(d){
       token: d.token
     };
 
-    localStorage.setItem('skygo_session', JSON.stringify(sess));
-    localStorage.setItem('apex_user', JSON.stringify(sess));
-    localStorage.setItem('apex_token', d.token);
-    localStorage.setItem('currentUser', JSON.stringify(sess));
-
-    // احتياط: إن لم يُضبط كوكي الجلسة من الخادم نضبطه هنا حتى يفتح حارس
-    // الصفحات الصفحات المحمية مباشرةً بعد الدخول.
-    try{document.cookie='apex_token='+encodeURIComponent(d.token)+'; Path=/; SameSite=Lax'+(location.protocol==='https:'?'; Secure':'')+'; Max-Age='+(7*24*3600);}catch(e){}
+    ApexSession.commit(sess);
 
     location.replace(getNext());
 }
+if(new URLSearchParams(location.search).get('reason')==='logout_unconfirmed')showMsg('تم مسح بيانات هذا الجهاز، لكن تعذّر تأكيد إبطال الجلسة على السيرفر. أعد المحاولة عند عودة الاتصال.','warn');
 $('pass').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();});
 $('email').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();checkEmail();}});
 $('email').addEventListener('input',function(){setFieldErr('fldEmail','emailErr','');clearMsgSoft();syncClear();});

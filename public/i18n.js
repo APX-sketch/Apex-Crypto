@@ -17,6 +17,7 @@
 (function(){
   try{
     var _p=(location.pathname||'').toLowerCase();
+    if(window.ApexSession) return;
     if(/login\.html$/.test(_p)) return;            // لا نلفّ داخل صفحة الدخول
     if(!window.fetch || window.__apexSessionGuard) return;
     window.__apexSessionGuard=true;
