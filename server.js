@@ -53,6 +53,30 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
   } catch (e) { /* ignore */ }
 })();
 
+// Explicit local-only development OTP transport. Never usable on a deployed host.
+const DEV_OTP_ENABLED = process.env.NODE_ENV === 'development' &&
+  process.env.DEV_OTP_IN_PAGE === 'true' && !process.env.RENDER &&
+  !process.env.RENDER_EXTERNAL_URL;
+if (process.env.DEV_OTP_IN_PAGE === 'true' && !DEV_OTP_ENABLED) {
+  throw new Error('DEV_OTP_IN_PAGE requires local NODE_ENV=development; never enable it on a deployment.');
+}
+function isLocalOtpDevelopment(req) {
+  if (!DEV_OTP_ENABLED) return false;
+  const ip = String(req.socket && req.socket.remoteAddress || '');
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip)) return false;
+  if (req.headers.forwarded || req.headers['x-forwarded-for'] || req.headers['x-forwarded-host']) return false;
+  try {
+    const localHost = (hostname) => ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+    const host = new URL('http://' + String(req.headers.host || ''));
+    if (!localHost(host.hostname)) return false;
+    if (req.headers.origin) {
+      const origin = new URL(req.headers.origin);
+      if (!localHost(origin.hostname) || origin.host !== host.host) return false;
+    }
+  } catch (_) { return false; }
+  return true;
+}
+
 // ---- Config (env with sensible defaults) ----
 const PORT = Number(process.env.PORT || 3000);
 const SYMBOLS = (process.env.SYMBOLS || 'BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT')
@@ -2190,7 +2214,8 @@ app.use((req, res, next) => {
       message: 'هذه العملية موقوفة أمنياً حتى تُنفّذ وتسوى على السيرفر.' });
   const otpIssuers = ['/api/auth/login', '/api/auth/login/resend-otp', '/api/auth/forgot-password',
     '/api/auth/change-email', '/api/wallet/withdraw/request-otp'];
-  if (req.method === 'POST' && otpIssuers.includes(p) && !isMailerConfigured())
+  const localLoginOtp = ['/api/auth/login', '/api/auth/login/resend-otp'].includes(p) && isLocalOtpDevelopment(req);
+  if (req.method === 'POST' && otpIssuers.includes(p) && !isMailerConfigured() && !localLoginOtp)
     return res.status(503).json({ error: 'mail_unavailable' });
   if (p.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) &&
       p !== '/api/auth/oauth/apple/callback') {
@@ -2974,8 +2999,9 @@ app.post('/api/auth/login', strictLimiter, async (req, res) => {
       const issued = await loginOtps.issue(emailNorm, { uid: user.id });
       if (issued.locked) return res.status(429).json({ error: 'locked_24h', retryAfterSec: issued.retryAfterSec });
       const { code, expiresInSec } = issued;
-      try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(emailNorm); return res.status(503).json({ error: 'mail_unavailable' }); }
-      const devMode = false; // Never return an OTP to an unauthenticated/browser client.
+      const devMode = isLocalOtpDevelopment(req);
+      res.setHeader('Cache-Control', 'no-store');
+      if (!devMode) { try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(emailNorm); return res.status(503).json({ error: 'mail_unavailable' }); } }
       return res.json({ ok: true, otpRequired: true, email: user.email || '',
         expiresInSec, devCode: devMode ? code : undefined });
     }
@@ -3067,7 +3093,8 @@ app.post('/api/auth/login/resend-otp', strictLimiter, async (req, res) => {
     if (!email) return res.status(400).json({ error: 'invalid_credentials' });
     // لا نكشف هل البريد مسجّل أم لا (حماية من التعداد): نردّ ok دائماً
     const user = await dbGetUserByEmail(email);
-    const devMode = false; // Never return an OTP to an unauthenticated/browser client.
+    const devMode = isLocalOtpDevelopment(req);
+    res.setHeader('Cache-Control', 'no-store');
     if (user) await maybeExpireTempBan(user);
     if (!user || user.status === 'banned') {
       return res.json({ ok: true, sent: true });
@@ -3081,7 +3108,7 @@ app.post('/api/auth/login/resend-otp', strictLimiter, async (req, res) => {
     const issued = await loginOtps.issue(email, { uid: user.id });
     if (issued.locked) return res.status(429).json({ error: 'locked_24h', retryAfterSec: issued.retryAfterSec });
     const { code, expiresInSec } = issued;
-    try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(email); return res.status(503).json({ error: 'mail_unavailable' }); }
+    if (!devMode) { try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(email); return res.status(503).json({ error: 'mail_unavailable' }); } }
     res.json({ ok: true, sent: true, expiresInSec, devCode: devMode ? code : undefined });
   } catch (err) {
     if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
@@ -7690,7 +7717,7 @@ app.use(express.static(join(__dirname, 'public'), {
   },
 }));
 
-app.listen(3000, '0.0.0.0', () => {
+app.listen(PORT, DEV_OTP_ENABLED ? '127.0.0.1' : '0.0.0.0', () => {
     console.log('Server is running');
 });
 app.post('/api/auth/register', strictLimiter, async (req, res) => {
