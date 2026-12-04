@@ -2153,6 +2153,30 @@ const securityBlockedWrites = new Set([
 const securityPreLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_MAX || 600),
   standardHeaders: true, legacyHeaders: false, message: { error: 'too_many_requests' } });
 app.use('/api', securityPreLimiter);
+// ---- Emergency containment: legacy browser-authoritative futures ----
+// Always on. No environment flag can silently reopen unverified settlement.
+function futuresContainment(req, res, next) {
+  let p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
+  try { p = decodeURIComponent(p); } catch (_) { return res.status(400).json({error:'bad_path'}); }
+  const method = String(req.method || '').toUpperCase();
+  if (!p.startsWith('/api/') && ['GET', 'HEAD'].includes(method) && /(?:^|\/)futures(?:\.html?)?$/.test(p)) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Retry-After', '3600');
+    return res.status(503).type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>الفيوتشرز موقوفة للمراجعة</title><style>body{background:#0b0e11;color:#eef2f6;font:18px Tahoma,sans-serif;max-width:640px;margin:60px auto;padding:24px;line-height:1.9}h1{color:#f8d979}a{color:#f8d979}section{border:1px solid #444;border-radius:16px;padding:24px}</style></head><body><section><h1>الفيوتشرز موقوفة احترازياً</h1><p>تداول العقود والتحويلات المرتبطة فيه موقوفة لحين مطابقة الأرصدة والصفقات القديمة. هذه الصفحة لا تنفّذ أو تغلق أو تصفّي أي صفقة.</p><p>لا تمسح بيانات التطبيق. الهامش والأرباح المعروضة سابقاً ليست تسوية مالية مؤكدة. الإيقاف لا يحمي من خسائر أي صفقة حقيقية مفتوحة لدى مزوّد خارجي؛ يلزم مراجعتها معه مباشرة.</p><p><a href="index.html">العودة للرئيسية</a> · <a href="support.html">التواصل مع الدعم</a></p></section></body></html>`);
+  }
+  // Existing cached/mobile pages may still run: deny their mutation requests.
+  const direct = /^\/api\/futures(?:\/|$)/.test(p) && p !== '/api/futures/reconciliation';
+  const transfer = p === '/api/wallet/transfer-internal' && !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  const apply = p === '/api/wallet/futures/apply';
+  if (direct || transfer || apply) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(409).json({ok:false,error:'futures_reconciliation_required',
+      message:'العقود والتحويلات الداخلية موقوفة لمطابقة الأرصدة. لم تُنفذ العملية.'});
+  }
+  next();
+}
+app.use(futuresContainment);
+
 app.use((req, res, next) => {
   const p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
   if (p === '/__dev' || p.startsWith('/__dev/') || p === '/api/auth/reset-password/code')
@@ -2537,7 +2561,7 @@ app.get('/api/wallet/:userId', requireUser, (req, res, next) => {
   // 'me' / 'futures') and return an always-zero demo portfolio -- which is
   // exactly why the futures balance flashed after a transfer then reset to
   // zero (the money was safe on the server, but this route shadowed the read).
-  if (req.params.userId === 'me' || req.params.userId === 'futures') return next();
+  if (['me', 'futures', 'summary', 'transactions', 'activity', 'ledger'].includes(String(req.params.userId).toLowerCase())) return next();
   // SESSION ISOLATION (server-side): never trust a client-supplied userId. A
   // logged-in caller may only read THEIR OWN demo portfolio, derived from the
   // verified session token — so one account can never probe another's data.
@@ -3958,7 +3982,9 @@ async function readWalletSummary(user) {
       balances, futures, prices: quotes, spotUsd, futuresUsd, totalUsd,
       missingPrices: missing, staleSymbols,
       scope: 'server_spot_plus_futures_balances_plus_apx',
-      localFuturesPositionsIncluded: false };
+      localFuturesPositionsIncluded: false,
+      futuresSettlementEnabled: false, futuresReconciliationRequired: true,
+      valuationBasis: 'recorded_balances_only_not_audited_futures_equity' };
     walletSummaryCache.set(key, { at: Date.now(), signature, data });
     // Bounded cache; no account data is ever shared across IDs.
     if (walletSummaryCache.size > 500) walletSummaryCache.delete(walletSummaryCache.keys().next().value);
@@ -3971,6 +3997,31 @@ app.get('/api/wallet/summary', requireUser, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try { res.json(await readWalletSummary(req.user)); }
   catch (e) { console.error('[wallet/summary]', e.message); res.status(503).json({error:'wallet_summary_unavailable'}); }
+});
+
+// Read-only evidence for the authenticated account. No legacy position is trusted.
+app.get('/api/futures/reconciliation', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const [[row]] = await pool.query(
+      'SELECT positions, pending, history, updated_at FROM futures_state WHERE user_id = ?', [req.user.uid]);
+    const parse = value => {
+      if (value == null || value === '') return [];
+      const result = typeof value === 'string' ? JSON.parse(value) : value;
+      if (!Array.isArray(result)) throw new Error('invalid_legacy_state');
+      return result;
+    };
+    res.json({ok:true,settlementEnabled:false,reconciliationRequired:true,
+      accountId:String(req.user.id),asOf:Date.now(),
+      recordedFuturesBalances:summaryBalances(futuresBalances(req.user.id)),
+      legacyState:{trusted:false,positions:row?parse(row.positions):[],pending:row?parse(row.pending):[],
+        history:row?parse(row.history):[],updatedAt:row?Number(row.updated_at)||0:null},
+      transactions:store.getTransactions(req.user.id)||[],
+      warning:'Browser-authored positions are evidence only. Do not credit profits or re-debit margin from this response.'});
+  } catch(e) {
+    console.error('[futures-reconciliation]',e.message);
+    res.status(503).json({ok:false,error:'reconciliation_evidence_unavailable'});
+  }
 });
 
 // ---- Wallet: my deposit address + incoming-deposit ledger ----
@@ -4105,7 +4156,8 @@ app.get('/api/pnl/today', requireUser, async (req, res) => {
 
 // ---- Futures wallet: read my futures balances ----
 app.get('/api/wallet/futures', requireUser, (req, res) => {
-  res.json({ ok: true, balances: futuresBalances(req.user.id) });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, balances: futuresBalances(req.user.id), settlementEnabled: false, reconciliationRequired: true });
 });
 
 // ---- Futures wallet: apply a signed delta (margin lock / PnL settle) ----
@@ -7580,7 +7632,7 @@ function tokenFromRequest(req) {
     }
   }
   // بعض الصفحات ترسل التوكن كبارامتر عند الانتقال (window.location + '?t=' )
-  if (!tok && req.query && req.query.t) tok = String(req.query.t);
+  // Query-string tokens are intentionally not accepted.
   return tok;
 }
 
