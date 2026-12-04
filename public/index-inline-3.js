@@ -808,58 +808,7 @@ function toggleSec(key,el){
   toast(on?t(key==='2fa'?'msg2faOn':'msgBioOn'):t(key==='2fa'?'msg2faOff':'msgBioOff'));
 }
 
-/* ===== البصمة/الوجه: تسجيل فعلي (WebAuthn) + دخول سريع =====
-   عند التفعيل نطلب من النظام تسجيل بصمة/وجه المستخدم (platform authenticator)
-   والتحقّق الحيوي يتم محلياً على الجهاز؛ ثم نستصدر bioToken موقّعاً من الخادم ونخزّنه محلياً. */
-function _b64uFromBuf(buf){var b=new Uint8Array(buf),s='';for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
-function _bufFromB64u(str){str=String(str||'').replace(/-/g,'+').replace(/_/g,'/');while(str.length%4)str+='=';var bin=atob(str),b=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b.buffer;}
-function _randBuf(n){var b=new Uint8Array(n);(window.crypto||{}).getRandomValues&&window.crypto.getRandomValues(b);return b.buffer;}
-
-async function toggleBio(el){
-  const turningOn=!el.classList.contains('on');
-  if(!turningOn){
-    // إيقاف: احذف بيانات البصمة المحلية
-    el.classList.remove('on');
-    localStorage.setItem('apex_bio','0');
-    localStorage.removeItem('apex_bio_token');
-    localStorage.removeItem('apex_bio_cred');
-    localStorage.removeItem('apex_bio_email');
-    toast(t('msgBioOff'));
-    return;
-  }
-  // التفعيل: يتطلّب دعم WebAuthn + HTTPS + مصادق مدمج
-  if(!(window.PublicKeyCredential&&navigator.credentials&&navigator.credentials.create)){
-    toast(t('msgBioUnsupported'));return;
-  }
-  const tok=(sess&&sess.token)||localStorage.getItem('apex_token')||'';
-  if(!tok){toast(t('msgNoUser'));return;}
-  const email=(sess.email||(curUser()&&curUser().email)||'').toLowerCase();
-  try{
-    const uidBuf=new TextEncoder().encode(String(sess.uid||email||'apex-user')).buffer;
-    const cred=await navigator.credentials.create({publicKey:{
-      challenge:_randBuf(32),
-      rp:{name:'Apex',id:location.hostname},
-      user:{id:uidBuf,name:email||'user',displayName:email||'Apex'},
-      pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
-      authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'preferred'},
-      timeout:60000,attestation:'none'
-    }});
-    if(!cred){toast(t('msgBioCancel'));return;}
-    // سجّل bioToken من الخادم
-    const r=await fetch('/api/auth/biometric/enroll',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok}});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok||!d.bioToken){toast(t('msgBioFail'));return;}
-    localStorage.setItem('apex_bio','1');
-    localStorage.setItem('apex_bio_token',d.bioToken);
-    localStorage.setItem('apex_bio_cred',_b64uFromBuf(cred.rawId));
-    localStorage.setItem('apex_bio_email',d.email||email||'');
-    el.classList.add('on');
-    toast(t('msgBioOn'));
-  }catch(e){
-    if(e&&(e.name==='NotAllowedError'||e.name==='AbortError'))toast(t('msgBioCancel'));
-    else toast(t('msgBioFail'));
-  }
-}
+/* WebAuthn device passkeys are implemented in passkeys-client.js. */
 function saveAnti(){
   const v=$('antiInp').value.trim();
   if(!v){toast(t('msgAntiEmpty'));return;}
@@ -882,7 +831,7 @@ function changePass(){
 }
 function initSecurity(){
   if(localStorage.getItem('apex_2fa')==='1')$('sw2fa').classList.add('on');
-  if(localStorage.getItem('apex_bio')==='1'&&localStorage.getItem('apex_bio_token'))$('swBio').classList.add('on');
+  /* Device passkey state is painted by passkeys-client.js. */
   const a=localStorage.getItem('apex_anti');if(a)$('antiInp').value=a;
   const at=sess.at||(curUser()&&curUser().at)||Date.now();
   try{$('lastLoginVal').textContent=new Date(at).toLocaleString();}catch(e){$('lastLoginVal').textContent='--';}

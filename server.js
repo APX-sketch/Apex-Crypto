@@ -18,6 +18,8 @@ import { PriceCache } from './lib/priceCache.js';
 import { PortfolioStore } from './lib/portfolio.js';
 import { MarketCache } from './lib/marketCache.js';
 import { BinanceProxy } from './lib/binanceProxy.js';
+import { createHistoryLoader } from './market-history.js';
+import { installPasskeyRoutes } from './passkeys-server.js';
 import { getActiveSource } from './lib/binanceHosts.js';
 import { Store, publicUser } from './lib/store.js';
 import { ApxStore } from './lib/apxStore.js';
@@ -1001,35 +1003,6 @@ function verifyDeviceToken(token, userId, deviceId) {
     if (Number(parts[3]) < Date.now()) return false;
     return true;
   } catch (e) { return false; }
-}
-
-// ---- دخول سريع بالبصمة/الوجه (Biometric quick-login) ----
-// التحقّق الحيوي (بصمة/وجه) يتم محلياً على جهاز المستخدم عبر WebAuthn
-// (navigator.credentials). بعد نجاحه يُرسل العميل رمزاً موقّعاً (bioToken)
-// مرتبطاً بمعرّف المستخدم خزّنه عند التفعيل؛ الخادم يتحقّق من توقيعه ثم يُصدر جلسة.
-// الرمز موقّع بـ SESSION_SECRET (HMAC) فلا يُزوّر ولا يصلح لحساب آخر.
-const BIO_TTL_MS = Number(process.env.BIO_TOKEN_TTL_MS || 180 * 24 * 60 * 60 * 1000); // 180 يوماً
-function signBioToken(userId) {
-  const payload = 'bio.' + String(userId) + '.' + (Date.now() + BIO_TTL_MS);
-  const sig = createHmac('sha256', SESSION_SECRET).update(payload).digest();
-  return b64url(payload) + '.' + b64url(sig);
-}
-function verifyBioToken(token) {
-  try {
-    const t = String(token || '');
-    const dot = t.lastIndexOf('.');
-    if (dot <= 0) return null;
-    const payloadB64 = t.slice(0, dot);
-    const sigB64 = t.slice(dot + 1);
-    const payload = Buffer.from(payloadB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
-    const expected = createHmac('sha256', SESSION_SECRET).update(payload).digest();
-    const got = Buffer.from(sigB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-    if (expected.length !== got.length || !timingSafeEqual(expected, got)) return null;
-    const parts = payload.split('.');
-    if (parts[0] !== 'bio') return null;
-    if (Number(parts[2]) < Date.now()) return null;
-    return { id: String(parts[1]) };
-  } catch (e) { return null; }
 }
 
 // Read a single user row (identity + status) by id / email.
@@ -2170,7 +2143,7 @@ app.get('/health', (req, res) => {
 // SECURITY EMERGENCY CONTAINMENT: unsupported client-authoritative money paths.
 const securityBlockedWrites = new Set([
   '/api/wallet/apply', '/api/wallet/futures/apply', '/api/wallet/fee',
-  '/api/futures/state', '/api/auth/biometric/enroll', '/api/auth/biometric/login',
+  '/api/futures/state',
   '/api/copy/trade', '/api/copy/room/open', '/api/copy/room/close',
   '/api/copy/settle', '/api/copy/start', '/api/copy/fund', '/api/copy/stop', '/api/copy/apply',
   '/api/admin/commission/withdraw', '/api/apx/trade', '/api/apx/notify',
@@ -2233,12 +2206,23 @@ app.use((req, res, next) => {
 // base64 identity-document image — so that ONE route gets a larger limit.
 const bigJson = express.json({ limit: '3mb', inflate: false });
 const smallJson = express.json({ limit: '10kb', inflate: false });
+const passkeyJson = express.json({ limit: '64kb', inflate: false });
 app.use((req, res, next) => {
+  if (req.path.startsWith('/api/auth/passkeys/')) return passkeyJson(req, res, next);
   if (req.path === '/api/auth/register' || req.path === '/api/auth/reverify' || req.path.startsWith('/api/square/') || req.path.startsWith('/api/admin/square/') || req.path.startsWith('/api/futures/')) return bigJson(req, res, next);
   return smallJson(req, res, next);
 });
 const securityOrigins = new Set(ALLOWED_ORIGINS.filter((x) => x !== '*'));
 securityOrigins.add('https://apex-crypto-1.onrender.com');
+for (const origin of String(process.env.WEBAUTHN_ORIGIN || '').split(',').map(x => x.trim()).filter(Boolean)) {
+  const url = new URL(origin);
+  if (url.origin !== origin) throw new Error('WEBAUTHN_ORIGIN must be an origin without a path or trailing slash.');
+  securityOrigins.add(origin);
+}
+if (process.env.NODE_ENV === 'development') {
+  securityOrigins.add('http://localhost:' + PORT);
+  securityOrigins.add('http://127.0.0.1:' + PORT);
+}
 if (process.env.PUBLIC_BASE_URL) securityOrigins.add(new URL(process.env.PUBLIC_BASE_URL).origin);
 app.use(cors({
   origin: (origin, cb) => cb(null, !origin || securityOrigins.has(origin)),
@@ -2411,34 +2395,13 @@ app.get('/api/markets', async (req, res) => {
 const bproxy = new BinanceProxy();
 
 // ---- محرّك APX المركزي: السيرفر وحده يحرّك السعر/الشموع → كل الحسابات تشوف نفس الحركة ----
-// ---- شموع عميقة: نتصفّح Binance إلى الخلف كي يعرض الشارت تاريخاً ممتداً
-// رجوعاً نحو بداية إدراج العملة ("من أول ما انخلقت"). محدودة بـ MAX_DEEP شمعة
-// ومخزّنة لمدّة قصيرة حتى لا نرهق المصدر. تنطبق على كل العملات بنفس الطريقة. ----
-const MAX_DEEP = 5000;
-const _deepCache = new Map(); // key -> { at, data }
-async function deepKlines(symbol, interval, want) {
-  want = Math.min(MAX_DEEP, Math.max(1, want | 0));
-  const key = symbol + '|' + interval + '|' + want;
-  const hit = _deepCache.get(key);
-  if (hit && (Date.now() - hit.at) < 10 * 60 * 1000) return hit.data;
-  const out = [];
-  const seen = new Set();
-  let endTime = null;
-  for (let guard = 0; guard < 12 && out.length < want; guard++) {
-    const params = { symbol, interval, limit: 1000 };
-    if (endTime != null) params.endTime = endTime;
-    let page;
-    try { page = await bproxy.get('/api/v3/klines', params, 60000); }
-    catch (e) { if (out.length) break; throw e; }
-    if (!Array.isArray(page) || !page.length) break;
-    for (const b of page) { const ot = b[0]; if (seen.has(ot)) continue; seen.add(ot); out.push(b); }
-    if (page.length < 1000) break;      // وصلنا لأول شمعة مُدرجة
-    endTime = page[0][0] - 1;            // الصفحة التالية تنتهي قبل أقدم ما لدينا
-  }
-  out.sort((a, b) => a[0] - b[0]);
-  const data = out.slice(-want);
-  _deepCache.set(key, { at: Date.now(), data });
-  return data;
+// ---- Deep public OHLCV history ----
+// Pages upstream bars in 1000-row batches, validates and de-duplicates them,
+// and rejects mixed providers. MAX_KLINES defaults to 5000 (client asks for that).
+const MAX_DEEP = Math.max(1000, Math.min(20000, Number(process.env.MAX_KLINES) || 5000));
+const _history = createHistoryLoader(bproxy, { maxBars: 20000, ttlMs: 10 * 60 * 1000 });
+async function deepKlines(symbol, interval, want, endTime) {
+  return _history(symbol, interval, Math.min(MAX_DEEP, Math.max(1, want | 0)), endTime);
 }
 
 let _apxBtcLast = null, _apxBtcStep = 0;
@@ -2476,7 +2439,7 @@ async function _apxWarmBtcKl() {
   for (const iv of _APX_IVS) {
     if (!visitorFeedsActive()) break;
     try {
-      const a = await deepKlines('BTCUSDT', iv, 1200);
+      const a = await deepKlines('BTCUSDT', iv, MAX_DEEP);
       if (Array.isArray(a) && a.length) _apxBtcKl[iv] = a;
     } catch (e) { /* تجاهل — يُستخدم بديل تركيبي */ }
   }
@@ -2530,10 +2493,12 @@ app.get('/api/klines', async (req, res) => {
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
   const interval = String(req.query.interval || '1m');
   if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
-  let limit = Number(req.query.limit) || 300;
-  limit = Math.min(MAX_DEEP, Math.max(1, limit));
+  let limit = Number(req.query.limit) || 1000;
+  limit = Math.min(MAX_DEEP, Math.max(1, Math.floor(limit)));
+  const endTime = req.query.endTime == null ? undefined : Number(req.query.endTime);
+  if (endTime != null && (!Number.isSafeInteger(endTime) || endTime < 0)) return res.status(400).json({ error: 'bad_end_time' });
   try {
-    if (limit > 1000) { return res.json(await deepKlines(symbol, interval, limit)); }
+    if (limit > 1000) { return res.json(await deepKlines(symbol, interval, limit, endTime)); }
     const ttl = limit <= 2 ? 1500 : 4000;
     res.json(await bproxy.get('/api/v3/klines', { symbol, interval, limit }, ttl));
   } catch (e) {
@@ -3117,41 +3082,9 @@ app.post('/api/auth/login/resend-otp', strictLimiter, async (req, res) => {
   }
 });
 
-// ---- تسجيل البصمة/الوجه (Biometric enroll) ----
-// يُستدعى بعد أن ينجح المستخدم في تسجيل بصمته/وجهه محلياً (WebAuthn)
-// وهو مسجّل دخول بالفعل (requireUser). نُصدر bioToken موقّعاً مرتبطاً
-// بمعرّفه يخزّنه العميل محلياً لاستخدامه في الدخول السريع لاحقاً.
-app.post('/api/auth/biometric/enroll', strictLimiter, requireUser, async (req, res) => {
-  try {
-    const bioToken = signBioToken(req.user.id);
-    res.json({ ok: true, bioToken, email: req.user.email || '', ttlDays: Math.round(BIO_TTL_MS / 86400000) });
-  } catch (err) {
-    console.error('Biometric enroll error:', err);
-    res.status(500).json({ error: 'bio_enroll_failed' });
-  }
-});
-
-// ---- الدخول السريع بالبصمة/الوجه (Biometric login) ----
-// بعد نجاح التحقّق الحيوي محلياً على الجهاز، يُرسل العميل bioToken.
-// نتحقّق من توقيعه ثم نُصدر جلسة (نفس شكل رد الدخول). المحظور ممنوع.
-app.post('/api/auth/biometric/login', strictLimiter, async (req, res) => {
-  try {
-    const bioToken = String((req.body || {}).bioToken || '');
-    const v = verifyBioToken(bioToken);
-    if (!v) return res.status(401).json({ error: 'bio_invalid' });
-    const user = await dbGetUserById(v.id);
-    if (!user) return res.status(401).json({ error: 'bio_invalid' });
-    await maybeExpireTempBan(user);
-    await maybeExpireFrozen(user);
-    if (user.status === 'banned') return res.status(403).json({ error: 'banned' });
-    try { await pool.query('UPDATE users SET last_seen = ? WHERE id = ?', [Date.now(), user.id]); } catch (e) {}
-    const token = signUserToken(user.id);
-    setSessionCookie(res, token); res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), biometric: true });
-  } catch (err) {
-    console.error('Biometric login error:', err);
-    res.status(500).json({ error: 'bio_login_failed' });
-  }
-});
+// ---- Device passkeys: real WebAuthn registration and assertion verification ----
+installPasskeyRoutes(app, { pool, strictLimiter, requireUser, dbGetUserById,
+  maybeExpireTempBan, maybeExpireFrozen, signUserToken, setSessionCookie, dbPublicUser });
 
 // ---- Who am I: return the CURRENT identity + approval status from the DB ----
 // The client polls this to render the KYC badge. Without this route the front
@@ -5947,7 +5880,8 @@ app.get('/api/apx/history', (req, res) => {
 // شموع APX المركزية (نفس الشموع لكل الحسابات، محفوظة على السيرفر)
 app.get('/api/apx/klines', (req, res) => {
   const interval = String(req.query.interval || '15m');
-  const limit = Math.min(Number(req.query.limit) || 300, 1000);
+  if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
+  const limit = Math.min(MAX_DEEP, Math.max(1, Math.floor(Number(req.query.limit) || 5000)));
   res.json(apx.klines(interval, limit));
 });
 // A logged-in user reports an APX buy; the server decides if it is "big"
