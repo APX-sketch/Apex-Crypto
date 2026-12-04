@@ -4,6 +4,7 @@
 // Hardened with rate limiting, security headers (helmet) and CORS.
 
 import express from 'express';
+import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
@@ -2176,6 +2177,8 @@ function futuresContainment(req, res, next) {
   next();
 }
 app.use(futuresContainment);
+// Isolated demonstration; no Apex credentials or financial operations.
+app.use('/demo-otp', otpDemoRouter);
 
 app.use((req, res, next) => {
   const p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
