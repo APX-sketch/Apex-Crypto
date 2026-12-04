@@ -2036,7 +2036,7 @@ prices.on('alert', (a) => {
   console.log(`[ALERT] ${a.symbol} ${arrow} ${a.changePct24h.toFixed(2)}% (>= ${a.threshold}%) @ ${a.price}`);
 });
 prices.on('error', (e) => console.warn('[priceCache]', e.message));
-prices.start();
+// Started only after a recent visitor request.
 
 // ---- Full market cache: the ONLY thing that pulls the full Binance list ----
 const markets = new MarketCache({
@@ -2046,7 +2046,34 @@ const markets = new MarketCache({
   watchMs: WATCH_REFRESH_MS,
   watchLimit: WATCH_LIMIT,
 });
-markets.start();
+// Started only after a recent visitor request.
+
+// ---- Demand-driven public feeds (open-order feed remains independent) ----
+const FEED_IDLE_MS = Math.max(15000, Number(process.env.FEED_IDLE_MS) || 60000);
+let _feedLastVisitorAt = 0;
+let _visitorFeedsRunning = false;
+let _feedResumedAt = 0;
+function visitorFeedsActive() {
+  return _visitorFeedsRunning && Date.now() - _feedLastVisitorAt < FEED_IDLE_MS;
+}
+function noteFeedVisitor() {
+  _feedLastVisitorAt = Date.now();
+  if (_visitorFeedsRunning) return;
+  _visitorFeedsRunning = true;
+  _feedResumedAt = Date.now();
+  prices.start();
+  markets.start();
+  _apxWarmBtcKl().catch(() => {});
+}
+function reconcileVisitorFeeds() {
+  if (_visitorFeedsRunning && !visitorFeedsActive()) {
+    _visitorFeedsRunning = false;
+    prices.stop();
+    markets.stop();
+    _deadSince = 0;
+  }
+}
+setInterval(reconcileVisitorFeeds, 5000).unref();
 
 // ---- Connection watchdog: auto-recover, and let the process manager restart
 // us if the data feed stays dead. "Stale" = no fresh price for a while -> we
@@ -2057,7 +2084,9 @@ const WATCH_DEAD_MS = Number(process.env.WATCH_DEAD_MS || 180000);
 function _lastPriceTs() { let m = 0; for (const e of prices.getAll()) if (e && e.updatedAt > m) m = e.updatedAt; return m; }
 let _deadSince = 0;
 setInterval(() => {
+  if (!visitorFeedsActive()) { _deadSince = 0; return; }
   const now = Date.now();
+  if (now - _feedResumedAt < WATCH_STALE_MS) return;
   const last = _lastPriceTs();
   const age = last ? now - last : Infinity;
   if (age > WATCH_STALE_MS) {
@@ -2109,6 +2138,10 @@ app.use(helmet({
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
 }));
+app.get('/health', (req, res) => {
+  res.status(200).send('OK');
+});
+
 // SECURITY EMERGENCY CONTAINMENT: unsupported client-authoritative money paths.
 const securityBlockedWrites = new Set([
   '/api/wallet/apply', '/api/wallet/futures/apply', '/api/wallet/fee',
@@ -2171,8 +2204,16 @@ app.use((req, res, next) => {
 // من النقل — وهذا أكبر مستهلِك لأن صفحة التداول تستطلِع الأسعار باستمرار.
 // الصور (png/jpg) لا تُضغط (مضغوطة أصلاً) وتمرّ كما هي، ونعتمد على التخزين لها.
 function gzipMiddleware(req, res, next) {
+  // Vary on both raw and compressed responses, preserving CORS Vary: Origin.
+  res.vary('Accept-Encoding');
   if (req.method === 'HEAD') return next();
-  if (!/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return next();
+  const accept = String(req.headers['accept-encoding'] || '').toLowerCase();
+  const coding = accept.split(',').map(s => s.trim().split(';').map(t => t.trim()));
+  const gzip = coding.find(parts => parts[0] === 'gzip') || coding.find(parts => parts[0] === '*');
+  if (!gzip) return next();
+  const qPart = gzip.slice(1).find(p => p.startsWith('q='));
+  const q = qPart ? Number(qPart.slice(2)) : 1;
+  if (!Number.isFinite(q) || q <= 0 || q > 1) return next();
   const MAX_BUFFER = 2 * 1024 * 1024; // لا تضغط الردود الضخمة (توفير ذاكرة/معالج)
   const _write = res.write.bind(res);
   const _end = res.end.bind(res);
@@ -2216,7 +2257,7 @@ function gzipMiddleware(req, res, next) {
     zlib.gzip(buf, { level: 6 }, (err, gz) => {
       if (err) { return _end(buf); }
       res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
+      res.vary('Accept-Encoding');
       res.removeHeader('Content-Length');
       res.setHeader('Content-Length', gz.length);
       _end(gz);
@@ -2251,6 +2292,15 @@ const strictLimiter = rateLimit({
   message: { error: 'too_many_requests', message: 'Rate limit exceeded.' },
 });
 app.use('/api/', apiLimiter);
+
+// Health probes and unrelated assets never wake external data fetching.
+app.use((req, res, next) => {
+  if (!['GET', 'POST'].includes(req.method)) return next();
+  const p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
+  if (/^\/api\/(?:prices|markets|alerts|ticker|depth|klines|exchangeinfo|binance|orders|wallet|admin|portfolio|apx)(?:\/|$)/.test(p))
+    noteFeedVisitor();
+  next();
+});
 
 // ---- Public price endpoints (served from OUR cache) ----
 app.get('/api/prices', (req, res) => {
@@ -2366,15 +2416,21 @@ setInterval(() => {
 }, 3000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
 const _APX_IVS = ['1m', '5m', '15m', '1h', '4h'];
+let _apxWarmBusy = false;
 async function _apxWarmBtcKl() {
+  if (!visitorFeedsActive() || _apxWarmBusy) return;
+  _apxWarmBusy = true;
+  try {
   for (const iv of _APX_IVS) {
+    if (!visitorFeedsActive()) break;
     try {
       const a = await deepKlines('BTCUSDT', iv, 1200);
       if (Array.isArray(a) && a.length) _apxBtcKl[iv] = a;
     } catch (e) { /* تجاهل — يُستخدم بديل تركيبي */ }
   }
+  } finally { _apxWarmBusy = false; }
 }
-_apxWarmBtcKl();
+// No eager external warm-up on process boot.
 setInterval(_apxWarmBtcKl, 20 * 60 * 1000).unref();
 const VALID_SYMBOL = /^[A-Z0-9]{4,20}$/;
 const VALID_INTERVAL = new Set([
@@ -2453,11 +2509,14 @@ app.get('/api/health', (req, res) => {
   let last = 0; for (const e of prices.getAll()) if (e && e.updatedAt > last) last = e.updatedAt;
   const priceAgeMs = last ? now - last : null;
   const marketAgeMs = markets.updatedAt ? now - markets.updatedAt : null;
-  const ok = priceAgeMs != null && priceAgeMs < 60000;
+  const idle = !visitorFeedsActive();
+  const ok = idle || (priceAgeMs != null && priceAgeMs < 60000);
   res.status(ok ? 200 : 503).json({
     ok,
     source: getActiveSource(),
     symbols: SYMBOLS,
+    visitorFeeds: idle ? 'idle' : 'active',
+    feedIdleMs: FEED_IDLE_MS,
     cachedPrices: prices.getAll().length,
     cachedMarkets: markets.getAll().length,
     priceAgeMs,
