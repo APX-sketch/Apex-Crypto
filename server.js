@@ -4,6 +4,7 @@
 // Hardened with rate limiting, security headers (helmet) and CORS.
 
 import express from 'express';
+import { createTradingAiRouter } from './lib/trading-ai-router.js';
 import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -19,6 +20,7 @@ import { PortfolioStore } from './lib/portfolio.js';
 import { MarketCache } from './lib/marketCache.js';
 import { BinanceProxy } from './lib/binanceProxy.js';
 import { createHistoryLoader } from './market-history.js';
+import { createBinanceCoinInfo } from './coininfo-binance.js';
 import { installPasskeyRoutes } from './passkeys-server.js';
 import { getActiveSource } from './lib/binanceHosts.js';
 import { Store, publicUser } from './lib/store.js';
@@ -2206,8 +2208,10 @@ app.use((req, res, next) => {
 // base64 identity-document image — so that ONE route gets a larger limit.
 const bigJson = express.json({ limit: '3mb', inflate: false });
 const smallJson = express.json({ limit: '10kb', inflate: false });
+const assistantJson = express.json({ limit: '40kb', inflate: false });
 const passkeyJson = express.json({ limit: '64kb', inflate: false });
 app.use((req, res, next) => {
+  if (req.path === '/api/assistant/chat') return assistantJson(req, res, next);
   if (req.path.startsWith('/api/auth/passkeys/')) return passkeyJson(req, res, next);
   if (req.path === '/api/auth/register' || req.path === '/api/auth/reverify' || req.path.startsWith('/api/square/') || req.path.startsWith('/api/admin/square/') || req.path.startsWith('/api/futures/')) return bigJson(req, res, next);
   return smallJson(req, res, next);
@@ -2393,6 +2397,8 @@ app.get('/api/markets', async (req, res) => {
 // All served from OUR server via a TTL + request-coalescing cache, so the
 // trading page never talks to Binance directly.
 const bproxy = new BinanceProxy();
+// Read-only assistant; existing authentication and financial safeguards stay unchanged.
+app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser}));
 
 // ---- محرّك APX المركزي: السيرفر وحده يحرّك السعر/الشموع → كل الحسابات تشوف نفس الحركة ----
 // ---- Deep public OHLCV history ----
@@ -2500,13 +2506,22 @@ app.get('/api/klines', async (req, res) => {
   try {
     if (limit > 1000) { return res.json(await deepKlines(symbol, interval, limit, endTime)); }
     const ttl = limit <= 2 ? 1500 : 4000;
-    res.json(await bproxy.get('/api/v3/klines', { symbol, interval, limit }, ttl));
+    const params={symbol,interval,limit};if(endTime!=null)params.endTime=endTime;
+    res.json(await bproxy.get('/api/v3/klines', params, ttl));
   } catch (e) {
     res.status(502).json({ error: 'upstream_unavailable' });
   }
 });
 
 // Symbol metadata (tick size / lot size). Rarely changes -> long TTL.
+const binanceCoinInfo = createBinanceCoinInfo();
+app.get('/api/coininfo', async (req,res) => {
+  const symbol=String(req.query.symbol||'').toUpperCase();
+  if(!VALID_SYMBOL.test(symbol))return res.status(400).json({error:'bad_symbol'});
+  try{const info=await binanceCoinInfo(symbol);res.setHeader('Cache-Control','private, max-age=30');return res.json(info);}
+  catch(e){return res.status(e.message==='unsupported_symbol'?404:502).json({error:e.message==='unsupported_symbol'?'unsupported_symbol':'binance_metadata_unavailable'});}
+});
+
 app.get('/api/exchangeInfo', async (req, res) => {
   const symbol = String(req.query.symbol || '').toUpperCase();
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
