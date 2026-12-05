@@ -19,6 +19,7 @@
   // بتوجيه الاثنين إلى apex-crypto-1 لن تُوقِظ الصفحة الخادم الآخر أبداً.
   var PRIMARY = 'https://apex-crypto-1.onrender.com';     // الخادم الوحيد (الكاتب)
   var BACKUP  = 'https://apex-crypto-1.onrender.com';     // نفسه (لا خادم ثانٍ)
+  var LOCAL_DEV = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && ['http:', 'https:'].includes(location.protocol);
   var HERE    = location.origin;                          // الخادم الذي قدّم الصفحة
   var KNOWN   = [PRIMARY, BACKUP, HERE];
   var KEY     = 'apex_api_base';
@@ -33,7 +34,7 @@
   // لأنّه أكيد الوصول (هو من قدّم هذه الصفحة)، ثمّ المخزّن، ثمّ الأساسي.
   var base;
   var st = stored();
-  if (HERE === PRIMARY || HERE === BACKUP) base = HERE;
+  if (LOCAL_DEV || HERE === PRIMARY || HERE === BACKUP) base = HERE;
   else if (st === PRIMARY || st === BACKUP) base = st;
   else base = PRIMARY;
 
@@ -76,7 +77,7 @@
       var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
       // Network ambiguity is not permission to execute a withdrawal/trade twice.
       if (method !== 'GET' && method !== 'HEAD') return doFetch(base, input, init);
-      if (PRIMARY === BACKUP) return doFetch(base, input, init);
+      if (LOCAL_DEV || PRIMARY === BACKUP) return doFetch(base, input, init);
       return doFetch(base, input, init).then(function(res){
         if (!retriable(res)) return res;
         return tryOther(input, init, res);
@@ -127,7 +128,92 @@
   }
   health(base).then(function(ok){
     if (ok){ store(base); return; }       // الحالي سليم
+    if (LOCAL_DEV) return; // Never send local development credentials to a deployed host.
     var ob = other(base);
     health(ob).then(function(ok2){ if (ok2) setBase(ob); });  // انتقل للبديل إن كان سليماً
   });
 })();
+
+/* Login UI correction. Uses the existing page functions; never fetches an OTP by email. */
+(function(root){
+ 'use strict';
+ if (!/\/login\.html$/i.test(location.pathname)) return;
+ function init(){
+  if(root.__APEX_LOGIN_POPUP_FIX__)return;root.__APEX_LOGIN_POPUP_FIX__=true;
+  function el(id){return document.getElementById(id);}
+  var local=['localhost','127.0.0.1','[::1]'].indexOf(location.hostname)>=0;
+  var popup=null,popupTimer=null,expiresAt=0;
+  function hidePopup(){if(popupTimer)clearTimeout(popupTimer);popupTimer=null;if(popup){if(typeof popup.close==='function')popup.close();popup.remove();popup=null;}}
+  function report(error,status){
+   if(error==='invalid_credentials'&&(status===400||status===401))return 'البريد أو كلمة المرور غير صحيحة. أدخل كلمة المرور، وليس البريد، في خانة كلمة المرور.';
+   var messages={mail_unavailable:'بيانات الدخول لم تُرفض بسبب كلمة المرور: إرسال البريد غير مهيّأ على الخادم. فعّل البريد، أو استخدم وضع التطوير المحلي.',otp_storage_unavailable:'تخزين رمز التحقق غير متاح على الخادم. يلزم إصلاح الاتصال بقاعدة البيانات، وليس تغيير كلمة المرور.',password_required:'أعد إدخال كلمة المرور لإرسال رمز جديد.',banned:'الحساب محظور — تواصل مع الدعم.',pending:'الحساب قيد المراجعة.',rejected:'تم رفض الحساب — تواصل مع الدعم.',locked_24h:'محاولات التحقق مقفلة مؤقتاً.',auth_failed:'تعذّر التحقق من الجلسة على الخادم.'};
+   return messages[error]||(status===429?'محاولات كثيرة — انتظر وحاول لاحقاً.':status>=500?'تعذّر إكمال الدخول على الخادم. لا يمكن الجزم بأن كلمة المرور خطأ.':'تعذّر الدخول. رمز الاستجابة: '+status+(error?' ('+error+')':''));
+  }
+  function showError(d,status){
+   var invalid=d.error==='invalid_credentials'&&(status===400||status===401);
+   if(el('fldPass'))el('fldPass').classList.toggle('bad',invalid);
+   if(el('passErr'))el('passErr').textContent=invalid?'البريد أو كلمة المرور غير صحيحة':'';
+   root.showMsg(report(d.error,status),'err');
+  }
+  function showPopup(d){
+   hidePopup();
+   var code=typeof d.devCode==='string'?d.devCode:'';
+   if(!local||!/^\d{6}$/.test(code))return false;
+   expiresAt=Date.now()+Math.max(1,Number(d.expiresInSec)||59)*1000;
+   popup=document.createElement('dialog');popup.setAttribute('aria-label','رمز التحقق في وضع التطوير المحلي');popup.dir='rtl';
+   popup.style.cssText='background:#141920;color:#eef2f6;border:1px solid #f8d979;border-radius:18px;padding:24px;width:calc(100% - 32px);max-width:380px;text-align:center;font:16px Tahoma,Arial,sans-serif;box-sizing:border-box;';
+   var title=document.createElement('h2');title.textContent='رمز التطوير المحلي';title.style.fontSize='21px';
+   var note=document.createElement('p');note.textContent='هذا ليس رمز بريد للإنتاج. أدخله لتجربة الدخول محلياً؛ لا تستخدم هذا الوضع مع بيانات حقيقية.';
+   var value=document.createElement('div');value.textContent=code;value.dir='ltr';value.style.cssText='font:36px monospace;letter-spacing:6px;color:#f8d979;padding:18px;';
+   var fill=document.createElement('button');fill.type='button';fill.textContent='تعبئة الرمز';fill.style.cssText='padding:12px;margin:6px;border:0;border-radius:10px;background:#f8d979;color:#111;font:inherit;';
+   fill.addEventListener('click',function(){if(Date.now()>=expiresAt){hidePopup();root.showMsg('انتهت صلاحية الرمز — اطلب رمزاً جديداً.','warn');return;}root.otpShowCard(code);root.fillOtpCode();hidePopup();});
+   var close=document.createElement('button');close.type='button';close.textContent='إغلاق';close.style.cssText=fill.style.cssText;close.addEventListener('click',hidePopup);
+   popup.append(title,note,value,fill,close);document.body.appendChild(popup);
+   if(typeof popup.showModal==='function')popup.showModal();else popup.setAttribute('open','');
+   popupTimer=setTimeout(function(){hidePopup();root.otpHideCard();root.showMsg('انتهت صلاحية الرمز — اطلب رمزاً جديداً.','warn');},Math.max(1,expiresAt-Date.now()));
+   return true;
+  }
+  function handleOtp(d,email){
+   root.openOtpScreen(d.email||email);root.otpStartTimer();
+   if(showPopup(d)){root.showMsg('تم قبول كلمة المرور. رمز التطوير ظاهر في النافذة.','ok');}
+   else root.showMsg('تم إرسال رمز التحقق إلى بريدك.','ok');
+  }
+  root.doLogin=async function(){
+   var email=String(root.EMAIL_OK||el('email').value||'').trim().toLowerCase();
+   var password=el('pass').value; // Passwords are never trimmed or changed.
+   if(!email||!password)return root.showMsg('أدخل البريد وكلمة المرور.','err');
+   hidePopup();root.otpHideCard();
+   var btn=el('submitBtn');if(btn.disabled)return;btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true');
+   if(el('fldPass'))el('fldPass').classList.remove('bad');if(el('passErr'))el('passErr').textContent='';
+   try{
+    var r=await root.fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email,password:password})});
+    var d=await r.json().catch(function(){return {};});
+    if(!r.ok){if(d.error==='locked_24h'){root.openOtpScreen(email);root.otpLock(d.retryAfterSec||86400);}else showError(d,r.status);return;}
+    if(d.otpRequired){handleOtp(d,email);return;}
+    if(d.ok===true&&d.token&&d.user){hidePopup();root.finishLogin(d);return;}
+    root.showMsg('رد الدخول غير مكتمل — لم تُفتح جلسة.','err');
+   }catch(e){root.showMsg('تعذّر الاتصال بالخادم — لم يتم التحقق من كلمة المرور.','err');}
+   finally{btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy');}
+  };
+  var resendBusy=false;
+  root.doResend=async function(){
+   if(!root.OTP_EMAIL||resendBusy||root.OTP_LOCK_UNTIL>Date.now())return;
+   var password=el('pass').value;if(!password)return root.showMsg('أعد إدخال كلمة المرور أولاً لإرسال رمز جديد.','warn');
+   resendBusy=true;hidePopup();root.otpHideCard();var rs=el('otpResend');if(rs)rs.classList.add('dis');
+   try{
+    var r=await root.fetch('/api/auth/login/resend-otp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:root.OTP_EMAIL,password:password})});
+    var d=await r.json().catch(function(){return {};});
+    if(!r.ok){if(d.error==='locked_24h')root.otpLock(d.retryAfterSec||86400);else showError(d,r.status);return;}
+    root.OTP_TRIES=root.OTP_MAX_TRIES;if(typeof d.codesLeft==='number')root.OTP_CODES=d.codesLeft;
+    root.otpUnlockInputs();root.otpStartTimer();root.otpPaintTries();
+    if(showPopup(d))root.showMsg('رمز التطوير الجديد ظاهر في النافذة.','ok');else root.showMsg('تم إرسال رمز جديد إلى بريدك.','ok');
+    root.otpFocusFirst();
+   }catch(e){root.showMsg('تعذّر إعادة الإرسال بسبب الاتصال بالخادم.','err');}
+   finally{resendBusy=false;if(rs&&!(root.OTP_LOCK_UNTIL>Date.now()))rs.classList.remove('dis');}
+  };
+  var back=root.otpBack;root.otpBack=function(){hidePopup();return back.apply(root,arguments);};
+  var finish=root.finishLogin;root.finishLogin=function(d){hidePopup();return finish.apply(root,arguments);};
+  root.addEventListener('pagehide',hidePopup);
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})(window);
