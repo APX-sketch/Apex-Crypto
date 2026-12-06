@@ -4,6 +4,7 @@
 // Hardened with rate limiting, security headers (helmet) and CORS.
 
 import express from 'express';
+import { installFutures } from './lib/futures-router.js';
 import { createTradingAiRouter } from './lib/trading-ai-router.js';
 import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
@@ -250,6 +251,12 @@ async function restoreDataFromDb() {
 await restoreDataFromDb();
 
 const store = new Store(join(__dirname, 'data', 'apex-data.json'));
+let futuresService = null;
+async function persistPlatformSnapshot(){
+  const save=async()=>{if(futuresService?.failed)throw Error('futures_reconciliation_required');const c=JSON.stringify(store.db);await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',c,Date.now()]);_lastSnapshotHash['apex-data.json']=_persistHash(c);};
+  return futuresService?futuresService.snapshotWrite(save):save();
+}
+
 
 // ---- نظام التنبيهات البريدية (حوالات + OTP) + سجلّ مراقبة الإرسال ----
 initMailer({
@@ -470,10 +477,7 @@ async function flushWalletMirror() {
             const pData = join(DATA_DIR, 'apex-data.json');
             const cData = readFileSync(pData, 'utf8');
             if (cData && cData.trim()) {
-              pool.query(
-                'INSERT INTO kv_store (k, v, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE v=VALUES(v), updated_at=VALUES(updated_at)',
-                ['apex-data.json', cData, Date.now()]
-              ).then(function () {
+              persistPlatformSnapshot().then(function () {
                 _lastSnapshotHash['apex-data.json'] = _persistHash(cData);
               }).catch(function () {});
             }
@@ -517,6 +521,7 @@ async function snapshotDataToDb(force) {
           continue;
         }
       } catch (e) { /* إن فشلت القراءة نتابع بحذر */ }
+      if(f==='apex-data.json'){await persistPlatformSnapshot();continue;}
       await pool.query(
         'INSERT INTO kv_store (k, v, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE v=VALUES(v), updated_at=VALUES(updated_at)',
         [f, content, Date.now()]);
@@ -2167,7 +2172,7 @@ function futuresContainment(req, res, next) {
   if (direct || transfer || apply) {
     res.setHeader('Cache-Control', 'no-store');
     return res.status(409).json({ok:false,error:'futures_reconciliation_required',
-      message:'العقود والتحويلات الداخلية موقوفة لمطابقة الأرصدة. لم تُنفذ العملية.'});
+      message:'هذه واجهة قديمة؛ افتح صفحة العقود المحدّثة لتنفيذ العملية على السيرفر.'});
   }
   next();
 }
@@ -2393,6 +2398,19 @@ app.get('/api/markets', async (req, res) => {
 // All served from OUR server via a TTL + request-coalescing cache, so the
 // trading page never talks to Binance directly.
 const bproxy = new BinanceProxy();
+futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,readOnly:PERSIST_RO,
+ initialBalances:id=>futuresWallets[id]||{},
+ spotAvailable:id=>availableBalance(id,'USDT'),
+ onCache:(id,snapshot)=>{futuresWallets[id]={USDT:snapshot.walletBalance};},
+ onInvalidate:()=>{try{walletSummaryCache.clear();}catch(_){}},
+});
+// Every platform spot mutator fails closed while an atomic spot/futures commit is active.
+for(const method of ['applyDeltas','debitBalance','setBalances','addDeposit']){
+ const original=store[method]?.bind(store);if(original)store[method]=function(...args){if(futuresService.locked&&!futuresService.mirroring)return null;return original(...args);};
+}
+// Failed database reconciliation must not be silently bypassed by other wallet writes.
+app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method)&&futuresService.locked&&!req.path.startsWith('/futures-v2/'))return res.status(409).json({error:'wallet_operation_in_progress'});next();});
+
 // Read-only assistant; existing authentication and financial safeguards stay unchanged.
 app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser}));
 
@@ -3802,6 +3820,7 @@ app.post('/api/orders/market', requireUser, async (req, res) => {
 //    the opposite leg; the held leg is consumed. Money can never be created
 //    because the hold itself went through store.applyDeltas.
 function matchOrders() {
+  if(futuresService?.locked)return;
   markets.setRequiredSymbols(orders.filter(o=>o.status==='open').map(o=>o.sym));
   let changed = false;
   for (const o of orders) {
@@ -3904,13 +3923,14 @@ function summaryBalances(raw) {
   return out;
 }
 async function readWalletSummary(user) {
-  const balances = summaryBalances(user.balances);
+  const nativeFutures=await futuresService.state(user.id);
+  const balances = summaryBalances(store.findUserById(user.id)?.balances||user.balances);
   const futures = summaryBalances(futuresBalances(user.id));
   const apxQty = Math.max(0, Number(apx.getHold(user.email)) || 0);
   // APX has its own central holdings store. Override, never count twice.
   if (apxQty) balances.APX = apxQty; else delete balances.APX;
   const apxPrice = Number(apx.config().price);
-  const signature = JSON.stringify([balances, futures, apxPrice]);
+  const signature = JSON.stringify([balances, futures, apxPrice,nativeFutures.revision,nativeFutures.equity]);
   const key = String(user.id);
   const cached = walletSummaryCache.get(key);
   if (cached && cached.signature === signature && Date.now()-cached.at < 10000) return cached.data;
@@ -3949,16 +3969,17 @@ async function readWalletSummary(user) {
       }
       return Number.isFinite(n) ? n : null;
     }
-    const spotUsd = value(balances), futuresUsd = value(futures);
+    const spotUsd = value(balances), futuresUsd = nativeFutures.equity;
+    const futuresWalletUsd=nativeFutures.walletBalance;
     const totalUsd = spotUsd === null || futuresUsd === null ? null : spotUsd + futuresUsd;
-    const status = missing.length ? 'incomplete' : (refreshFailed || staleSymbols.length ? 'stale' : 'ok');
+    const status = missing.length || nativeFutures.equity===null ? 'incomplete' : (refreshFailed || staleSymbols.length ? 'stale' : 'ok');
     const data = { ok: true, version: 'wallet-summary-1', status, asOf: Date.now(),
-      balances, futures, prices: quotes, spotUsd, futuresUsd, totalUsd,
+      balances, futures, prices: quotes, spotUsd, futuresUsd, totalUsd, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
       missingPrices: missing, staleSymbols,
       scope: 'server_spot_plus_futures_balances_plus_apx',
       localFuturesPositionsIncluded: false,
-      futuresSettlementEnabled: false, futuresReconciliationRequired: true,
-      valuationBasis: 'recorded_balances_only_not_audited_futures_equity' };
+      futuresSettlementEnabled: true, futuresReconciliationRequired: false,
+      valuationBasis: 'server_spot_plus_database_futures_equity' };
     walletSummaryCache.set(key, { at: Date.now(), signature, data });
     // Bounded cache; no account data is ever shared across IDs.
     if (walletSummaryCache.size > 500) walletSummaryCache.delete(walletSummaryCache.keys().next().value);
@@ -4129,9 +4150,10 @@ app.get('/api/pnl/today', requireUser, async (req, res) => {
 });
 
 // ---- Futures wallet: read my futures balances ----
-app.get('/api/wallet/futures', requireUser, (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, balances: futuresBalances(req.user.id), settlementEnabled: false, reconciliationRequired: true });
+app.get('/api/wallet/futures', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control','no-store');
+  try{const s=await futuresService.state(req.user.id);res.json({ok:true,balances:{USDT:s.cash},walletBalance:s.walletBalance,equity:s.equity,lockedMargin:s.lockedMargin,reservedMargin:s.reservedMargin,unrealizedPnl:s.unrealizedPnl,settlementEnabled:true,reconciliationRequired:false});}
+  catch(_){res.status(503).json({error:'futures_balance_unavailable'});}
 });
 
 // ---- Futures wallet: apply a signed delta (margin lock / PnL settle) ----

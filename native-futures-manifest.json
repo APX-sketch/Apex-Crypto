@@ -1,0 +1,16 @@
+{
+  "version": "native-20261206",
+  "files": {
+    "server.js": "a2f81b5af54ea0365c50d8269ad368b8ac77c72e62a96e37d9de859bf9bdfc2f",
+    "futures-engine.js": "7ee5f56982382b65607d0036b2823e0d0a81c7045f5db3c6b3e56b03dbca330b",
+    "futures-service.js": "9659b4e730f7189b5e403ba033a849a393f3e2c56ee0c5864b1feee2ee7d9b43",
+    "futures-router.js": "9a6de32a72aa0f72bb59279c6e6d9f155493e6180d864f77abca976a84ffb049",
+    "futures.html": "e66058c30a9dd1c41a8989f1327ef4492ffa4c790aa8572ac4fc35c148f3570a",
+    "futures-fix-1.js": "041f8d75e836f1ab0309b120361cd1975f38c43f96e3e77ec793520cecf515cf",
+    "futures-fix-2.js": "132d745963ad50506ab928f84d0fc6e79524bdb253f0cfe8ad62264fb007631f",
+    "futures-fix-3.js": "6237e1f7a5a4a7c9a3fed7f5d56b9c9c98e419f2d30d5a392c2f6437dad39616",
+    "futures-fix-events.js": "e67805c8831869da2217115bbacc3e5cad38a549660dfa83e9f844cb5b4594f5",
+    "install-native-futures.mjs": "8aff67cce11b0303d941f4ad4f9576f8e59635d089d16c8a1c231c8e7de6ab6d",
+    "README-native-futures.md": "124c806722831659e0667e9750320b5a30b404b83b4b505ff51e3b1284972a45"
+  }
+}

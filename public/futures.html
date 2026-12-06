@@ -5,7 +5,7 @@
 <meta content="no-store, no-cache, must-revalidate" http-equiv="Cache-Control"/>
 <meta content="no-cache" http-equiv="Pragma"/>
 <meta content="0" http-equiv="Expires"/>
-<script src="futures-fix-1.js?v=existing-page-1"></script>
+
 <meta charset="utf-8"/>
 <meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" name="viewport"/>
 <title>Apex — العقود الآجلة</title>
@@ -255,17 +255,17 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
   transition:.3s;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.5);max-width:88%;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 </style>
-<script src="i18n.js"></script>
-</head>
+
+<style>[hidden]{display:none!important}#nativeTransferCard select,#nativeTransferCard input{width:100%;padding:10px;margin:5px 0;background:var(--panel2);border:1px solid var(--border);border-radius:9px;color:var(--txt)}#nativeTransferCard button{padding:9px 15px;margin:7px 4px;background:var(--panel2);border:1px solid var(--gold2);border-radius:9px;color:var(--gold1)}button:disabled{opacity:.45;cursor:wait}.fbal,.meta b,.px{font-variant-numeric:tabular-nums}</style></head>
 <body>
 <!-- HEADER -->
 <div class="hdr">
 <a class="bk" href="index.html">›</a>
-<div class="ttl"><b>العقود الآجلة</b><span>عرض سوق Spot — ليس سعر Mark للعقود</span></div>
-<a class="fbal" href="wallet.html?acc=futures" style="text-decoration:none;color:inherit;cursor:pointer"><div class="l">الرصيد المسجّل — غير مدقّق (USDT)</div><div class="v" id="fbal">--</div></a>
+<div class="ttl"><b>العقود الآجلة</b><span>USDT · عقود دائمة · هامش معزول</span></div>
+<a class="fbal" href="wallet.html?acc=futures" style="text-decoration:none;color:inherit;cursor:pointer"><div class="l">حقوق ملكية العقود (USDT)</div><div class="v" id="fbal">--</div></a>
 </div>
 <!-- SEARCH -->
-<div id="futuresStatus" role="status" style="margin:12px 14px;padding:12px;border:1px solid var(--gold2);border-radius:12px;color:var(--gold1);font-size:12px;line-height:1.8">عرض السوق والسجلات فقط — تسوية العقود والتحويلات موقوفة؛ لم تُنفذ أي عملية.</div>
+<div hidden="" id="futuresStatus" role="status" style="margin:10px 14px;padding:10px;border:1px solid var(--border);border-radius:10px;color:var(--txt);font-size:12px"></div>
 <div class="searchwrap" id="searchWrap">
 <input autocomplete="off" id="coinSearch" inputmode="text" placeholder="ابحث عن أي عملة (مثال: DOGE, ADA, LINK)" spellcheck="false" type="text"/>
 <span class="ico">🔍</span>
@@ -279,7 +279,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="px" id="lastPx">--</div>
 <div style="margin-top:6px"><span class="chg" id="chg24">--</span></div>
 </div>
-<div class="meta">
+<div class="meta"><div>Mark <b id="markPx">--</b></div>
 <div>24h High <b id="hi24">--</b></div>
 <div>24h Low <b id="lo24">--</b></div>
 <div>Vol <b id="vol24">--</b></div>
@@ -308,7 +308,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="col"><h5><span>طلبات الشراء</span><span>USDT</span></h5><div id="bids"></div></div>
 </div>
 <!-- TRADE CARD -->
-<div class="tcard">
+<div class="tcard" id="nativeTransferCard"><div class="lev-lbl"><span>تحويل بين الفوري والعقود</span><b id="nativeSpotBal">--</b></div><select id="nativeDirection"><option value="to_futures">من الفوري إلى العقود</option><option value="to_spot">من العقود إلى الفوري</option></select><div class="inp"><input id="nativeAmount" inputmode="decimal" min="0.00000001" placeholder="المبلغ USDT" step="any" type="number"/></div><button data-native-write="1" id="nativeTransfer">تحويل</button><button hidden="" id="nativeRetry">تحقق من الطلب</button></div><div class="tcard">
 <div class="lev-lbl"><span>الرافعة المالية</span><b id="levLbl">10x</b></div>
 <div class="levs" id="levs"></div>
 <div class="otype" style="margin-top:13px">
@@ -334,8 +334,8 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="srow"><span class="k">الرصيد المتاح للتداول</span><span class="v" id="availBal">--</span></div>
 <div class="srow"><span class="k">المحجوز في الصفقات (هامش)</span><span class="v" id="lockBal">0.00</span></div>
 <div class="lsbtns">
-<button class="lsbtn long" data-futures-event="event-107" disabled="disabled" title="التسوية موقوفة — لم تنفذ العملية"><span data-i18n="buy">شراء / صعود</span><small>Long</small></button>
-<button class="lsbtn short" data-futures-event="event-110" disabled="disabled" title="التسوية موقوفة — لم تنفذ العملية"><span data-i18n="sell">بيع / هبوط</span><small>Short</small></button>
+<button class="lsbtn long" data-futures-event="event-107" data-native-write="1"><span data-i18n="buy">شراء / صعود</span><small>Long</small></button>
+<button class="lsbtn short" data-futures-event="event-110" data-native-write="1"><span data-i18n="sell">بيع / هبوط</span><small>Short</small></button>
 </div>
 </div>
 <!-- REVENUE (داخلي فقط — غير ظاهر للمستخدم) -->
@@ -371,8 +371,8 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="inp"><input id="tpInp" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div></div>
 <div class="mfield"><label>حد الخسارة (Stop Loss) — السعر</label>
 <div class="inp"><input id="slInp" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div></div>
-<button class="mconfirm" data-futures-event="event-177" disabled="disabled" title="التسوية موقوفة — لم تنفذ العملية">تأكيد</button>
-<button class="mconfirm" data-futures-event="event-178" style="background:var(--panel2);color:var(--txt);box-shadow:none;margin-top:10px">إزالة الحدود</button>
+<button class="mconfirm" data-futures-event="event-177" data-native-write="1">تأكيد</button>
+<button class="mconfirm" data-futures-event="event-178" data-native-write="1" style="background:var(--panel2);color:var(--txt);box-shadow:none;margin-top:10px">إزالة الحدود</button>
 </div>
 </div>
 <!-- ===== MODAL: ضبط الرافعة المالية ===== -->
@@ -381,10 +381,10 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="mcard">
 <div class="mh"><b>ضبط الرافعة المالية</b><button class="x" data-futures-event="event-184">×</button></div>
 <div class="levbig"><button class="step" data-futures-event="event-186">−</button><div class="lv" id="levBig">10x</div><button class="step" data-futures-event="event-188">+</button></div>
-<input class="levrange" data-futures-event="event-189" id="levRange" max="125" min="1" type="range" value="10"/>
-<div class="levticks"><span>1x</span><span>25x</span><span>50x</span><span>75x</span><span>100x</span><span>125x</span></div>
+<input class="levrange" data-futures-event="event-189" id="levRange" max="100" min="1" type="range" value="10"/>
+<div class="levticks"><span>1x</span><span>25x</span><span>50x</span><span>75x</span><span>100x</span></div>
 <div class="levmax" id="levMax"></div>
-<button class="mconfirm" data-futures-event="event-198" disabled="disabled" title="التسوية موقوفة — لم تنفذ العملية">تأكيد</button>
+<button class="mconfirm" data-futures-event="event-198" data-native-write="1">تأكيد</button>
 </div>
 </div>
 <!-- ===== MODAL: الإغلاق الجزئي ===== -->
@@ -401,13 +401,13 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <button data-futures-event="event-220">75%</button><button data-futures-event="event-221">100%</button>
 </div>
 <div class="levmax" id="closeEst"></div>
-<button class="mconfirm" data-futures-event="event-223" disabled="disabled" title="التسوية موقوفة — لم تنفذ العملية">تأكيد الإغلاق</button>
+<button class="mconfirm" data-futures-event="event-223" data-native-write="1">تأكيد الإغلاق</button>
 </div>
 </div>
-<script src="/lib/lightweight-charts.js"></script>
-<script src="apx-coin.js"></script>
-<script src="futures-fix-2.js?v=existing-page-1"></script>
+
+
+
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-<script src="futures-fix-3.js?v=existing-page-1"></script>
-<script src="futures-fix-events.js?v=existing-page-1"></script></body>
+
+<!-- NATIVE_FUTURES_ASSETS --></body>
 </html>
