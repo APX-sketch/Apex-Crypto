@@ -5,6 +5,7 @@
 
 import express from 'express';
 import { createTradingAiRouter } from './lib/trading-ai-router.js';
+import { createPaperFuturesRouter } from './lib/paper-futures-router.js';
 import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -2159,11 +2160,8 @@ function futuresContainment(req, res, next) {
   let p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
   try { p = decodeURIComponent(p); } catch (_) { return res.status(400).json({error:'bad_path'}); }
   const method = String(req.method || '').toUpperCase();
-  if (!p.startsWith('/api/') && ['GET', 'HEAD'].includes(method) && /(?:^|\/)futures(?:\.html?)?$/.test(p)) {
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Retry-After', '3600');
-    return res.status(503).type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>الفيوتشرز موقوفة للمراجعة</title><style>body{background:#0b0e11;color:#eef2f6;font:18px Tahoma,sans-serif;max-width:640px;margin:60px auto;padding:24px;line-height:1.9}h1{color:#f8d979}a{color:#f8d979}section{border:1px solid #444;border-radius:16px;padding:24px}</style></head><body><section><h1>الفيوتشرز موقوفة احترازياً</h1><p>تداول العقود والتحويلات المرتبطة فيه موقوفة لحين مطابقة الأرصدة والصفقات القديمة. هذه الصفحة لا تنفّذ أو تغلق أو تصفّي أي صفقة.</p><p>لا تمسح بيانات التطبيق. الهامش والأرباح المعروضة سابقاً ليست تسوية مالية مؤكدة. الإيقاف لا يحمي من خسائر أي صفقة حقيقية مفتوحة لدى مزوّد خارجي؛ يلزم مراجعتها معه مباشرة.</p><p><a href="index.html">العودة للرئيسية</a> · <a href="support.html">التواصل مع الدعم</a></p></section></body></html>`);
-  }
+  // The replaced page is a PAPER-only client. All legacy mutation blocks below remain active.
+  if (!p.startsWith('/api/') && ['GET', 'HEAD'].includes(method) && /(?:^|\/)futures(?:\.html?)?$/.test(p)) return next();
   // Existing cached/mobile pages may still run: deny their mutation requests.
   const direct = /^\/api\/futures(?:\/|$)/.test(p) && p !== '/api/futures/reconciliation';
   const transfer = p === '/api/wallet/transfer-internal' && !['GET', 'HEAD', 'OPTIONS'].includes(method);
@@ -2397,6 +2395,9 @@ app.get('/api/markets', async (req, res) => {
 // All served from OUR server via a TTL + request-coalescing cache, so the
 // trading page never talks to Binance directly.
 const bproxy = new BinanceProxy();
+app.use('/api/paper-futures', createPaperFuturesRouter({
+  file: join(__dirname, 'data', 'apex-paper-futures-v1.json'), authenticate: requireUser, proxy: bproxy, pool
+}));
 // Read-only assistant; existing authentication and financial safeguards stay unchanged.
 app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser}));
 
@@ -7588,6 +7589,7 @@ const PUBLIC_PAGES = new Set([
   'guide.html', 'quick-start.html', 'markets.html', 'trading.html', 'futures.html', 'square-guide.html',
   'square-stats.html', 'reset-password.html', 'verify.html', 'terms.html',
   'privacy.html', '404.html', 'offline.html', 'trast.html', 'favicon.ico', 'robots.txt',
+  'notifications.html', // Public shell only; notification data still requires requireUser.
 ]);
 // تنبيه: أي صفحة جديدة تُضاف لاحقاً تُعتبر محمية تلقائياً إلا إذا أُدرجت هنا.
 // الصفحات المحمية الحالية: wallet, admin, settings, profile,
