@@ -5,7 +5,6 @@
 
 import express from 'express';
 import { createTradingAiRouter } from './lib/trading-ai-router.js';
-import { createPaperFuturesRouter } from './lib/paper-futures-router.js';
 import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -2160,8 +2159,7 @@ function futuresContainment(req, res, next) {
   let p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
   try { p = decodeURIComponent(p); } catch (_) { return res.status(400).json({error:'bad_path'}); }
   const method = String(req.method || '').toUpperCase();
-  // The replaced page is a PAPER-only client. All legacy mutation blocks below remain active.
-  if (!p.startsWith('/api/') && ['GET', 'HEAD'].includes(method) && /(?:^|\/)futures(?:\.html?)?$/.test(p)) return next();
+  // Serve the existing audited read-only page; financial mutation guards below remain active.
   // Existing cached/mobile pages may still run: deny their mutation requests.
   const direct = /^\/api\/futures(?:\/|$)/.test(p) && p !== '/api/futures/reconciliation';
   const transfer = p === '/api/wallet/transfer-internal' && !['GET', 'HEAD', 'OPTIONS'].includes(method);
@@ -2395,9 +2393,6 @@ app.get('/api/markets', async (req, res) => {
 // All served from OUR server via a TTL + request-coalescing cache, so the
 // trading page never talks to Binance directly.
 const bproxy = new BinanceProxy();
-app.use('/api/paper-futures', createPaperFuturesRouter({
-  file: join(__dirname, 'data', 'apex-paper-futures-v1.json'), authenticate: requireUser, proxy: bproxy, pool
-}));
 // Read-only assistant; existing authentication and financial safeguards stay unchanged.
 app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser}));
 
@@ -2525,9 +2520,9 @@ app.get('/api/coininfo', async (req,res) => {
 
 app.get('/api/exchangeInfo', async (req, res) => {
   const symbol = String(req.query.symbol || '').toUpperCase();
-  if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
+  if (symbol && !VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
   try {
-    res.json(await bproxy.get('/api/v3/exchangeInfo', { symbol }, 3600000));
+    res.json(await bproxy.get('/api/v3/exchangeInfo', symbol ? { symbol } : {}, 3600000));
   } catch (e) {
     res.status(502).json({ error: 'upstream_unavailable' });
   }
@@ -3983,7 +3978,7 @@ app.get('/api/futures/reconciliation', requireUser, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const [[row]] = await pool.query(
-      'SELECT positions, pending, history, updated_at FROM futures_state WHERE user_id = ?', [req.user.uid]);
+      'SELECT positions, pending, history, updated_at FROM futures_state WHERE user_id = ?', [req.user.id]);
     const parse = value => {
       if (value == null || value === '') return [];
       const result = typeof value === 'string' ? JSON.parse(value) : value;
@@ -7589,7 +7584,6 @@ const PUBLIC_PAGES = new Set([
   'guide.html', 'quick-start.html', 'markets.html', 'trading.html', 'futures.html', 'square-guide.html',
   'square-stats.html', 'reset-password.html', 'verify.html', 'terms.html',
   'privacy.html', '404.html', 'offline.html', 'trast.html', 'favicon.ico', 'robots.txt',
-  'notifications.html', // Public shell only; notification data still requires requireUser.
 ]);
 // تنبيه: أي صفحة جديدة تُضاف لاحقاً تُعتبر محمية تلقائياً إلا إذا أُدرجت هنا.
 // الصفحات المحمية الحالية: wallet, admin, settings, profile,
