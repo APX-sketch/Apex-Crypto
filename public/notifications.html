@@ -1,1 +1,384 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Apex — الإشعارات</title><style>*{box-sizing:border-box}body{margin:0 auto;max-width:720px;padding:16px 14px 60px;background:#0b0e11;color:#eef2f6;font:14px Tahoma,Arial,sans-serif;line-height:1.7}header{display:flex;justify-content:space-between;align-items:center}h1{font-size:22px}h2{font-size:17px}h3{font-size:15px}a{color:#f8d979}section,.panel{background:#141920;border:1px solid #252d38;border-radius:14px;padding:14px;margin:12px 0}.notice{background:#29230f;border-color:#e0a615;color:#ffe8a0}button,select,input{font:inherit;background:#1c232c;color:#eef2f6;border:1px solid #394352;border-radius:8px;padding:9px}button{cursor:pointer}button:disabled{opacity:.4;cursor:wait}input,select{max-width:100%;width:100%}input{direction:ltr}label{display:block;margin:8px 0}small{display:block;color:#9da7b5}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.metric b{direction:ltr;display:block;overflow-wrap:anywhere}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.actions button{flex:1}.up{color:#0ecb81}.down{color:#f6465d}.long{background:#087449}.short{background:#a92c3c}.active{border-color:#e0a615;color:#f8d979}[hidden]{display:none!important}.history{padding:10px 0;border-bottom:1px solid #303845}.history span{display:block;font-size:12px}.bookrow{display:flex;justify-content:space-between;direction:ltr;font-size:11px}#status{position:sticky;top:0;z-index:5;background:#1c232c;padding:10px;border:1px solid #394352;border-radius:10px}#chart{width:100%;height:320px;direction:ltr}#chartWrap.max{position:fixed;inset:0;z-index:50;margin:0;border-radius:0}.modal{position:fixed;inset:0;background:#000b;z-index:100;display:grid;place-items:center;padding:16px}.dialog{width:min(100%,460px);background:#141920;padding:20px;border-radius:16px;border:1px solid #596272}#searchResults button{margin:3px}#retry{border-color:#e0a615;color:#f8d979}noscript{display:block;background:#522;padding:15px}</style></head><body><header><a href="index.html">← الرئيسية</a><h1>الإشعارات</h1></header><p id="status" role="status">جارٍ تحميل الإشعارات…</p><div class="actions"><button id="refresh">تحديث</button><button id="readAll">تحديد الكل كمقروء</button></div><div id="notifications"></div><noscript>يلزم تفعيل JavaScript وتركيب ملف صفحة الإشعارات.</noscript><!-- APX_NOTIFICATIONS_EXTERNAL_ASSETS --></body></html>
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
+<meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate"/>
+<meta http-equiv="Pragma" content="no-cache"/>
+<meta http-equiv="Expires" content="0"/>
+<title>Apex — الإشعارات</title>
+<style>
+:root{
+  --bg:#0b0e11;
+  --panel:#141920;
+  --panel2:#1c232c;
+  --border:#252d38;
+  --txt:#eef2f6;
+  --muted:#8a94a3;
+  --gold1:#f8d979;
+  --gold2:#e0a615;
+  --green:#0ecb81;
+  --red:#f6465d;
+  --blue:#2f83fb;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{
+  font-family:'Segoe UI',Tahoma,system-ui,sans-serif;
+  background:var(--bg);
+  color:var(--txt);
+  max-width:480px;
+  margin:0 auto;
+  padding-bottom:calc(88px + env(safe-area-inset-bottom));
+  min-height:100vh;
+  position:relative;
+  overflow-x:hidden;
+}
+[hidden]{display:none!important}
+
+/* HEADER */
+.hdr{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:calc(12px + env(safe-area-inset-top)) 14px 12px;
+  background:linear-gradient(135deg,#1b1f24,#0f1216);
+  position:sticky;
+  top:0;
+  z-index:30;
+  border-bottom:1px solid var(--border);
+}
+.hdr .bk{
+  width:36px;height:36px;flex:0 0 auto;
+  display:flex;align-items:center;justify-content:center;
+  background:var(--panel2);border:1px solid var(--border);
+  border-radius:11px;cursor:pointer;color:var(--txt);
+  font-size:22px;text-decoration:none;transition:.15s;
+}
+.hdr .bk:active{transform:scale(.95)}
+.hdr .ttl{flex:1;min-width:0}
+.hdr .ttl b{font-size:16px;font-weight:900;display:flex;align-items:center;gap:7px}
+.hdr .ttl span{font-size:11px;color:var(--gold2);font-weight:700;display:block;margin-top:1px}
+.unread-badge{
+  background:linear-gradient(135deg,var(--gold1),var(--gold2));
+  color:#231a02;
+  font-size:11px;
+  font-weight:900;
+  padding:1px 8px;
+  border-radius:99px;
+  direction:ltr;
+}
+.hdr-acts{display:flex;align-items:center;gap:6px}
+.ic-btn{
+  width:36px;height:36px;
+  display:flex;align-items:center;justify-content:center;
+  background:var(--panel2);border:1px solid var(--border);
+  border-radius:11px;color:var(--txt);cursor:pointer;transition:.15s;
+}
+.ic-btn:active{transform:scale(.94);border-color:var(--gold2);color:var(--gold1)}
+.ic-btn:disabled{opacity:.45;cursor:wait}
+.ic-btn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* STATUS BAR */
+#status{
+  margin:10px 14px 0;
+  padding:10px 12px;
+  background:rgba(224,166,21,.08);
+  border:1px solid rgba(224,166,21,.28);
+  border-radius:12px;
+  color:var(--gold1);
+  font-size:12px;
+  font-weight:700;
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+#status.err{
+  background:rgba(246,70,93,.1);
+  border-color:rgba(246,70,93,.35);
+  color:#ff8b9a;
+}
+
+/* ACTION BAR & TABS */
+.toolbar{
+  padding:12px 14px 4px;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+.tabs{
+  display:flex;
+  gap:6px;
+  overflow-x:auto;
+  scrollbar-width:none;
+}
+.tabs::-webkit-scrollbar{display:none}
+.tab{
+  flex:0 0 auto;
+  padding:7px 13px;
+  border-radius:10px;
+  background:var(--panel);
+  border:1px solid var(--border);
+  color:var(--muted);
+  font-family:inherit;
+  font-size:12px;
+  font-weight:800;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  transition:.18s;
+}
+.tab.on{
+  background:linear-gradient(135deg,var(--gold1),var(--gold2));
+  color:#231a02;
+  border-color:transparent;
+}
+.tab .cnt{
+  font-size:10px;
+  padding:1px 6px;
+  border-radius:7px;
+  background:rgba(0,0,0,.22);
+  direction:ltr;
+}
+.tab:not(.on) .cnt{background:var(--panel2);color:var(--txt)}
+
+.quick-bar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.quick-bar .sub-txt{
+  font-size:11px;
+  color:var(--muted);
+  font-weight:700;
+}
+.mark-all-btn{
+  background:var(--panel);
+  border:1px solid var(--border);
+  color:var(--gold1);
+  font-family:inherit;
+  font-size:11.5px;
+  font-weight:800;
+  padding:6px 12px;
+  border-radius:9px;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  transition:.15s;
+}
+.mark-all-btn:active{transform:scale(.97);background:var(--panel2)}
+.mark-all-btn:disabled{opacity:.45;cursor:wait}
+
+/* NOTIFICATIONS LIST */
+.nlist{
+  padding:10px 14px 12px;
+  display:flex;
+  flex-direction:column;
+  gap:9px;
+}
+.ncard{
+  background:var(--panel);
+  border:1px solid var(--border);
+  border-radius:15px;
+  padding:13px 14px;
+  display:flex;
+  align-items:flex-start;
+  gap:11px;
+  position:relative;
+  transition:border-color .2s,background .2s,transform .15s;
+  cursor:pointer;
+}
+.ncard:active{transform:scale(.99)}
+.ncard.unread{
+  background:linear-gradient(135deg,#181f29,#141920);
+  border-color:rgba(224,166,21,.45);
+}
+.ncard.unread::before{
+  content:"";
+  position:absolute;
+  top:14px;
+  left:14px;
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  background:var(--gold2);
+  box-shadow:0 0 8px var(--gold2);
+}
+
+.nico{
+  width:38px;
+  height:38px;
+  flex:0 0 auto;
+  border-radius:11px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:var(--panel2);
+  border:1px solid var(--border);
+  color:var(--gold2);
+}
+.nico svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ncard.t-trade .nico,.ncard.t-deposit .nico{color:var(--green);background:rgba(14,203,129,.1);border-color:rgba(14,203,129,.25)}
+.ncard.t-alert .nico,.ncard.t-warn .nico{color:var(--red);background:rgba(246,70,93,.1);border-color:rgba(246,70,93,.25)}
+.ncard.t-system .nico{color:var(--blue);background:rgba(47,131,251,.1);border-color:rgba(47,131,251,.25)}
+
+.nbody{flex:1;min-width:0;padding-left:12px}
+.ntop{display:flex;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap}
+.ntag{
+  font-size:10px;
+  font-weight:800;
+  padding:2px 7px;
+  border-radius:6px;
+  background:var(--panel2);
+  color:var(--gold2);
+}
+.ncard.t-trade .ntag,.ncard.t-deposit .ntag{color:var(--green);background:rgba(14,203,129,.12)}
+.ncard.t-alert .ntag,.ncard.t-warn .ntag{color:var(--red);background:rgba(246,70,93,.12)}
+.ncard.t-system .ntag{color:#6ea8ff;background:rgba(47,131,251,.12)}
+
+.ntitle{
+  font-size:13.5px;
+  font-weight:900;
+  color:var(--txt);
+  line-height:1.45;
+  margin-bottom:4px;
+}
+.nmsg{
+  font-size:12.5px;
+  color:#b6c0ce;
+  line-height:1.6;
+  word-break:break-word;
+}
+.nmeta{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  margin-top:8px;
+  font-size:10.5px;
+  color:var(--muted);
+  font-weight:700;
+}
+.ntime{direction:ltr}
+.nlink{color:var(--gold1);text-decoration:none;font-weight:800}
+
+/* EMPTY STATE */
+.empty-box{
+  margin:24px 14px;
+  background:var(--panel);
+  border:1px dashed var(--border);
+  border-radius:16px;
+  padding:34px 18px;
+  text-align:center;
+}
+.empty-box .eico{
+  width:52px;height:52px;margin:0 auto 12px;
+  border-radius:15px;background:var(--panel2);border:1px solid var(--border);
+  display:flex;align-items:center;justify-content:center;color:var(--gold2);
+}
+.empty-box .eico svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.9}
+.empty-box b{display:block;font-size:15px;font-weight:900;margin-bottom:5px}
+.empty-box p{font-size:12px;color:var(--muted);line-height:1.6}
+
+/* BOTTOM NAV */
+.bnav{
+  position:fixed;bottom:0;left:50%;transform:translateX(-50%);
+  width:100%;max-width:480px;
+  display:grid;grid-template-columns:repeat(5,1fr);
+  background:#0f1216;border-top:1px solid var(--border);
+  padding:8px 0 calc(8px + env(safe-area-inset-bottom));z-index:40;
+}
+.bnav a{
+  display:flex;flex-direction:column;align-items:center;gap:4px;
+  color:var(--muted);text-decoration:none;font-size:10px;font-weight:700;
+}
+.bnav a svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8}
+.bnav a.active{color:var(--gold2)}
+
+/* TOAST */
+.toast{
+  position:fixed;bottom:92px;left:50%;transform:translate(-50%,16px);
+  background:#20272f;color:#fff;border:1px solid var(--border);
+  padding:10px 18px;border-radius:12px;font-size:12.5px;font-weight:800;
+  opacity:0;pointer-events:none;transition:.25s;z-index:70;
+  box-shadow:0 8px 24px rgba(0,0,0,.5);max-width:88%;text-align:center;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+noscript{
+  display:block;margin:14px;padding:14px;border-radius:12px;
+  background:rgba(246,70,93,.15);border:1px solid var(--red);color:#ffd5db;font-size:12.5px;
+}
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header class="hdr">
+  <a class="bk" href="index.html" aria-label="العودة للرئيسية">›</a>
+  <div class="ttl">
+    <b>مركز الإشعارات <span class="unread-badge" id="unreadBadge" hidden>0</span></b>
+    <span>Apex Crypto · تنبيهات الحساب والتداول</span>
+  </div>
+  <div class="hdr-acts">
+    <button class="ic-btn" id="refresh" type="button" title="تحديث الإشعارات" aria-label="تحديث">
+      <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- STATUS -->
+<div id="status" role="status">جارٍ تحميل الإشعارات…</div>
+
+<!-- FILTER TABS & QUICK ACTIONS -->
+<div class="toolbar">
+  <div class="tabs" id="notifTabs">
+    <button class="tab on" type="button" data-filter="all">الكل <span class="cnt" id="cntAll">0</span></button>
+    <button class="tab" type="button" data-filter="unread">غير مقروء <span class="cnt" id="cntUnread">0</span></button>
+    <button class="tab" type="button" data-filter="wallet">المحفظة والتحويلات</button>
+    <button class="tab" type="button" data-filter="trade">التداول والعقود</button>
+    <button class="tab" type="button" data-filter="system">النظام والأمان</button>
+  </div>
+  <div class="quick-bar">
+    <span class="sub-txt" id="summaryTxt">جميع التنبيهات الفورية لحسابك</span>
+    <button class="mark-all-btn" id="readAll" type="button">
+      <span>✓</span>
+      <span>تحديد الكل كمقروء</span>
+    </button>
+  </div>
+</div>
+
+<!-- NOTIFICATIONS CONTAINER -->
+<main class="nlist" id="notifications"></main>
+
+<!-- EMPTY STATE -->
+<div class="empty-box" id="emptyState" hidden>
+  <div class="eico">
+    <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+  </div>
+  <b>لا توجد إشعارات حالياً</b>
+  <p>ستظهر هنا جميع تنبيهات الإيداع، السحب، تنفيذ الصفقات، وتحديثات الأمان فور حدوثها.</p>
+</div>
+
+<!-- BOTTOM NAV -->
+<nav class="bnav">
+  <a href="index.html"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span data-i18n="navHome">الرئيسية</span></a>
+  <a href="markets.html"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"/></svg><span data-i18n="navMarkets">الأسواق</span></a>
+  <a href="trading.html"><svg viewBox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"/></svg><span data-i18n="navTrading">التداول</span></a>
+  <a href="futures.html"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M8 14l3-3 3 3 4-5"/></svg><span data-i18n="navFutures">عقود آجلة</span></a>
+  <a href="wallet.html"><svg viewBox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM16 13h.01"/></svg><span data-i18n="navWallet">المحفظة</span></a>
+</nav>
+
+<div class="toast" id="toast"></div>
+<noscript>يلزم تفعيل JavaScript لعرض الإشعارات.</noscript>
+
+<!-- APX_NOTIFICATIONS_EXTERNAL_ASSETS -->
+<script src="api-config.js"></script>
+<script src="session-core.js"></script>
+<script src="guest-session.js"></script>
+<script src="i18n.js"></script>
+<script src="notifications-client.js?v=1"></script>
+</body>
+</html>
