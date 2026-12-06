@@ -2398,7 +2398,7 @@ app.get('/api/markets', async (req, res) => {
 // All served from OUR server via a TTL + request-coalescing cache, so the
 // trading page never talks to Binance directly.
 const bproxy = new BinanceProxy();
-futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,readOnly:PERSIST_RO,
+futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,marketProxy:bproxy,readOnly:PERSIST_RO,
  initialBalances:id=>futuresWallets[id]||{},
  spotAvailable:id=>availableBalance(id,'USDT'),
  onCache:(id,snapshot)=>{futuresWallets[id]={USDT:snapshot.walletBalance};},

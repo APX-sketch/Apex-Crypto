@@ -5,7 +5,6 @@
 <meta content="no-store, no-cache, must-revalidate" http-equiv="Cache-Control"/>
 <meta content="no-cache" http-equiv="Pragma"/>
 <meta content="0" http-equiv="Expires"/>
-
 <meta charset="utf-8"/>
 <meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" name="viewport"/>
 <title>Apex — العقود الآجلة</title>
@@ -255,7 +254,6 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
   transition:.3s;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.5);max-width:88%;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 </style>
-
 <style>[hidden]{display:none!important}#nativeTransferCard select,#nativeTransferCard input{width:100%;padding:10px;margin:5px 0;background:var(--panel2);border:1px solid var(--border);border-radius:9px;color:var(--txt)}#nativeTransferCard button{padding:9px 15px;margin:7px 4px;background:var(--panel2);border:1px solid var(--gold2);border-radius:9px;color:var(--gold1)}button:disabled{opacity:.45;cursor:wait}.fbal,.meta b,.px{font-variant-numeric:tabular-nums}</style></head>
 <body>
 <!-- HEADER -->
@@ -265,7 +263,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <a class="fbal" href="wallet.html?acc=futures" style="text-decoration:none;color:inherit;cursor:pointer"><div class="l">حقوق ملكية العقود (USDT)</div><div class="v" id="fbal">--</div></a>
 </div>
 <!-- SEARCH -->
-<div hidden="" id="futuresStatus" role="status" style="margin:10px 14px;padding:10px;border:1px solid var(--border);border-radius:10px;color:var(--txt);font-size:12px"></div>
+<div hidden="" id="futuresStatus" role="status" style="margin:10px 14px;padding:10px;border:1px solid var(--border);border-radius:10px;color:var(--txt);font-size:12px"></div><button hidden="" id="nativeRetry">تحقق من الطلب</button><a href="wallet.html?acc=funding" style="display:block;margin:12px 14px;color:var(--gold2)">التحويل من المحفظة</a><div id="marketSourceNote" style="margin:8px 14px;color:var(--muted);font-size:12px;line-height:1.8">جميع بيانات السوق تُقرأ من سيرفر المنصة</div>
 <div class="searchwrap" id="searchWrap">
 <input autocomplete="off" id="coinSearch" inputmode="text" placeholder="ابحث عن أي عملة (مثال: DOGE, ADA, LINK)" spellcheck="false" type="text"/>
 <span class="ico">🔍</span>
@@ -308,7 +306,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="col"><h5><span>طلبات الشراء</span><span>USDT</span></h5><div id="bids"></div></div>
 </div>
 <!-- TRADE CARD -->
-<div class="tcard" id="nativeTransferCard"><div class="lev-lbl"><span>تحويل بين الفوري والعقود</span><b id="nativeSpotBal">--</b></div><select id="nativeDirection"><option value="to_futures">من الفوري إلى العقود</option><option value="to_spot">من العقود إلى الفوري</option></select><div class="inp"><input id="nativeAmount" inputmode="decimal" min="0.00000001" placeholder="المبلغ USDT" step="any" type="number"/></div><button data-native-write="1" id="nativeTransfer">تحويل</button><button hidden="" id="nativeRetry">تحقق من الطلب</button></div><div class="tcard">
+<div class="tcard">
 <div class="lev-lbl"><span>الرافعة المالية</span><b id="levLbl">10x</b></div>
 <div class="levs" id="levs"></div>
 <div class="otype" style="margin-top:13px">
@@ -404,18 +402,16 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <button class="mconfirm" data-futures-event="event-223" data-native-write="1">تأكيد الإغلاق</button>
 </div>
 </div>
-
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-
 <script src="api-config.js"></script>
 <script src="session-core.js"></script>
 <script src="guest-session.js"></script>
 <script src="i18n.js"></script>
 <script src="apx-coin.js"></script>
-<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="futures-fix-1.js?v=2"></script>
-<script src="futures-fix-2.js?v=2"></script>
-<script src="futures-fix-3.js?v=2"></script>
-<script src="futures-fix-events.js?v=2"></script>
+<script src="/lib/lightweight-charts.js"></script>
+<script src="futures-fix-1.js?v=market-repair-3"></script>
+<script src="futures-fix-2.js?v=market-repair-3"></script>
+<script src="futures-fix-3.js?v=market-repair-3"></script>
+<script src="futures-fix-events.js?v=market-repair-3"></script>
 </body>
 </html>
