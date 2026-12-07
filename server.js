@@ -7919,8 +7919,25 @@ app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
   }
 });
 
+// Database reachability guard for withdrawals. A probe is not a transaction/commit guarantee.
+async function probeWithdrawalDatabase(){
+  if(PERSIST_RO)throw Error('withdraw_storage_read_only');
+  if(futuresService?.failed)throw Error('withdraw_storage_reconciliation');
+  const [rows]=await pool.query({sql:'SELECT 1 AS connection_ok',timeout:5000});
+  if(!rows?.length||Number(rows[0].connection_ok)!==1)throw Error('withdraw_database_unavailable');
+}
+async function requireWithdrawalDatabase(req,res,next){
+  try{await probeWithdrawalDatabase();return next();}
+  catch(_){res.setHeader('Cache-Control','no-store');return res.status(503).json({ok:false,error:'withdraw_database_unavailable',message:'تعذّر التحقق من اتصال قاعدة البيانات. لم يُنفّذ طلب السحب.'});}
+}
+app.get('/api/wallet/database-status',strictLimiter,requireUser,async(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  try{await probeWithdrawalDatabase();return res.json({ok:true,connected:true,checkedAt:Date.now()});}
+  catch(_){return res.status(503).json({ok:false,connected:false,error:'withdraw_database_unavailable'});}
+});
+
 // طلب رمز OTP لتأكيد السحب (يُرسل بالبريد + إشعار داخل التطبيق)
-app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, requireApproved, async (req, res) => {
+app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, requireApproved, requireWithdrawalDatabase, async (req, res) => {
   const body = req.body || {};
   const amount = Number(body.amount);
   const currency = String(body.currency || 'USDT').toUpperCase().slice(0, 12);
@@ -7962,7 +7979,7 @@ app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, require
 // (store.debitBalance rejects any below-zero result), respect funds locked by
 // open orders, record a user transaction, mirror the new balance into the
 // MySQL wallets table for the admin liquidity view, and write an ops-log entry.
-app.post('/api/wallet/withdraw', strictLimiter, requireUser, requireApproved, async (req, res) => {
+app.post('/api/wallet/withdraw', strictLimiter, requireUser, requireApproved, requireWithdrawalDatabase, async (req, res) => {
   const body = req.body || {};
   const amount = Number(body.amount);
   const currency = String(body.currency || 'USDT').toUpperCase().slice(0, 12);
