@@ -15,12 +15,11 @@
  function group(t){const date=new Date(t),now=new Date(Date.now()+offset);if(date.toDateString()===now.toDateString())return 'اليوم';now.setDate(now.getDate()-1);if(date.toDateString()===now.toDateString())return 'أمس';return date.toLocaleDateString('ar',{day:'numeric',month:'long',year:'numeric'});}
  function render(){rows=rows.filter(valid).sort((a,b)=>stamp(b)-stamp(a));const unread=rows.filter(n=>!n.read).length;
   $('cntAll').textContent=rows.length;$('cntUnread').textContent=unread;$('unreadBadge').textContent=unread;$('unreadBadge').hidden=!unread;
-  $('summaryTxt').textContent=unread?unread+' إشعار غير مقروء':'رسائل الإدارة فقط';
   const shown=filter==='unread'?rows.filter(n=>!n.read):rows;const box=$('notifications');box.replaceChildren();$('emptyState').hidden=shown.length>0;
-  $('emptyTitle').textContent=filter==='unread'?'أنت مطّلع على كل جديد':'لا توجد إشعارات حالياً';$('emptyText').textContent=filter==='unread'?'لا توجد رسائل غير مقروءة من الإدارة.':'ستظهر هنا رسائل الإدارة وتحديثات المنصة عند وصولها.';
+  $('emptyTitle').textContent=filter==='unread'?'أنت مطّلع على كل جديد':'لا توجد إشعارات حالياً';$('emptyText').textContent=filter==='unread'?'لا توجد إشعارات غير مقروءة.':'ستظهر هنا إشعاراتك الجديدة عند وصولها.';
   let lastGroup='';for(const n of shown){const label=group(stamp(n));if(label!==lastGroup){box.append(node('h2',label,'group-label'));lastGroup=label;}
-   const card=node('article',null,'ncard'+(!n.read?' unread':''));const ico=node('div',null,'nico');ico.append(icon());const body=node('div',null,'nbody'),top=node('div',null,'ntop');top.append(node('span','إدارة المنصة','sender'));if(!n.read)top.append(node('span','جديد','new-dot'));
-   body.append(top,node('h3',n.title||'إشعار','ntitle'),node('p',n.body||n.text||n.message||'','nmsg'));const meta=node('div',null,'nmeta');const time=node('time',new Date(stamp(n)).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}),'ntime');time.dateTime=new Date(stamp(n)).toISOString();time.title='وصل في '+new Date(stamp(n)).toLocaleString('ar')+' · يُحذف في '+new Date(stamp(n)+TTL).toLocaleString('ar');meta.append(time);
+   const card=node('article',null,'ncard'+(!n.read?' unread':''));const ico=node('div',null,'nico');ico.append(icon());const body=node('div',null,'nbody'),top=node('div',null,'ntop');if(!n.read)top.append(node('span','جديد','new-dot'));
+   body.append(top,node('h3',n.title||'إشعار','ntitle'),node('p',n.body||n.text||n.message||'','nmsg'));const meta=node('div',null,'nmeta');const time=node('time',new Date(stamp(n)).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'}),'ntime');time.dateTime=new Date(stamp(n)).toISOString();time.title='وصل في '+new Date(stamp(n)).toLocaleString('ar');meta.append(time);
    if(!n.read&&n.id!=null){const b=node('button','تحديد كمقروء','read-one');b.type='button';b.addEventListener('click',()=>read(String(n.id)));meta.append(b);}else meta.append(node('span',n.read?'✓ مقروء':'جديد','read-label'));
    body.append(meta);card.append(ico,body);box.append(card);
   }controls();
@@ -30,6 +29,7 @@
   catch(e){if(e.message==='login'||e.message==='changed'){rows=[];render();}status(e.message==='login'?'سجّل الدخول لعرض إشعارات حسابك.':e.message==='changed'?'تغيّرت الجلسة؛ جارٍ تحديث الحساب.':'تعذّر تحديث الإشعارات. اضغط زر التحديث للمحاولة مجدداً.',true);}
   finally{busy=false;controls();}}
  async function read(id){if(busy)return;busy=true;controls();try{await api('/api/notifications/read',{id});rows.forEach(n=>{if(!id||String(n.id)===id)n.read=true;});status('');render();toast(id?'تم تحديد الإشعار كمقروء':'تم تحديد جميع الإشعارات كمقروءة');}catch(e){status(e.message==='login'?'الجلسة انتهت؛ سجّل الدخول.':'تعذّر تحديث حالة القراءة. حاول مجدداً.',true);}finally{busy=false;controls();}}
+ window.addEventListener('apex:notification-inbox',e=>{if(!busy&&e.detail){rows=e.detail.notifications||[];render();}});
  document.querySelectorAll('[data-filter]').forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(t=>{const active=t===b;t.classList.toggle('on',active);t.setAttribute('aria-pressed',String(active));});render();}));
  $('refresh').addEventListener('click',load);$('readAll').addEventListener('click',()=>read(''));
  let poll;function startPoll(){if(!poll)poll=setInterval(()=>{if(!document.hidden){render();load();}},30000);}startPoll();

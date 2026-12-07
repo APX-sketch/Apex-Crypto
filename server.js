@@ -1,4 +1,4 @@
-import {adminInbox, pruneExpiredAdminNotifications, ADMIN_NOTIFICATION_TTL} from './lib/admin-notifications-policy.js';
+import {adminInbox, pruneExpiredAdminNotifications, deleteAdminNotification, ADMIN_NOTIFICATION_TTL} from './lib/admin-notifications-policy.js';
 // server.js
 // Express server: pulls prices from Binance on the server side, caches them,
 // and serves them to clients. Clients read from THIS server, not from Binance.
@@ -5050,18 +5050,45 @@ async function adminResolveUser(id) {
   };
 }
 
-app.post('/api/admin/users/:id/notify', requireAdmin, async (req, res) => {
-  const { title, body } = req.body || {};
-  const t = String(title || '').trim();
-  const b = String(body || '').trim();
-  if (!t && !b) return res.status(400).json({ error: 'empty' });
-  const u = await adminResolveUser(req.params.id);
-  if (!u) return res.status(404).json({ error: 'not_found' });
-  const receivedAt=Date.now();
-  const n = store.addNotification(u.id, { title: t, body: b, kind: 'admin', receivedAt });
-  if(n){n.receivedAt=receivedAt;n.expiresAt=receivedAt+ADMIN_NOTIFICATION_TTL;store._save();}
-  store.logAdmin({ admin: 'admin', action: 'notify', targetId: u.id, targetEmail: u.email, targetName: u.name, note: (t || b).slice(0, 200) });
-  res.json({ ok: true, notification: n });
+// Notification writes share the existing platform snapshot lock, not wallet APIs.
+async function notificationWrite(change){
+  if(PERSIST_RO)throw Error('read_only_instance');
+  if(futuresService?.ready)await futuresService.ready;
+  const work=async()=>{
+    if(futuresService?.failed)throw Error('futures_reconciliation_required');
+    const result=change();store._save();const snapshot=JSON.stringify(store.db);
+    await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',snapshot,Date.now()]);
+    _lastSnapshotHash['apex-data.json']=_persistHash(snapshot);return result;
+  };
+  return futuresService?futuresService.snapshotWrite(work):work();
+}
+app.get('/api/admin/users/:id/notifications',requireAdmin,async(req,res)=>{
+  try{const u=await adminResolveUser(req.params.id);if(!u)return res.status(404).json({ok:false,error:'not_found'});
+    const notifications=adminInbox(store.getNotifications(u.id)||[]);res.setHeader('Cache-Control','no-store');
+    res.json({ok:true,user:{id:u.id,name:u.name,email:u.email},notifications});
+  }catch(e){res.status(503).json({ok:false,error:'notifications_unavailable'});}
+});
+app.post('/api/admin/users/:id/notify', requireAdmin, async (req,res)=>{
+  const {title,body,key}=req.body||{},t=String(title||'').trim(),b=String(body||'').trim();
+  if(!t&&!b)return res.status(400).json({ok:false,error:'empty'});
+  if(t.length>160||b.length>4000)return res.status(400).json({ok:false,error:'too_long'});
+  if(key&&(!/^[A-Za-z0-9_-]{8,100}$/.test(String(key))))return res.status(400).json({ok:false,error:'bad_request_key'});
+  try{const u=await adminResolveUser(req.params.id);if(!u)return res.status(404).json({ok:false,error:'not_found'});
+    const n=await notificationWrite(()=>{
+      const previous=key&&(store.getNotifications(u.id)||[]).find(n=>n.kind==='admin'&&n.requestKey===String(key));
+      if(previous){if(previous.title!==t||previous.body!==b)throw Error('notification_key_conflict');return previous;}
+      const receivedAt=Date.now();const n=store.addNotification(u.id,{title:t,body:b,kind:'admin',receivedAt});
+      if(!n)throw Error('notification_save_failed');n.receivedAt=receivedAt;n.expiresAt=receivedAt+ADMIN_NOTIFICATION_TTL;if(key)n.requestKey=String(key);
+      store.logAdmin({admin:'admin',action:'notify',targetId:u.id,targetEmail:u.email,targetName:u.name,note:(t||b).slice(0,200)});return n;
+    });res.json({ok:true,notification:n});
+  }catch(e){res.status(e.message==='notification_key_conflict'?409:503).json({ok:false,error:e.message==='notification_key_conflict'?e.message:'notification_save_unavailable'});}
+});
+app.delete('/api/admin/users/:id/notifications/:notificationId',requireAdmin,async(req,res)=>{
+  try{const u=await adminResolveUser(req.params.id);if(!u)return res.status(404).json({ok:false,error:'not_found'});
+    const deleted=await notificationWrite(()=>{const removed=deleteAdminNotification(store,u.id,req.params.notificationId);
+      if(removed)store.logAdmin({admin:'admin',action:'notification_delete',targetId:u.id,targetEmail:u.email,targetName:u.name,note:'حذف إشعار '+String(req.params.notificationId).slice(0,100)});return removed;});
+    res.json({ok:true,deleted});
+  }catch(e){res.status(503).json({ok:false,error:'notification_delete_unavailable'});}
 });
 
 // عدّل مسار /api/admin/users/:id/credit في server.js ليصبح async وينتظر الحفظ:
@@ -7682,6 +7709,18 @@ app.use(async (req, res, next) => {
   const nxt = encodeURIComponent('/' + name);
   res.setHeader('Cache-Control', 'no-store');
   return res.redirect(302, 'login.html?next=' + nxt);
+});
+
+// Arriving notification toast on authenticated platform pages, after page auth.
+const toastPages=new Set(['index.html','notifications.html','wallet.html','markets.html','trading.html','futures.html','assets.html','deposit.html','withdraw.html','transfer.html','convert.html','copy.html','square.html','profile.html','settings.html']);
+app.use((req,res,next)=>{
+  if(req.method!=='GET'||String(req.query.guest||'')==='1')return next();
+  const name=req.path==='/'?'index.html':String(req.path||'').replace(/^\//,'');
+  if(!toastPages.has(name))return next();
+  try{const file=join(__dirname,'public',name);if(!existsSync(file))return next();let html=readFileSync(file,'utf8');
+    if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
+    res.setHeader('Cache-Control','no-store');res.type('html').send(html);
+  }catch(e){next();}
 });
 
 app.use(express.static(join(__dirname, 'public'), {
