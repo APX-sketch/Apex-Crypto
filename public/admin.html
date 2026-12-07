@@ -162,6 +162,12 @@ tr:last-child td{border-bottom:0}
 </style>
 <script src="apx-coin.js"></script>
 <script src="i18n.js"></script>
+<style>
+.woh-view{color:var(--txt,#eaecef);font-family:Tahoma,Arial,sans-serif}.woh-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 12px}.woh-title h2{font-size:18px;margin:0;line-height:1.7}.woh-note{font-size:12px;line-height:1.9;color:#9ba4b2;margin:8px 0 20px}.woh-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:16px;background:#151a21;border:1px solid #2c3440;border-radius:14px;margin:16px 0}.woh-filters label{display:grid;gap:8px;flex:1 1 135px;min-width:0}.woh-filters label span{font-size:11px;color:#b7bdc6}.woh-filters input,.woh-filters select{font:13px Tahoma,Arial;color:#eaecef;background:#0b0e11;border:1px solid #343e4b;border-radius:8px;padding:10px;width:100%;min-width:0;height:40px;color-scheme:dark}.woh-button{background:#f0b90b;color:#10151a;border:0;border-radius:8px;min-height:38px;padding:9px 14px;font:700 12px Tahoma;cursor:pointer;white-space:nowrap}.woh-button.secondary{background:#262e39;color:#d8dce4}.woh-button:disabled{opacity:.45;cursor:default}.woh-button:focus-visible,.woh-view input:focus-visible,.woh-view select:focus-visible,.woh-operation summary:focus-visible{outline:2px solid #f0b90b;outline-offset:3px}.woh-notice{font-size:12px;line-height:1.9;color:#b7bdc6}.woh-notice.error{color:#ff8996}.woh-notice:empty{display:none}.woh-metrics{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0 24px}.woh-stat{padding:18px;flex:1 1 210px;min-width:0;border:1px solid #343c48;border-radius:14px;background:linear-gradient(130deg,#1b232b,#11171e);display:grid;gap:12px;align-content:start}.woh-stat>span{font-size:12px;color:#b7bdc6}.woh-stat>b{font:700 25px Arial;color:#f0b90b;direction:ltr;text-align:right;overflow-wrap:anywhere}.woh-stat small{font-size:11px;color:#a5afbd;line-height:1.8}.woh-alltime{flex:1 1 100%;padding:18px;background:#131a22;border:1px solid #303b47;border-radius:14px}.woh-alltime>b{font-size:12px}.woh-list{display:grid;gap:10px}.woh-operation{background:#151a21;border:1px solid #2b3541;border-radius:12px;overflow:hidden}.woh-operation summary{display:flex;align-items:center;justify-content:space-between;gap:15px;cursor:pointer;padding:16px;list-style:none}.woh-operation summary::-webkit-details-marker{display:none}.woh-operation summary::after{content:'+';color:#f0b90b;font-size:19px}.woh-operation[open] summary::after{content:'−'}.woh-name{flex:1;display:grid;gap:8px}.woh-name b{font-size:13px}.woh-name>span{font-size:10px;color:#9ba4b2}.woh-amount{display:grid;gap:8px;text-align:left;min-width:0;max-width:48%}.woh-amount b{font:700 14px Arial;direction:ltr;overflow-wrap:anywhere}.woh-state{font-size:11px}.woh-state.pending{color:#f0b90b}.woh-state.complete{color:#0ecb81}.woh-details{padding:0 18px 16px;border-top:1px solid #2b3541}.woh-pair{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:12px 0;border-bottom:1px solid #242d37;font-size:12px}.woh-pair>span{color:#9ba4b2;flex-shrink:0}.woh-pair>b{font:12px Arial;direction:ltr;text-align:left;max-width:70%;overflow-wrap:anywhere;line-height:1.8}.woh-pair:last-child{border-bottom:0}.woh-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:20px 0}.woh-pagination>span{font:12px Arial;color:#b7bdc6;direction:ltr}.woh-empty{font-size:13px;color:#9ba4b2;text-align:center;padding:26px 12px}.wp-history .woh-title h2{font-size:15px}.wp-history .woh-filters{padding:12px}.wp-history .woh-filters label{flex-basis:115px}.wp-history .woh-title>.woh-button{padding:8px 12px}#recSheet .woh-view{padding:16px}#pg-wallet-fees{max-width:1300px}#pg-wallet-fees .woh-title h2{font-size:25px}@media(max-width:480px){.woh-stat{flex-basis:100%}.woh-title h2{font-size:16px}#pg-wallet-fees .woh-title h2{font-size:20px}.woh-pair{font-size:11px;gap:12px}.woh-filters{padding:12px}.woh-operation summary{padding:14px}.woh-amount b{font-size:12px}.woh-title{align-items:flex-start}} 
+
+#walletFullHistory{flex:1;min-height:0;overflow-y:auto;padding-bottom:calc(24px + env(safe-area-inset-bottom))}.woh-history-tabs{flex-shrink:0}
+
+</style>
 </head>
 <body>
 <!-- ===== LOGIN ===== -->
@@ -222,6 +228,7 @@ tr:last-child td{border-bottom:0}
       <div class="navi" data-pg="orders" onclick="nav('orders')"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h12"/></svg><span>دفتر الأوامر</span><span class="badge" id="badgeOrders"></span><span class="badge" id="badgeAlerts" style="left:34px;background:var(--green)"></span></div>
       <div class="navi" data-pg="finance" onclick="nav('finance')"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 4-5"/></svg><span>العمليات المالية</span></div>
       <div class="navi" data-pg="moneyflow" onclick="nav('moneyflow')"><svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/><circle cx="12" cy="12" r="2"/></svg><span>الإيداعات والسحوبات</span><span class="badge" id="badgeFlow"></span></div>
+      <div class="navi" data-pg="wallet-fees" id="walletFeesNav" role="button" tabindex="0"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 9h8M8 12h8M8 15h5"/></svg><span>رسوم السحب والتحويل</span></div>
       <div class="navi" data-pg="commission" onclick="nav('commission')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9.5a2.5 2.5 0 00-2.5-1.5h-1a2 2 0 000 4h1a2 2 0 010 4h-1A2.5 2.5 0 019 15M12 6v12"/></svg><span>عمولات المنصة</span></div>
       <div class="navi" data-pg="apx" onclick="nav('apx')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 15l3-7 3 7M10 13h4"/></svg><span>عملة APX</span><span class="badge" id="badgeApx"></span></div>
       <div class="navi" data-pg="square" onclick="nav('square')"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 9h8M8 13h5"/></svg><span>منشورات السكوير</span><span class="badge" id="badgeSq"></span></div>
@@ -413,6 +420,7 @@ tr:last-child td{border-bottom:0}
           <div id="comTable"></div>
         </div>
       </div>
+      <div class="page" id="pg-wallet-fees"><div id="walletFeeDashboard"></div></div>
       <!-- SUPPORT -->
       <div class="page" id="pg-support">
         <h2 class="tt">الدعم والشكاوى</h2>
@@ -707,6 +715,42 @@ tr:last-child td{border-bottom:0}
   </div>
 </div>
 <!--JS-->
+<script>
+/* Read-only operations UI. Financial values come from authenticated server records. */
+(function(){'use strict';
+const el=(t,text,c)=>{const n=document.createElement(t);if(text!==undefined)n.textContent=String(text);if(c)n.className=c;return n;};
+const decimal=v=>{const s=typeof v==='number'&&Number.isFinite(v)?v.toFixed(8):String(v??'0');if(!/^-?\d+(\.\d+)?$/.test(s))return '—';const [a,b='']=s.split('.'),frac=b.replace(/0+$/,'');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(frac?'.'+frac:'');};
+function total(values){let sum=0n;for(const v of values){const s=String(v||'0');if(!/^\d+(\.\d{1,10})?$/.test(s))continue;const [a,b='']=s.split('.');sum+=BigInt(a)*100000000n+BigInt(b.padEnd(8,'0').slice(0,8));}return (sum/100000000n)+'.'+(sum%100000000n).toString().padStart(8,'0');}
+const date=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?new Date(n).toLocaleString('ar',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';};
+const kind=v=>v==='convert'?'تحويل عملات':'سحب';
+const status=r=>r.status==='prepared'?'بانتظار التأكيد':r.result?.status==='pending_external'?'قيد المعالجة':r.status==='committed'?'مكتمل':'غير مؤكد';
+function pair(parent,label,value){const n=el('div',undefined,'woh-pair');n.append(el('span',label),el('b',value));parent.append(n);}
+function create(container,{admin=false,api,currency='',onResume=null}={}){
+ container.replaceChildren();container.classList.add('woh-view');const header=el('div',undefined,'woh-title'),title=el('h2',admin?'رسوم السحوبات والتحويلات':'سجل السحوبات والتحويلات'),reload=el('button','تحديث','woh-button');reload.type='button';header.append(title,reload);container.append(header,el('p',admin?'رسوم محصّلة من العمليات المسجّلة؛ كل عملة تُعرض مستقلة، بدون جمع عملات مختلفة.':'تفاصيل العمليات المسجّلة على حسابك، والمبالغ والرسوم وحالة التنفيذ.','woh-note'));
+ const controls=el('form',undefined,'woh-filters');function field(label,input){const box=el('label');box.append(el('span',label),input);controls.append(box);return input;}
+ const type=field('نوع العملية',el('select'));for(const [v,label] of [['','الكل'],['convert','تحويل عملات'],['withdraw','سحب']]){const o=el('option',label);o.value=v;type.append(o);}const coin=field(admin?'عملة الرسوم':'العملة',el('input'));coin.value=currency;coin.placeholder='مثلاً USDT';coin.maxLength=12;coin.dir='ltr';const from=field('من تاريخ (UTC)',el('input'));from.type='date';const to=field('إلى تاريخ (UTC)',el('input'));to.type='date';let uid;if(admin){uid=field('UID المستخدم',el('input'));uid.inputMode='numeric';uid.placeholder='كل المستخدمين';}
+ const apply=el('button','عرض النتائج','woh-button');apply.type='submit';controls.append(apply);container.append(controls);
+ const notice=el('p','','woh-notice');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');container.append(notice);
+ const metrics=el('div',undefined,'woh-metrics');if(admin)container.append(metrics);
+ const list=el('div',undefined,'woh-list');container.append(list);const pagination=el('div',undefined,'woh-pagination'),prev=el('button','السابق','woh-button secondary'),next=el('button','التالي','woh-button secondary'),info=el('span');prev.type=next.type='button';pagination.append(prev,info,next);container.append(pagination);
+ let offset=0,limit=25,busy=false,loaded=false,generation=0,active=null;
+ function filters(){const c=coin.value.trim().toUpperCase();if(c&&!/^[A-Z0-9]{2,12}$/.test(c))throw Error('أدخل رمز عملة صحيحاً.');if(uid&&uid.value.trim()&&!/^\d{1,20}$/.test(uid.value.trim()))throw Error('أدخل UID صحيحاً.');if(from.value&&to.value&&from.value>to.value)throw Error('تاريخ البداية يجب أن يسبق النهاية.');const p=new URLSearchParams();if(type.value)p.set('type',type.value);if(c)p.set('currency',c);if(from.value)p.set('from',from.value);if(to.value)p.set('to',to.value);if(uid?.value.trim())p.set('userId',uid.value.trim());return p;}
+ function setBusy(v){busy=v;[...controls.elements,reload,prev,next].forEach(n=>n.disabled=v);}
+ function renderMetrics(d){metrics.replaceChildren();const count=el('div',undefined,'woh-stat');count.append(el('span','عدد العمليات في النتائج'),el('b',String(d.total)),el('small','الرسوم: 0.5% من المبلغ'));metrics.append(count);
+  const groups=new Map();for(const r of d.summary||[]){if(!groups.has(r.currency))groups.set(r.currency,[]);groups.get(r.currency).push(r);}for(const [currency,rows] of groups){const card=el('div',undefined,'woh-stat');card.append(el('span','الرسوم المحصّلة في النتائج'),el('b',decimal(total(rows.map(r=>r.amount)))+' '+currency));for(const r of rows)card.append(el('small',kind(r.kind)+': '+decimal(r.amount)+' '+currency+' · '+r.operations+' عملية'));metrics.append(card);}
+  if(!groups.size){const card=el('div',undefined,'woh-stat');card.append(el('span','الرسوم في النتائج'),el('b','لا توجد رسوم محصّلة'));metrics.append(card);}
+  const all=el('div',undefined,'woh-alltime');all.append(el('b','إجمالي الرسوم المسجّلة منذ تفعيل النظام (بدون فلاتر)'));for(const r of d.fees||[])pair(all,r.currency,decimal(r.amount)+' '+r.currency);if(!d.fees?.length)all.append(el('p','لا توجد رسوم محصّلة بعد'));metrics.append(all);
+ }
+ function renderRows(d){list.replaceChildren();if(!d.operations?.length){list.append(el('p','لا توجد عمليات مطابقة للفلاتر.','woh-empty'));return;}
+  for(const r of d.operations){const o=r.operation||{},result=r.result,details=el('details',undefined,'woh-operation'),summary=el('summary'),name=el('div',undefined,'woh-name'),amount=el('div',undefined,'woh-amount');name.append(el('b',kind(r.kind)),el('span',date(r.createdAt)));amount.append(el('b',decimal(o.amount)+' '+(o.currency||'')),el('span',status(r),'woh-state '+(result?.status==='pending_external'||r.status==='prepared'?'pending':'complete')));summary.append(name,amount);details.append(summary);const body=el('div',undefined,'woh-details');if(admin)pair(body,'UID',r.userId);pair(body,'رقم العملية',r.requestKey);pair(body,'المبلغ الإجمالي',decimal(o.amount)+' '+(o.currency||''));pair(body,'الرسوم المحصّلة',result?decimal(result.fee)+' '+(result.feeCurrency||o.currency):'لم تُحصَّل رسوم');pair(body,'بعد الرسوم',result?decimal(result.netAmount)+' '+o.currency:'—');if(r.kind==='convert'){pair(body,'من / إلى',o.currency+' / '+o.to);pair(body,'المبلغ المستلم',result?decimal(result.receive)+' '+o.to:'—');}else{pair(body,'المبلغ للمستلم',result?decimal(result.netAmount)+' '+o.currency:'—');pair(body,'الشبكة',o.network==='internal'?'حساب Apex':o.network||'—');pair(body,'عنوان المستلم',o.address||'—');if(o.memo)pair(body,'Memo',o.memo);if(result?.status==='pending_external')body.append(el('p','طلب مسجّل قيد المعالجة؛ لا يوجد تأكيد إرسال على الشبكة ضمن هذا السجل.','woh-note'));}pair(body,'الحالة',status(r));pair(body,'آخر تحديث',date(r.updatedAt||r.createdAt));if(!admin&&onResume&&r.status==='prepared'&&r.kind==='withdraw'){const resume=el('button','متابعة تأكيد السحب','woh-button');resume.type='button';resume.addEventListener('click',()=>onResume(o));body.append(resume);}details.append(body);list.append(details);}
+ }
+ async function load({reset=false}={}){if(busy)return;const g=++generation;try{if(reset||!active){active=filters();if(reset)offset=0;}const p=new URLSearchParams(active);p.set('limit',limit);p.set('offset',offset);setBusy(true);notice.textContent='جارٍ تحميل السجل…';const d=await api((admin?'/api/admin/wallet-fee-report':'/api/wallet/transaction-history')+'?'+p.toString());if(g!==generation)return;if(d.ok!==true||!Array.isArray(d.operations))throw Error('تعذّر تحميل سجل العمليات.');loaded=true;if(admin)renderMetrics(d);renderRows(d);const end=Math.min(offset+d.operations.length,Number(d.total));info.textContent=d.total?`${offset+1}–${end} من ${d.total}`:'0 عمليات';notice.textContent='';setBusy(false);prev.disabled=offset===0;next.disabled=end>=Number(d.total);}catch(e){loaded=false;metrics.replaceChildren();list.replaceChildren();info.textContent='—';notice.textContent=e.message==='unauthorized'?'انتهت الجلسة. سجّل الدخول مجدداً.':(e.message?.startsWith('أدخل')||e.message?.startsWith('تاريخ')?e.message:'تعذّر تحميل السجل. تحقق من الاتصال وحاول مجدداً.');notice.classList.add('error');setBusy(false);prev.disabled=next.disabled=true;}finally{busy=false;}}
+ controls.addEventListener('submit',e=>{e.preventDefault();notice.classList.remove('error');load({reset:true});});reload.addEventListener('click',()=>{notice.classList.remove('error');load({reset:true});});prev.addEventListener('click',()=>{offset=Math.max(0,offset-limit);load();});next.addEventListener('click',()=>{offset+=limit;load();});return {load,refresh:()=>loaded?load():load({reset:true})};
+}
+window.WalletOperationView={create,decimal};
+})();
+
+</script>
 <script>
 const $=id=>document.getElementById(id);
 let TOKEN=localStorage.getItem('apex_admin_token')||'';
@@ -1193,6 +1237,7 @@ function nav(pg){
   if(pg==='orders'){loadOrders();loadAlerts();}
   if(pg==='apx')axLoad();
   if(pg==='commission')loadCommission();
+  if(pg==='wallet-fees')loadWalletFeeDashboard();
   if(pg==='finance')loadFinance();
   if(pg==='moneyflow')loadMoneyFlow();
   if(pg==='square'){try{bindOfficialUI();}catch(e){}loadSquarePosts();try{loadVerifyUsers();}catch(e){}}
@@ -1709,6 +1754,14 @@ function renderDailyChart(series){
     '<div style="display:flex;gap:16px;font-size:12px;color:var(--muted);padding:4px 2px"><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#3fb68b;margin-inline-end:5px"></span>داخل (إيداع/ربح)</span><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#e2574a;margin-inline-end:5px"></span>خارج (سحب/خسارة)</span></div>';
 }
 function shortUsd(n){n=Number(n)||0;if(n>=1e6)return '$'+(n/1e6).toFixed(1)+'M';if(n>=1e3)return '$'+(n/1e3).toFixed(1)+'k';return '$'+n.toFixed(0);}
+/* Read-only wallet fee dashboard, separate from the existing trading-fee account. */
+let walletFeeDashboard;
+async function walletReportApi(path){const c=new AbortController(),timer=setTimeout(()=>c.abort(),12000);try{return await api(path,{cache:'no-store',signal:c.signal});}finally{clearTimeout(timer);}}
+function loadWalletFeeDashboard(){if(!walletFeeDashboard)walletFeeDashboard=WalletOperationView.create($('walletFeeDashboard'),{admin:true,api:walletReportApi});return walletFeeDashboard.refresh();}
+$('walletFeesNav').addEventListener('click',()=>nav('wallet-fees'));
+$('walletFeesNav').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();nav('wallet-fees');}});
+setInterval(()=>{if(TOKEN&&!document.hidden&&$('pg-wallet-fees').classList.contains('on'))loadWalletFeeDashboard();},30000);
+
 /* ---- platform commission (trading-fee revenue) ---- */
 function comSrc(s){return ({spot:'سبوت',futures:'عقود',trade:'تداول',withdraw:'سحب'})[s]||esc(s||'تداول');}
 async function loadCommission(){

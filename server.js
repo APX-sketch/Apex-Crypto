@@ -3325,6 +3325,7 @@ app.post('/api/account/delete', strictLimiter, requireUser, async (req, res) => 
 // the account as recently active so the admin "online" flag stays accurate
 // while the user is simply browsing. It returns the authoritative balances so
 // the client can mirror them.
+app.get('/api/wallet/presence',strictLimiter,requireUser,(req,res)=>{res.setHeader('Cache-Control','no-store');res.json({ok:true});});
 app.post('/api/wallet/sync', requireUser, (req, res) => {
   store.touchSeen(req.user.id);
   res.json({ ok: true, balances: req.user.balances || {} });
@@ -4347,7 +4348,7 @@ const walletFinancialLimiter=rateLimit({windowMs:60000,max:20,standardHeaders:tr
 async function walletFinancialReady(req,res,next){res.setHeader('Cache-Control','no-store');try{await walletFinancialService.initReady;if(walletFinancialService.failed||PERSIST_RO)throw Error('wallet_storage_unavailable');next();}catch(_){res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}}
 function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
 app.get('/api/wallet/operation',requireUser,walletFinancialReady,async(req,res)=>{try{res.json(await walletFinancialService.get(req.user.id,String(req.query.key||'')));}catch(e){walletFinancialError(res,e);}});
-app.get('/api/wallet/operations',requireUser,walletFinancialReady,async(req,res)=>{try{res.json({ok:true,operations:await walletFinancialService.history(req.user.id)});}catch(e){walletFinancialError(res,e);}});
+app.get('/api/wallet/operations',requireUser,walletReportReady,async(req,res)=>{try{res.json({ok:true,operations:await walletFinancialService.history(req.user.id)});}catch(e){walletFinancialError(res,e);}});
 app.get('/api/wallet/fee-policy',requireUser,(req,res)=>{res.setHeader('Cache-Control','private,max-age=300');res.json({ok:true,convertPct:0.5,withdrawPct:0.5,deductedFromAmount:true,networks:walletNetworks});});
 app.get('/api/wallet/coin-chart',strictLimiter,requireUser,async(req,res)=>{
  const coin=String(req.query.coin||'').toUpperCase(),range=String(req.query.range||'1d');
@@ -4355,11 +4356,47 @@ app.get('/api/wallet/coin-chart',strictLimiter,requireUser,async(req,res)=>{
  try{const interval=range==='1d'?'15m':range==='1w'?'1h':'4h',limit=range==='1d'?96:range==='1w'?168:180;let bars;
   if(coin==='APX')bars=apx.klines(interval,limit);
   else if(['USDT','USDC','FDUSD','DAI'].includes(coin)){const now=Date.now(),step=range==='1d'?900000:range==='1w'?3600000:14400000;bars=Array.from({length:limit},(_,i)=>[now-(limit-1-i)*step,1,1,1,1]);}
-  else bars=await bproxy.get('/api/v3/klines',{symbol:coin+'USDT',interval,limit},60000);
+  else{let timer;try{bars=await Promise.race([bproxy.get('/api/v3/klines',{symbol:coin+'USDT',interval,limit},60000),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('price_unavailable')),10000);})]);}finally{clearTimeout(timer);}}
   const points=(bars||[]).filter(r=>Array.isArray(r)&&Number(r[0])>0&&Number(r[4])>0).map(r=>({time:Number(r[0]),price:Number(r[4])}));if(points.length<2)throw Error('price_unavailable');res.setHeader('Cache-Control','private,max-age=30');res.json({ok:true,coin,range,points});
  }catch(_){res.status(503).json({ok:false,error:'price_unavailable'});}
 });
 app.get('/api/admin/wallet-fees',requireAdmin,walletFinancialReady,async(req,res)=>{try{const [rows]=await pool.query('SELECT currency,amount,updated_at FROM apex_wallet_fee_totals');res.json({ok:true,fees:rows});}catch(e){walletFinancialError(res,e);}});
+/* WALLET_REPORTING_START: authenticated read-only reporting; never credits or debits funds. */
+async function walletReportReady(req,res,next){res.setHeader('Cache-Control','no-store');try{await walletFinancialService.initReady;next();}catch(_){res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}}
+function walletReportFilters(q,admin=false){
+ const limit=Math.min(100,Math.max(1,Number.parseInt(q.limit,10)||25)),offset=Math.max(0,Math.min(1000000,Number.parseInt(q.offset,10)||0));
+ const type=String(q.type||''),currency=String(q.currency||'').toUpperCase(),userId=admin?String(q.userId||'').trim():'';
+ if(type&&!['convert','withdraw'].includes(type))throw Error('bad_report_filter');if(currency&&!/^[A-Z0-9]{2,12}$/.test(currency))throw Error('bad_report_filter');if(userId&&!/^\d{1,20}$/.test(userId))throw Error('bad_report_filter');
+ const parseDate=v=>{if(!v)return null;const str=String(v);if(!/^\d{4}-\d{2}-\d{2}$/.test(str))throw Error('bad_report_filter');const t=Date.parse(str+'T00:00:00Z');if(!Number.isFinite(t)||new Date(t).toISOString().slice(0,10)!==str)throw Error('bad_report_filter');return t;};
+ const from=parseDate(q.from),end=parseDate(q.to),to=end===null?null:end+86400000;if(from!==null&&to!==null&&from>=to)throw Error('bad_report_filter');
+ return {limit,offset,type,currency,userId,from,to};
+}
+function walletReportWhere(f,{id=null,committed=false,coinMatchesTo=false}={}){
+ const clauses=["r.kind IN ('convert','withdraw')"],params=[];if(id!==null){clauses.push('r.user_id=?');params.push(String(id));}if(committed)clauses.push("r.status='committed'");
+ if(f.type){clauses.push('r.kind=?');params.push(f.type);}if(f.userId){clauses.push('r.user_id=?');params.push(f.userId);}if(f.currency){clauses.push(coinMatchesTo?"(JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.currency'))=? OR JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.to'))=?)":"JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.currency'))=?");params.push(f.currency);if(coinMatchesTo)params.push(f.currency);}
+ if(f.from!==null){clauses.push('r.created_at>=?');params.push(f.from);}if(f.to!==null){clauses.push('r.created_at<?');params.push(f.to);}return {sql:clauses.join(' AND '),params};
+}
+function walletReportRow(r){const operation=JSON.parse(r.payload),result=r.result?JSON.parse(r.result):null;return {requestKey:r.request_key,userId:String(r.user_id),kind:r.kind,status:r.status,createdAt:Number(r.created_at),updatedAt:Number(r.updated_at),operation,result};}
+function walletReportError(res,e){if(e.message==='bad_report_filter')return res.status(400).json({ok:false,error:'bad_report_filter'});console.error('[wallet-report]',e.message);return res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}
+app.get('/api/wallet/transaction-history',strictLimiter,requireUser,walletReportReady,async(req,res)=>{
+ let conn;try{const f=walletReportFilters(req.query),w=walletReportWhere(f,{id:req.user.id,coinMatchesTo:true});conn=await pool.getConnection();await conn.beginTransaction();
+  const [counts]=await conn.query('SELECT COUNT(*) AS total FROM apex_wallet_requests r WHERE '+w.sql,w.params);
+  const [rows]=await conn.query('SELECT r.user_id,r.request_key,r.kind,r.status,r.payload,r.result,r.created_at,r.updated_at FROM apex_wallet_requests r WHERE '+w.sql+' ORDER BY r.created_at DESC,r.request_key DESC LIMIT ? OFFSET ?',[...w.params,f.limit,f.offset]);
+  await conn.commit();res.json({ok:true,operations:rows.map(walletReportRow),total:Number(counts[0]?.total||0),limit:f.limit,offset:f.offset});
+ }catch(e){if(conn)try{await conn.rollback();}catch(_){}walletReportError(res,e);}finally{conn?.release();}
+});
+app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportReady,async(req,res)=>{
+ let conn;try{const f=walletReportFilters(req.query,true),w=walletReportWhere(f,{committed:true});conn=await pool.getConnection();await conn.beginTransaction();
+  const [counts]=await conn.query('SELECT COUNT(*) AS total FROM apex_wallet_requests r WHERE '+w.sql,w.params);
+  // Only actually committed fee ledger entries count. Pending OTP requests do not earn fees.
+  const [summary]=await conn.query("SELECT l.currency,r.kind,CAST(-SUM(l.amount) AS DECIMAL(30,8)) AS amount,COUNT(DISTINCT r.user_id,r.request_key) AS operations FROM wx_ledger l JOIN apex_wallet_requests r ON r.user_id=l.user_id AND r.request_key=l.ref WHERE l.kind='wallet_fee' AND "+w.sql+' GROUP BY l.currency,r.kind ORDER BY l.currency,r.kind',w.params);
+  const [rows]=await conn.query('SELECT r.user_id,r.request_key,r.kind,r.status,r.payload,r.result,r.created_at,r.updated_at FROM apex_wallet_requests r WHERE '+w.sql+' ORDER BY r.created_at DESC,r.request_key DESC LIMIT ? OFFSET ?',[...w.params,f.limit,f.offset]);
+  const [balances]=await conn.query('SELECT currency,CAST(amount AS CHAR) AS amount,updated_at FROM apex_wallet_fee_totals ORDER BY currency');
+  await conn.commit();res.json({ok:true,feePct:0.5,summary:summary.map(r=>({currency:r.currency,kind:r.kind,amount:String(r.amount),operations:Number(r.operations)})),fees:balances.map(r=>({currency:r.currency,amount:String(r.amount),updatedAt:Number(r.updated_at)})),operations:rows.map(walletReportRow),total:Number(counts[0]?.total||0),limit:f.limit,offset:f.offset,timeZone:'UTC'});
+ }catch(e){if(conn)try{await conn.rollback();}catch(_){}walletReportError(res,e);}finally{conn?.release();}
+});
+/* WALLET_REPORTING_END */
+
 /* WALLET_FINANCIAL_INTEGRATION_END */
 
 app.get('/api/convert/quote',requireUser,walletFinancialReady,async(req,res)=>{
