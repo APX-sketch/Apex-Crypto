@@ -13,7 +13,7 @@ import rateLimit from 'express-rate-limit';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { createHmac, createHash, createSign, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
+import { createHmac, createHash, createSign, randomBytes, randomInt, timingSafeEqual, scryptSync } from 'node:crypto';
 import zlib from 'node:zlib';
 
 import { PriceCache } from './lib/priceCache.js';
@@ -231,7 +231,7 @@ async function restoreDataFromDb() {
       const curIsEmpty = (!cur || cur.trim() === '');
       const dbWouldWipe = _snapshotWouldWipe(cur, incoming); // incoming أفقر من الملف → لا تستعد
       const fileIsPoorer = _snapshotWouldWipe(incoming, cur); // الملف أفقر من القاعدة → استعد
-      const shouldRestore = incoming && !dbWouldWipe && (curIsEmpty || fileIsPoorer);
+      const shouldRestore = incoming && (r.k==='apex-data.json' || (!dbWouldWipe && (curIsEmpty || fileIsPoorer)));
       if (shouldRestore) {
         try {
           writeFileSync(p, incoming); restored++;
@@ -242,7 +242,7 @@ async function restoreDataFromDb() {
     }
     console.log('[persist] استُعيد من قاعدة البيانات:', restored, 'ملف');
   } catch (e) {
-    console.warn('[persist] تعذّرت الاستعادة (متابعة بالملفات المحلية):', e.message);
+    throw new Error('wallet_database_restore_failed: '+e.message);
   } finally {
     if (conn) { try { await conn.end(); } catch (e) {} }
   }
@@ -252,6 +252,7 @@ await restoreDataFromDb();
 
 const store = new Store(join(__dirname, 'data', 'apex-data.json'));
 let futuresService = null;
+const _walletLedgerWrites=new Set();
 async function persistPlatformSnapshot(){
   const save=async()=>{if(futuresService?.failed)throw Error('futures_reconciliation_required');const c=JSON.stringify(store.db);await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',c,Date.now()]);_lastSnapshotHash['apex-data.json']=_persistHash(c);};
   return futuresService?futuresService.snapshotWrite(save):save();
@@ -419,7 +420,8 @@ function queueWalletMirror(userId) {
   _walletTimer = setTimeout(flushWalletMirror, 400);
   if (_walletTimer && typeof _walletTimer.unref === 'function') _walletTimer.unref();
 }
-async function flushWalletMirror() {
+async function flushWalletMirror(){return futuresService?futuresService.snapshotWrite(flushWalletMirrorUnlocked):flushWalletMirrorUnlocked();}
+async function flushWalletMirrorUnlocked() {
   if (_walletTimer) { clearTimeout(_walletTimer); _walletTimer = null; }
   const ids = Array.from(_walletDirty);
   _walletDirty.clear();
@@ -464,7 +466,7 @@ async function flushWalletMirror() {
             const a = Number(after[cur]) || 0;
             const d = a - b;
             if (Math.abs(d) > 1e-10) {
-              ledger.record(String(args[0]), cur, d, ledgerKind(d, m), null, null).catch(function () {});
+              const pending=ledger.record(String(args[0]),cur,d,ledgerKind(d,m),null,null);_walletLedgerWrites.add(pending);pending.finally(()=>_walletLedgerWrites.delete(pending)).catch(()=>{});
             }
           }
         } catch (e) {}
@@ -808,16 +810,12 @@ async function syncBalancesFromLedger(reason) {
   }
 }
 
+let _walletBootReady=Promise.resolve();
 // تسلسل الإقلاع: مزامنة الدفتر ← استعد من الحفظ ← سجّل فحص 'boot' ← حدّث الحفظ
 // جداول OTP/القفل تُنشأ عند الإقلاع (idempotent) حتى لا يعتمد الدخول على يد.
 if (!PERSIST_RO) {
   ensureOtpSchema(pool).catch(function () {});
-  syncBalancesFromLedger('boot')
-    .then(function () { return autoRecoverFromSafeguard(); })
-    .then(function () { return syncBalancesFromLedger('post-recover'); })
-    .then(function () { return recordBalanceCheck('boot'); })
-    .then(function () { return updateSafeguard(); })
-    .catch(function (e) { console.warn('[boot] تعذّر تسلسل الإقلاع:', e && e.message); });
+  _walletBootReady=recordBalanceCheck('boot').then(()=>updateSafeguard()).catch(e=>console.warn('[boot-check]',e.message));
 }
 
 // ============================================================
@@ -4217,70 +4215,158 @@ function convertUsdPrice(sym) {
 function convertFail(res, status, error) { return res.status(status).json({ ok: false, error }); }
 
 // سعر التحويل اللحظي (يستخدمه زر «تحويل» كتقدير مبدئي قبل التأكيد)
-app.get('/api/convert/quote', async (req, res) => {
-  const from = String(req.query.from || '').toUpperCase();
-  const to = String(req.query.to || '').toUpperCase();
-  if (!CONVERT_SYM.test(from) || !CONVERT_SYM.test(to) || from === to) return convertFail(res, 400, 'bad_pair');
-  try { await requireFreshMarketSymbols([from+'USDT',to+'USDT']); } catch (_) { return convertFail(res,503,'price_unavailable'); }
-  const pf = convertUsdPrice(from), pt = convertUsdPrice(to);
-  if (!pf || !pt) return convertFail(res, 503, 'price_unavailable');
-  const amount = Number(req.query.amount);
-  const amt = (isFinite(amount) && amount > 0) ? amount : 0;
-  const net = amt * (1 - CONVERT_FEE_PCT / 100);
-  return res.json({
-    ok: true, from, to, amount: amt,
-    receive: +(net * pf / pt).toFixed(8),
-    rate: +(pf / pt).toFixed(12),
-    priceFrom: pf, priceTo: pt,      // سعر كل عملة بالدولار (يستخدمه المتصفّح للعملات النادرة)
-    feePct: CONVERT_FEE_PCT,
-  });
+/* WALLET_FINANCIAL_CORE_START: fixed-point, transactional wallet operations */
+const WALLET_SCALE=100000000n;
+function walletUnits(value){
+ if(typeof value!=='string'&&typeof value!=='number')throw Error('invalid_amount');
+ let s=String(value);if(typeof value==='number'){if(!Number.isFinite(value)||value<0||value>1e12)throw Error('invalid_amount');s=value.toFixed(8);}
+ if(!/^\d{1,13}(\.\d{1,8})?$/.test(s))throw Error('invalid_amount');const [a,b='']=s.split('.');return BigInt(a)*WALLET_SCALE+BigInt(b.padEnd(8,'0'));
+}
+function walletDecimal(n){return `${n/WALLET_SCALE}.${(n%WALLET_SCALE).toString().padStart(8,'0')}`;}
+const walletNumber=n=>Number(walletDecimal(n));
+const walletFee=n=>(n+199n)/200n;
+const walletNetworks={BTC:['bitcoin'],ETH:['ethereum'],USDT:['ethereum','tron'],USDC:['ethereum','solana'],PEPE:['ethereum'],SHIB:['ethereum'],BNB:['bsc'],SOL:['solana'],TRX:['tron'],DOT:['polkadot'],ADA:['cardano'],DOGE:['dogecoin'],LTC:['litecoin']};
+class WalletFinancialService{
+ constructor({pool,store,quote,sendOtp,secret,queue,waitLegacy,onCommit,onFailure,now=()=>Date.now(),randomCode=()=>String(randomInt(0,1000000)).padStart(6,'0')}){Object.assign(this,{pool,store,quote,sendOtp,secret,queue,waitLegacy,onCommit,onFailure,now,randomCode});this.failed=false;}
+ async init(){
+  const tables=[
+   'CREATE TABLE IF NOT EXISTS apex_wallet_requests (user_id VARCHAR(64) NOT NULL,request_key VARCHAR(80) NOT NULL,request_hash CHAR(64) NOT NULL,kind VARCHAR(20) NOT NULL,status VARCHAR(24) NOT NULL,payload LONGTEXT NOT NULL,result LONGTEXT NULL,created_at BIGINT NOT NULL,updated_at BIGINT NOT NULL,PRIMARY KEY(user_id,request_key),INDEX wallet_requests_created(user_id,created_at)) ENGINE=InnoDB',
+   'CREATE TABLE IF NOT EXISTS apex_wallet_otps (user_id VARCHAR(64) NOT NULL,request_key VARCHAR(80) NOT NULL,code_hash CHAR(64) NOT NULL,expires_at BIGINT NOT NULL,attempts INT NOT NULL DEFAULT 0,sent_at BIGINT NOT NULL,PRIMARY KEY(user_id,request_key)) ENGINE=InnoDB',
+   'CREATE TABLE IF NOT EXISTS apex_wallet_fee_totals (currency VARCHAR(16) PRIMARY KEY,amount DECIMAL(30,8) NOT NULL DEFAULT 0,updated_at BIGINT NOT NULL) ENGINE=InnoDB',
+   'CREATE TABLE IF NOT EXISTS wx_ledger (id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id VARCHAR(64) NOT NULL,currency VARCHAR(16) NOT NULL,amount DECIMAL(30,10) NOT NULL,kind VARCHAR(32) NOT NULL,ref VARCHAR(191) NULL,note VARCHAR(255) NULL,created_at BIGINT NOT NULL,INDEX idx_user(user_id),INDEX idx_created(created_at)) ENGINE=InnoDB',
+   'CREATE TABLE IF NOT EXISTS wx_balances (user_id VARCHAR(64) NOT NULL,currency VARCHAR(16) NOT NULL,balance DECIMAL(30,10) NOT NULL DEFAULT 0,updated_at BIGINT NULL,PRIMARY KEY(user_id,currency)) ENGINE=InnoDB'
+  ];for(const sql of tables)await this.pool.query(sql);
+ }
+ checkKey(key){if(typeof key!=='string'||!/^[-a-zA-Z0-9]{20,80}$/.test(key))throw Error('idempotency_key_required');}
+ normalize(b,kind){
+  this.checkKey(b.requestKey);const coin=String(kind==='convert'?b.from:b.currency||'');if(!/^[A-Z0-9]{2,12}$/.test(coin)||['APX','__proto__'].includes(coin))throw Error('unsupported_currency');
+  const gross=walletUnits(b.amount);if(gross<=0n||gross>1000000000000n*WALLET_SCALE)throw Error('invalid_amount');const fee=walletFee(gross);if(fee>=gross)throw Error('amount_too_small');
+  const out={kind,currency:coin,amount:walletDecimal(gross),requestKey:b.requestKey};
+  if(kind==='convert'){const to=String(b.to||'');if(!/^[A-Z0-9]{2,12}$/.test(to)||to===coin||to==='APX')throw Error('bad_pair');out.to=to;}
+  else{out.address=String(b.address||'').trim();out.network=String(b.network||'');out.memo=String(b.memo||'').trim();if(out.address.length<6||out.address.length>120||out.memo.length>80||/[\x00-\x1f]/.test(out.address+out.memo))throw Error('bad_address');if(out.network!=='internal'&&!(walletNetworks[coin]||[]).includes(out.network))throw Error('unsupported_network');this.validateAddress(out);}
+  return out;
+ }
+ validateAddress(b){const a=b.address,n=b.network;let valid=false;
+  if(n==='internal')valid=/^APX[a-f0-9]{32}$/i.test(a);
+  else if(n==='ethereum'||n==='bsc')valid=/^0x[a-fA-F0-9]{40}$/.test(a);
+  else if(n==='tron')valid=/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(a);
+  else if(n==='bitcoin')valid=/^(bc1[ac-hj-np-z02-9]{25,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(a);
+  else if(n==='solana')valid=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a);
+  else if(n==='polkadot')valid=/^[1-9A-HJ-NP-Za-km-z]{47,48}$/.test(a);
+  else if(n==='cardano')valid=/^addr1[ac-hj-np-z02-9]{50,110}$/.test(a);
+  else if(n==='dogecoin')valid=/^D[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
+  else if(n==='litecoin')valid=/^(ltc1[ac-hj-np-z02-9]{25,87}|[LM3][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(a);
+  if(!valid)throw Error('bad_address');
+ }
+ hash(b){return createHash('sha256').update(JSON.stringify(b)).digest('hex');}
+ otpHash(id,key,code){return createHmac('sha256',this.secret).update(`${id}|${key}|${code}`).digest('hex');}
+ async get(id,key){this.checkKey(key);const [rows]=await this.pool.query('SELECT request_hash,kind,status,payload,result FROM apex_wallet_requests WHERE user_id=? AND request_key=?',[String(id),key]);if(!rows.length)return {ok:true,status:'not_found'};const r=rows[0];return {ok:true,requestKey:key,status:r.status,kind:r.kind,operation:JSON.parse(r.payload),...(r.result?{result:JSON.parse(r.result)}:{})};}
+ async history(id){const [rows]=await this.pool.query('SELECT request_key,kind,status,payload,result,created_at FROM apex_wallet_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 30',[String(id)]);return rows.map(r=>({requestKey:r.request_key,kind:r.kind,status:r.status,createdAt:r.created_at,operation:JSON.parse(r.payload),result:r.result?JSON.parse(r.result):null}));}
+ async preview(from,to,value){if(!/^[A-Z0-9]{2,12}$/.test(from)||! /^[A-Z0-9]{2,12}$/.test(to)||from===to||from==='APX'||to==='APX')throw Error('bad_pair');const gross=walletUnits(value),fee=walletFee(gross);if(gross<=fee)throw Error('amount_too_small');const {fromPrice,toPrice}=await this.quote(from,to),pf=walletUnits(fromPrice),pt=walletUnits(toPrice);if(pf<=0n||pt<=0n)throw Error('price_unavailable');const receive=(gross-fee)*pf/pt;if(receive<=0n)throw Error('amount_too_small');return {ok:true,from,to,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:from,feePct:0.5,netAmount:walletNumber(gross-fee),receive:walletNumber(receive),receiveDecimal:walletDecimal(receive),priceFrom:walletNumber(pf),priceTo:walletNumber(pt)};}
+ async prepareWithdrawal(user,b){const body=this.normalize(b,'withdraw'),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
+  if(this.failed)throw Error('wallet_reconciliation_required');let conn;try{
+   conn=await this.pool.getConnection();await conn.beginTransaction();
+   const [requests]=await conn.query('SELECT request_hash,status,result FROM apex_wallet_requests WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);if(requests.length&&requests[0].request_hash!==hash)throw Error('idempotency_conflict');if(requests[0]?.status==='committed'){await conn.rollback();return {ok:true,alreadyCompleted:true,result:JSON.parse(requests[0].result)};}
+   const [active]=await conn.query('SELECT sent_at FROM apex_wallet_otps WHERE user_id=? ORDER BY sent_at DESC LIMIT 1 FOR UPDATE',[id]);if(active.length&&this.now()-Number(active[0].sent_at)<60000)throw Error('otp_cooldown');
+   const source=this.store.findUserById(id);const gross=walletUnits(body.amount);if(!source||gross>walletUnits(Number(source.balances?.[body.currency]||0)))throw Error('insufficient_balance');
+   const code=this.randomCode();await conn.query('INSERT INTO apex_wallet_requests (user_id,request_key,request_hash,kind,status,payload,result,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE updated_at=VALUES(updated_at)',[id,body.requestKey,hash,'withdraw','prepared',JSON.stringify(body),null,this.now(),this.now()]);
+   await conn.query('DELETE FROM apex_wallet_otps WHERE user_id=?',[id]);await conn.query('INSERT INTO apex_wallet_otps (user_id,request_key,code_hash,expires_at,attempts,sent_at) VALUES (?,?,?,?,?,?)',[id,body.requestKey,this.otpHash(id,body.requestKey,code),this.now()+300000,0,this.now()]);await conn.commit();
+   try{const sent=await this.sendOtp({to:user.email,code,amount:walletNumber(gross),currency:body.currency});if(sent===false)throw Error('mail_unavailable');}catch(_){await this.pool.query('DELETE FROM apex_wallet_otps WHERE user_id=? AND request_key=?',[id,body.requestKey]);throw Error('mail_unavailable');}
+   return {ok:true,sent:true,requestKey:body.requestKey,expiresInSec:300,feePct:0.5,fee:walletNumber(walletFee(gross)),netAmount:walletNumber(gross-walletFee(gross))};
+  }catch(e){if(conn)try{await conn.rollback();}catch(_){}throw e;}finally{conn?.release();}
+ });}
+ async execute(user,b,kind,lockedFor){const body=this.normalize(b,kind),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
+  if(this.failed)throw Error('wallet_reconciliation_required');await this.waitLegacy();let conn,commitAttempted=false,committed=false;
+  try{conn=await this.pool.getConnection();await conn.beginTransaction();
+   const [requests]=await conn.query('SELECT request_hash,status,result FROM apex_wallet_requests WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);if(requests.length&&requests[0].request_hash!==hash)throw Error('idempotency_conflict');if(requests[0]?.status==='committed'){await conn.rollback();return {...JSON.parse(requests[0].result),replayed:true};}
+   const [identity]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[id]);if(!identity.length||identity[0].status==='banned'||Number(identity[0].frozen))throw Error('account_restricted');if(identity[0].status!=='approved')throw Error('account_not_approved');
+   if(kind==='withdraw'){
+    const [rows]=await conn.query('SELECT code_hash,expires_at,attempts FROM apex_wallet_otps WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);const o=rows[0];if(!o||this.now()>Number(o.expires_at))throw Error('otp_expired');if(Number(o.attempts)>=5)throw Error('otp_attempts_exceeded');
+    const otp=String(b.otp||'');const actual=this.otpHash(id,body.requestKey,otp);if(!/^\d{6}$/.test(otp)||!timingSafeEqual(Buffer.from(actual),Buffer.from(o.code_hash))){await conn.query('UPDATE apex_wallet_otps SET attempts=attempts+1 WHERE user_id=? AND request_key=?',[id,body.requestKey]);await conn.commit();throw Error('otp_invalid');}
+   }
+   // Shared platform snapshot is locked and committed with all financial rows.
+   const [snap]=await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE',['apex-data.json']);if(!snap.length)throw Error('wallet_snapshot_missing');
+   const data=JSON.parse(String(snap[0].v));const financial=x=>JSON.stringify((x.users||[]).map(u=>[String(u.id),u.balances||{},u.transactions||[]]));if(financial(data)!==financial(this.store.db))throw Error('wallet_reconciliation_required');const u=data.users.find(x=>String(x.id)===id);if(!u)throw Error('account_not_found');const sourceBalance=walletUnits(Number(u.balances?.[body.currency]||0));const gross=walletUnits(body.amount),fee=walletFee(gross),net=gross-fee;const locked=walletUnits(Number(lockedFor(id,body.currency)||0));if(sourceBalance<gross+locked)throw Error('insufficient_balance');
+   let receive=net,recipient=null,quote=null;
+   if(kind==='convert'){quote=await this.preview(body.currency,body.to,body.amount);receive=walletUnits(quote.receiveDecimal);}
+   else if(body.network==='internal'){recipient=data.users.find(x=>x.depositAddress===body.address);if(!recipient||String(recipient.id)===id)throw Error('invalid_recipient');const [ri]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[String(recipient.id)]);if(!ri.length||ri[0].status==='banned'||Number(ri[0].frozen))throw Error('recipient_restricted');}
+   const changes=new Map();const remember=(account,currency,before,after)=>changes.set(String(account.id)+'|'+currency,{account,currency,before,after});
+   u.balances={...(u.balances||{}),[body.currency]:walletNumber(sourceBalance-gross)};remember(u,body.currency,sourceBalance,sourceBalance-gross);
+   if(kind==='convert'){const old=walletUnits(Number(u.balances[body.to]||0));u.balances[body.to]=walletNumber(old+receive);remember(u,body.to,old,old+receive);}
+   else if(recipient){const old=walletUnits(Number(recipient.balances?.[body.currency]||0));recipient.balances={...(recipient.balances||{}),[body.currency]:walletNumber(old+net)};remember(recipient,body.currency,old,old+net);}
+   const at=this.now(),ref=body.requestKey,result={ok:true,requestKey:ref,kind,currency:body.currency,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:body.currency,feePct:0.5,netAmount:walletNumber(net),receive:walletNumber(receive),status:kind==='withdraw'&&!recipient?'pending_external':'completed',delivered:!!recipient,balances:u.balances,...(kind==='convert'?{from:body.currency,to:body.to}:{}),...(kind==='withdraw'?{network:body.network,address:body.address,memo:body.memo}:{})};
+   // Seed ledger discrepancy from the already-established platform balance, never from a richer source.
+   for(const change of changes.values()){
+    const uid=String(change.account.id),cur=change.currency;const [sums]=await conn.query('SELECT COALESCE(SUM(amount),0) AS balance FROM wx_ledger WHERE user_id=? AND currency=?',[uid,cur]);const existing=walletUnitsSigned(String(sums[0]?.balance||'0'));const adjustment=change.before-existing;if(adjustment!==0n)await this.writeLedger(conn,uid,cur,adjustment,'wallet_baseline',ref,'توحيد رصيد المحفظة الحالي',at);
+    await conn.query('INSERT INTO wx_balances (user_id,currency,balance,updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE balance=VALUES(balance),updated_at=VALUES(updated_at)',[uid,cur,walletDecimal(change.after),at]);
+    await conn.query('INSERT INTO wallets (user_id,currency,balance,locked_balance,updated_at) VALUES (?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE balance=VALUES(balance),locked_balance=VALUES(locked_balance),updated_at=NOW()',[change.account.uid||uid,cur,walletDecimal(change.after),String(lockedFor(uid,cur)||0)]);
+   }
+   await this.writeLedger(conn,id,body.currency,-net,kind==='convert'?'conv':'wd',ref,kind==='convert'?'تحويل عملات':'طلب سحب',at);await this.writeLedger(conn,id,body.currency,-fee,'wallet_fee',ref,'رسوم '+(kind==='convert'?'التحويل':'السحب')+' 0.5%',at);
+   if(kind==='convert')await this.writeLedger(conn,id,body.to,receive,'conv',ref,'استلام التحويل',at);else if(recipient)await this.writeLedger(conn,String(recipient.id),body.currency,net,'dep',ref,'تحويل وارد',at);
+   await conn.query('INSERT INTO apex_wallet_fee_totals (currency,amount,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE amount=amount+VALUES(amount),updated_at=VALUES(updated_at)',[body.currency,walletDecimal(fee),at]);
+   const tx={id:ref,type:kind,amount:walletNumber(kind==='convert'?receive:net),currency:kind==='convert'?body.to:body.currency,at,status:result.status,requestKey:ref,fee:walletNumber(fee),feeCurrency:body.currency,grossAmount:walletNumber(gross),netAmount:walletNumber(net),note:kind==='convert'?`تحويل ${walletDecimal(gross)} ${body.currency} إلى ${walletDecimal(receive)} ${body.to}`:`سحب ${walletDecimal(net)} ${body.currency}`,address:body.address||'',network:body.network||''};
+   u.transactions=Array.isArray(u.transactions)?u.transactions:[];u.transactions.push(tx,{id:ref+'-fee',type:'wallet_fee',amount:-walletNumber(fee),currency:body.currency,at,status:'completed',requestKey:ref,note:'رسوم 0.5%'});
+   if(recipient){recipient.transactions=Array.isArray(recipient.transactions)?recipient.transactions:[];recipient.transactions.push({id:ref+'-in',type:'deposit',amount:walletNumber(net),currency:body.currency,at,status:'completed',requestKey:ref,note:'تحويل وارد'});}
+   await conn.query('INSERT INTO apex_wallet_requests (user_id,request_key,request_hash,kind,status,payload,result,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),result=VALUES(result),updated_at=VALUES(updated_at)',[id,ref,hash,kind,'committed',JSON.stringify(body),JSON.stringify(result),at,at]);
+   if(kind==='withdraw')await conn.query('DELETE FROM apex_wallet_otps WHERE user_id=? AND request_key=?',[id,ref]);
+   await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',JSON.stringify(data),at]);
+   commitAttempted=true;await conn.commit();committed=true;this.mirror(data);return result;
+  }catch(e){if(conn&&!committed)try{await conn.rollback();}catch(_){}
+   if(commitAttempted&&!committed){try{const saved=await this.get(id,body.requestKey);if(saved.status==='committed'){const [rows]=await this.pool.query('SELECT v FROM kv_store WHERE k=?',['apex-data.json']);if(!rows.length)throw Error('wallet_reconciliation_required');this.mirror(JSON.parse(rows[0].v));return {...saved.result,replayed:true};}}catch(_){this.failed=true;this.onFailure();}throw Error('operation_uncertain');}
+   throw e;
+  }finally{conn?.release();}
+ });}
+ mirror(data){for(const saved of data.users){const u=this.store.findUserById(String(saved.id));if(u){u.balances=saved.balances;u.transactions=saved.transactions;}}
+  _lastSnapshotHash['apex-data.json']=_persistHash(JSON.stringify(data));try{this.store._save();}catch(_){}this.onCommit();
+ }
+ async writeLedger(conn,id,currency,units,kind,ref,note,at){const value=units<0n?'-'+walletDecimal(-units):walletDecimal(units);await conn.query('INSERT INTO wx_ledger (user_id,currency,amount,kind,ref,note,created_at) VALUES (?,?,?,?,?,?,?)',[id,currency,value,kind,ref,note,at]);}
+}
+function walletUnitsSigned(value){const s=String(value);return s.startsWith('-')?-walletUnits(s.slice(1).replace(/(\.\d{8})\d*$/,'$1')):walletUnits(s.replace(/(\.\d{8})\d*$/,'$1'));}
+/* WALLET_FINANCIAL_CORE_END */
+
+/* WALLET_FINANCIAL_INTEGRATION_START */
+let walletFinancialService;
+async function walletFinancialQueue(fn){
+ if(PERSIST_RO||futuresService?.failed)throw Error('wallet_reconciliation_required');
+ if(!futuresService)throw Error('wallet_storage_unavailable');
+ return futuresService.snapshotWrite(async()=>{
+  if(futuresService.failed||walletFinancialService?.failed)throw Error('wallet_reconciliation_required');
+  futuresService.locked=true;
+  try{return await fn();}finally{futuresService.locked=!!futuresService.failed||!!walletFinancialService?.failed;}
+ });
+}
+async function walletFinancialPrices(from,to){await requireFreshMarketSymbols([from+'USDT',to+'USDT']);const pf=convertUsdPrice(from),pt=convertUsdPrice(to);if(!(pf>0&&pt>0))throw Error('price_unavailable');return {fromPrice:pf,toPrice:pt};}
+walletFinancialService=new WalletFinancialService({pool,store,quote:walletFinancialPrices,sendOtp:async data=>{if(!mailReallyConfigured())throw Error('mail_unavailable');return sendOtp({...data,purpose:'withdraw'});},secret:SESSION_SECRET,queue:walletFinancialQueue,
+ waitLegacy:async()=>{while(_walletLedgerWrites.size)await Promise.allSettled([..._walletLedgerWrites]);},
+ onCommit:()=>{try{walletSummaryCache.clear();}catch(_){}},
+ onFailure:()=>{futuresService.failed=true;futuresService.locked=true;},
 });
+walletFinancialService.initReady=(async()=>{await _walletBootReady;if(!await ledger.ensure())throw Error('wallet_storage_unavailable');if(!await ensureWalletsUnique())throw Error('wallet_storage_unavailable');await walletFinancialService.init();})();
+walletFinancialService.initReady.catch(e=>{walletFinancialService.failed=true;console.error('[wallet-financial-init]',e.message);});
+const walletFinancialLimiter=rateLimit({windowMs:60000,max:20,standardHeaders:true,legacyHeaders:false,message:{ok:false,error:'too_many_requests'}});
+async function walletFinancialReady(req,res,next){res.setHeader('Cache-Control','no-store');try{await walletFinancialService.initReady;if(walletFinancialService.failed||PERSIST_RO)throw Error('wallet_storage_unavailable');next();}catch(_){res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}}
+function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
+app.get('/api/wallet/operation',requireUser,walletFinancialReady,async(req,res)=>{try{res.json(await walletFinancialService.get(req.user.id,String(req.query.key||'')));}catch(e){walletFinancialError(res,e);}});
+app.get('/api/wallet/operations',requireUser,walletFinancialReady,async(req,res)=>{try{res.json({ok:true,operations:await walletFinancialService.history(req.user.id)});}catch(e){walletFinancialError(res,e);}});
+app.get('/api/wallet/fee-policy',requireUser,(req,res)=>{res.setHeader('Cache-Control','private,max-age=300');res.json({ok:true,convertPct:0.5,withdrawPct:0.5,deductedFromAmount:true,networks:walletNetworks});});
+app.get('/api/wallet/coin-chart',strictLimiter,requireUser,async(req,res)=>{
+ const coin=String(req.query.coin||'').toUpperCase(),range=String(req.query.range||'1d');
+ if(!/^[A-Z0-9]{2,12}$/.test(coin)||!['1d','1w','1m'].includes(range))return res.status(400).json({ok:false,error:'bad_request'});
+ try{const interval=range==='1d'?'15m':range==='1w'?'1h':'4h',limit=range==='1d'?96:range==='1w'?168:180;let bars;
+  if(coin==='APX')bars=apx.klines(interval,limit);
+  else if(['USDT','USDC','FDUSD','DAI'].includes(coin)){const now=Date.now(),step=range==='1d'?900000:range==='1w'?3600000:14400000;bars=Array.from({length:limit},(_,i)=>[now-(limit-1-i)*step,1,1,1,1]);}
+  else bars=await bproxy.get('/api/v3/klines',{symbol:coin+'USDT',interval,limit},60000);
+  const points=(bars||[]).filter(r=>Array.isArray(r)&&Number(r[0])>0&&Number(r[4])>0).map(r=>({time:Number(r[0]),price:Number(r[4])}));if(points.length<2)throw Error('price_unavailable');res.setHeader('Cache-Control','private,max-age=30');res.json({ok:true,coin,range,points});
+ }catch(_){res.status(503).json({ok:false,error:'price_unavailable'});}
+});
+app.get('/api/admin/wallet-fees',requireAdmin,walletFinancialReady,async(req,res)=>{try{const [rows]=await pool.query('SELECT currency,amount,updated_at FROM apex_wallet_fee_totals');res.json({ok:true,fees:rows});}catch(e){walletFinancialError(res,e);}});
+/* WALLET_FINANCIAL_INTEGRATION_END */
 
-app.post('/api/convert', strictLimiter, requireUser, async (req, res) => {
-  const body = req.body || {};
-  const from = String(body.from || '').toUpperCase();
-  const to = String(body.to || '').toUpperCase();
-  const amount = Number(body.amount);
-  if (!CONVERT_SYM.test(from) || !CONVERT_SYM.test(to)) return convertFail(res, 400, 'bad_pair');
-  if (from === to) return convertFail(res, 400, 'same_currency');
-  if (!isFinite(amount) || amount <= 0 || amount > CONVERT_MAX) return convertFail(res, 400, 'bad_amount');
-  // الحساب المجمّد لا يحرّك أي رصيد (نفس قاعدة الإيداع/السحب/التحويل)
-  if (req.user && req.user.frozen) return convertFail(res, 403, 'frozen');
-
-  try { await requireFreshMarketSymbols([from+'USDT',to+'USDT']); } catch (_) { return convertFail(res,503,'price_unavailable'); }
-  const pf = convertUsdPrice(from), pt = convertUsdPrice(to);
-  if (!pf || !pt) return convertFail(res, 503, 'price_unavailable');
-
-  const net = amount * (1 - CONVERT_FEE_PCT / 100);
-  const receive = +(net * pf / pt).toFixed(8);
-  if (!(receive > 0)) return convertFail(res, 400, 'amount_too_small');
-
-  // نداء واحد ذرّي: خصم المصدر وإضافة الهدف معاً (يرفض أي رصيد سالب)
-  const u = store.applyDeltas(req.user.id, { [from]: -amount, [to]: receive });
-  if (!u) {
-    try { logSecurity(req, { kind: 'convert_insufficient', severity: 'warning', detail: 'محاولة تحويل عملة تتجاوز الرصيد (رُفضت)', meta: { from, to, amount } }); } catch (e) {}
-    return convertFail(res, 400, 'insufficient_balance');
-  }
-
-  const rate = pf / pt;
-  try {
-    store.addTransaction(req.user.id, {
-      type: 'convert', amount: receive, currency: to, status: 'done',
-      note: 'تحويل ' + amount + ' ' + from + ' ← ' + receive + ' ' + to + ' بسعر 1 ' + from + ' = ' + (+rate.toPrecision(8)) + ' ' + to,
-    });
-  } catch (e) {}
-  try {
-    store.addNotification(req.user.id, {
-      title: 'تحويل عملة', kind: 'money',
-      body: 'تم تحويل ' + amount + ' ' + from + ' إلى ' + receive + ' ' + to + '.',
-    });
-  } catch (e) {}
-
-  return res.json({
-    ok: true, from, to, amount,
-    receive, rate: +rate.toFixed(12), feePct: CONVERT_FEE_PCT,
-    balances: u.balances || {},
-  });
+app.get('/api/convert/quote',requireUser,walletFinancialReady,async(req,res)=>{
+ try{res.json(await walletFinancialService.preview(String(req.query.from||''),String(req.query.to||''),String(req.query.amount||'')));}catch(e){walletFinancialError(res,e);}
+});
+app.post('/api/convert',walletFinancialLimiter,requireUser,requireApproved,walletFinancialReady,async(req,res)=>{
+ try{res.json(await walletFinancialService.execute(req.user,req.body||{},'convert',(id,cur)=>Number((lockedBalances(id)||{})[cur])||0));}catch(e){walletFinancialError(res,e);}
 });
 
 // ---- سجل حركة المحفظة (كل ما يلمس الرصيد) ----
@@ -4365,57 +4451,7 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
 // amount, so a tampered request can't mint balance out of thin air. This swap
 // stays inside ONE user's own wallet, so no money crosses between accounts.
 const CONVERT_CUR = /^[A-Z0-9]{2,12}$/;
-app.post('/api/wallet/convert', strictLimiter, requireUser, async (req, res) => {
-  const body = req.body || {};
-  const from = String(body.from || '').toUpperCase();
-  const to = String(body.to || '').toUpperCase();
-  const amt = Number(body.amount);
-  if (!CONVERT_CUR.test(from) || !CONVERT_CUR.test(to)) return res.status(400).json({ error: 'bad_currency' });
-  if (from === to) return res.status(400).json({ error: 'same_currency' });
-  if (!(amt > 0) || !isFinite(amt)) return res.status(400).json({ error: 'bad_amount' });
-
-  try { await requireFreshMarketSymbols([from+'USDT',to+'USDT']); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
-  // السعر من كاش السيرفر فقط (لا ثقة بأي سعر مُرسَل من المتصفح)
-  const pxFrom = (from === 'USDT') ? 1 : freshPriceOf(from + 'USDT');
-  const pxTo = (to === 'USDT') ? 1 : freshPriceOf(to + 'USDT');
-  if (!pxFrom || !pxTo || !isFinite(pxFrom) || !isFinite(pxTo)) {
-    return res.status(503).json({ error: 'price_unavailable' });
-  }
-  const recv = amt * pxFrom / pxTo;
-  if (!(recv > 0) || !isFinite(recv)) return res.status(400).json({ error: 'bad_amount' });
-
-  // احترم المبالغ المحجوزة لأوامر مفتوحة على العملة المصدر
-  const lockedForFrom = Number((lockedBalances(req.user.id) || {})[from]) || 0;
-  const curFrom = Number((req.user.balances || {})[from]) || 0;
-  if (curFrom - lockedForFrom + 1e-9 < amt) {
-    logSecurity(req, { kind: 'convert_insufficient', severity: 'warning',
-      detail: 'محاولة تحويل عملة تتجاوز الرصيد المتاح (رُفضت)',
-      meta: { from, to, amount: amt, current: curFrom, locked: lockedForFrom } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-
-  // اخصم المصدر ذرّياً (يرفض أي رصيد سالب = لا خلق مال)
-  const debited = store.debitBalance(req.user.id, from, amt);
-  if (!debited) {
-    logSecurity(req, { kind: 'convert_insufficient', severity: 'critical',
-      detail: 'خصم تحويل تجاوز الرصيد (خلق مال — رُفض)', meta: { from, to, amount: amt } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-  // أضف للوجهة؛ وإن فشل أعد المبلغ المخصوم (لا ضياع ولا خلق)
-  const credited = store.applyDeltas(req.user.id, { [to]: recv });
-  if (!credited) {
-    store.applyDeltas(req.user.id, { [from]: amt });
-    return res.status(500).json({ error: 'convert_failed' });
-  }
-  try {
-    store.addTransaction(req.user.id, {
-      type: 'convert', amount: amt, currency: from,
-      counterparty: to, note: 'تحويل ' + from + ' إلى ' + to,
-      meta: { from, to, fromAmount: amt, toAmount: recv, rate: pxFrom / pxTo },
-    });
-  } catch (e) {}
-  res.json({ ok: true, from, to, fromAmount: amt, toAmount: recv, rate: pxFrom / pxTo, balances: credited.balances || {} });
-});
+app.post('/api/wallet/convert',walletFinancialLimiter,requireUser,requireApproved,walletFinancialReady,async(req,res)=>{try{res.json(await walletFinancialService.execute(req.user,req.body||{},'convert',(id,cur)=>Number((lockedBalances(id)||{})[cur])||0));}catch(e){walletFinancialError(res,e);}});
 
 // ---- Internal transfer between Spot and Futures wallets ----
 // Moves one currency between the user's own Spot balance (server-authoritative,
@@ -4424,53 +4460,7 @@ app.post('/api/wallet/convert', strictLimiter, requireUser, async (req, res) => 
 // rejects any below-zero result), then credit the DESTINATION; if the credit
 // fails for any reason we roll the debit back, so no balance is ever created
 // and nothing is lost. Every rejected over-draw is logged to the security log.
-app.post('/api/wallet/transfer-internal', strictLimiter, requireUser, (req, res) => {
-  const body = req.body || {};
-  const from = String(body.from || '').toLowerCase();
-  const to = String(body.to || '').toLowerCase();
-  const cur = String(body.currency || '').toUpperCase();
-  const amt = Number(body.amount);
-  const dirs = new Set(['spot', 'futures']);
-  if (!dirs.has(from) || !dirs.has(to) || from === to) return res.status(400).json({ error: 'bad_direction' });
-  if (!TRANSFER_CUR.test(cur)) return res.status(400).json({ error: 'bad_currency' });
-  if (!(amt > 0) || !isFinite(amt)) return res.status(400).json({ error: 'bad_amount' });
-
-  if (from === 'spot') {
-    // Spot -> Futures: debit spot (rejects over-draw), then credit futures.
-    const u = store.applyDeltas(req.user.id, { [cur]: -amt });
-    if (!u) {
-      logSecurity(req, { kind: 'below_zero_internal', severity: 'critical', detail: 'محاولة تحويل داخلي (فوري ← عقود) يتجاوز الرصيد الفوري (خلق مال — رُفض)', meta: { from, to, currency: cur, amount: amt } });
-      return res.status(400).json({ error: 'insufficient_balance' });
-    }
-    const fb = futuresApply(req.user.id, { [cur]: amt });
-    if (!fb) {
-      // credit failed -> roll the spot debit back so no money is lost
-      store.applyDeltas(req.user.id, { [cur]: amt });
-      return res.status(500).json({ error: 'transfer_failed' });
-    }
-    store.addTransaction(req.user.id, { type: 'transfer_internal', direction: 'spot_to_futures', from: 'spot', to: 'futures', amount: amt, currency: cur, note: 'تحويل من الفوري إلى العقود الآجلة' });
-    try { store.addNotification(req.user.id, { title: 'تحويل داخلي', kind: 'money', body: 'تم تحويل ' + amt + ' ' + cur + ' من المحفظة الفورية إلى محفظة العقود الآجلة.' }); } catch (e) {}
-    try { alertTransfer(req.user.id, { to: req.user.email, kind: 'transfer', amount: amt, currency: cur, counterparty: 'من المحفظة الفورية ← محفظة العقود' }); } catch (e) {}
-    return res.json({ ok: true, balances: u.balances || {}, futures: fb });
-  }
-
-  // Futures -> Spot: debit futures (rejects over-draw), then credit spot.
-  const fb = futuresApply(req.user.id, { [cur]: -amt });
-  if (!fb) {
-    logSecurity(req, { kind: 'below_zero_internal', severity: 'critical', detail: 'محاولة تحويل داخلي (عقود ← فوري) يتجاوز رصيد العقود (خلق مال — رُفض)', meta: { from, to, currency: cur, amount: amt } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-  const u = store.applyDeltas(req.user.id, { [cur]: amt });
-  if (!u) {
-    // credit failed -> roll the futures debit back
-    futuresApply(req.user.id, { [cur]: amt });
-    return res.status(500).json({ error: 'transfer_failed' });
-  }
-  store.addTransaction(req.user.id, { type: 'transfer_internal', direction: 'futures_to_spot', from: 'futures', to: 'spot', amount: amt, currency: cur, note: 'تحويل من العقود الآجلة إلى الفوري' });
-  try { store.addNotification(req.user.id, { title: 'تحويل داخلي', kind: 'money', body: 'تم تحويل ' + amt + ' ' + cur + ' من محفظة العقود الآجلة إلى المحفظة الفورية.' }); } catch (e) {}
-  try { alertTransfer(req.user.id, { to: req.user.email, kind: 'transfer', amount: amt, currency: cur, counterparty: 'من محفظة العقود ← المحفظة الفورية' }); } catch (e) {}
-  return res.json({ ok: true, balances: u.balances || {}, futures: fb });
-});
+app.post('/api/wallet/transfer-internal',strictLimiter,requireUser,(req,res)=>res.status(409).json({ok:false,error:'server_settlement_required'}));
 
 // ---- Transfer to another account by its deposit address ----
 // DEMO model: the sender's client already deducted the amount from its local
@@ -4494,44 +4484,7 @@ function maskedParty(name, addr) {
   const a = String(addr || '').trim();
   return a ? (maskName(name) + ' (' + a + ')') : maskName(name);
 }
-app.post('/api/wallet/transfer', strictLimiter, requireUser, requireApproved, (req, res) => {
-  const { toAddress, amount, currency } = req.body || {};
-  const addr = String(toAddress || '').trim();
-  const cur = String(currency || 'USDT').toUpperCase();
-  const amt = Number(amount);
-  if (!addr) return res.status(400).json({ error: 'bad_address' });
-  if (!TRANSFER_CUR.test(cur)) return res.status(400).json({ error: 'bad_currency' });
-  if (!(amt > 0) || !isFinite(amt)) return res.status(400).json({ error: 'bad_amount' });
-  const recipient = store.getUserByAddress(addr);
-  if (!recipient) return res.status(404).json({ error: 'address_not_found' });
-  if (recipient.id === req.user.id) return res.status(400).json({ error: 'self_transfer' });
-  if (recipient.status === 'banned') return res.status(403).json({ error: 'recipient_banned' });
-  // Deduct from the sender's server-side balance first (source of truth).
-  const sender = store.debitBalance(req.user.id, cur, amt);
-  if (!sender) {
-    logSecurity(req, { kind: 'below_zero_transfer', severity: 'critical', detail: 'محاولة تحويل مبلغ يتجاوز الرصيد (خلق مال — رُفضت)', meta: { currency: cur, amount: amt, toAddress: addr } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-  const dep = store.addDeposit(recipient.id, {
-    amount: amt, currency: cur, kind: 'transfer',
-    from: req.user.depositAddress || '', fromName: req.user.name || '',
-    note: 'تحويل داخلي',
-  });
-  store.addNotification(recipient.id, {
-    title: 'إيداع جديد',
-    body: 'استلمت ' + amt + ' ' + cur + ' من ' + maskName(req.user.name) + '.',
-  });
-  // ---- record the movement on both sides (audit ledger) ----
-  store.addTransaction(req.user.id, {
-    type: 'transfer_out', amount: amt, currency: cur,
-    counterparty: maskedParty(recipient.name, addr), note: 'تحويل صادر',
-  });
-  store.addTransaction(recipient.id, {
-    type: 'transfer_in', amount: amt, currency: cur,
-    counterparty: maskedParty(req.user.name, req.user.depositAddress), note: 'تحويل وارد',
-  });
-  res.json({ ok: true, deposit: dep, recipientName: recipient.name || '', balances: sender.balances || {} });
-});
+app.post('/api/wallet/transfer',strictLimiter,requireUser,(req,res)=>res.status(409).json({ok:false,error:'server_settlement_required'}));
 
 // ---- المفضلة (Favorites) — محفوظة على السيرفر لكل حساب ----
 // الغاية: لو ضفت عملة للنجمة من الجوال تطلع على الكمبيوتر والعكس.
@@ -7937,227 +7890,9 @@ app.get('/api/wallet/database-status',strictLimiter,requireUser,async(req,res)=>
 });
 
 // طلب رمز OTP لتأكيد السحب (يُرسل بالبريد + إشعار داخل التطبيق)
-app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, requireApproved, requireWithdrawalDatabase, async (req, res) => {
-  const body = req.body || {};
-  const amount = Number(body.amount);
-  const currency = String(body.currency || 'USDT').toUpperCase().slice(0, 12);
-  const address = String(body.address || body.toAddress || '').trim().slice(0, 120);
-  if (!/^[A-Z0-9]{2,12}$/.test(currency)) return res.status(400).json({ error: 'bad_currency' });
-  if (!amount || !isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'invalid_amount' });
-
-  // أصدر رمزاً جديداً (6 خانات، صالح 5 دقائق) مرتبطاً بتفاصيل العملية
-  // يرتبط رمز السحب بالهوية والمبلغ والعملة والعنوان، ويُلغي طلب جديد الرمز السابق.
-  const { code, expiresInSec } = withdrawOtps.issue(req.user.id, { amount, currency, address, uid: req.user.id });
-
-  // أرسل الرمز بالبريد (best-effort)
-  try { const sent = await sendOtp({ to: req.user.email, code, amount, currency }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { withdrawOtps.clear(req.user.id); return res.status(503).json({ error: 'mail_unavailable' }); }
-  // في وضع الاختبار فقط (بلا بريد مُعدّ) نضع الرمز داخل إشعار بالتطبيق لتيسير التجربة؛
-  // أمّا عند تفعيل البريد الحقيقي فلا نكشف الرمز داخل التطبيق إطلاقاً (يصل للإيميل فقط).
-  const emailOn = true; // OTP must be delivered out-of-band, never in the wallet notification.
-  try {
-    store.addNotification(req.user.id, {
-      title: 'رمز تأكيد السحب',
-      kind: 'money',
-      body: emailOn
-        ? ('أرسلنا رمز تأكيد سحب ' + amount + ' ' + currency + ' إلى بريدك الإلكتروني (صالح 5 دقائق).')
-        : ('رمز تأكيد سحب ' + amount + ' ' + currency + ' هو: ' + code + ' (صالح 5 دقائق).'),
-    });
-  } catch (e) {}
-
-  // في بيئة العرض/الاختبار دون بريد مُعدّ نعيد devCode لتيسير التجربة.
-  const devMode = false; // Never return an OTP to an unauthenticated/browser client.
-  res.json({ ok: true, sent: true, expiresInSec,
-    email: req.user.email || '', devCode: devMode ? code : undefined });
+app.post('/api/wallet/withdraw/request-otp',walletFinancialLimiter,requireUser,requireApproved,walletFinancialReady,requireWithdrawalDatabase,async(req,res)=>{
+ try{res.json(await walletFinancialService.prepareWithdrawal(req.user,req.body||{}));}catch(e){walletFinancialError(res,e);}
 });
-
-// ---- Withdraw (UNIFIED balance ledger) ----
-// Money safety + unification: spot balances now live in ONE place — the `store`
-// ledger keyed by the MySQL id string (same balance the trading pages spend).
-// Earlier this route checked a SEPARATE MySQL `wallets` row that was always 0
-// for new users, so every withdrawal failed with insufficient_balance even
-// when the user clearly had funds. We now debit the unified ledger atomically
-// (store.debitBalance rejects any below-zero result), respect funds locked by
-// open orders, record a user transaction, mirror the new balance into the
-// MySQL wallets table for the admin liquidity view, and write an ops-log entry.
-app.post('/api/wallet/withdraw', strictLimiter, requireUser, requireApproved, requireWithdrawalDatabase, async (req, res) => {
-  const body = req.body || {};
-  const amount = Number(body.amount);
-  const currency = String(body.currency || 'USDT').toUpperCase().slice(0, 12);
-  const address = String(body.address || body.toAddress || '').trim().slice(0, 120);
-
-  if (!/^[A-Z0-9]{2,12}$/.test(currency)) {
-    return res.status(400).json({ error: 'bad_currency' });
-  }
-  if (!amount || !isFinite(amount) || amount <= 0) {
-    return res.status(400).json({ error: 'invalid_amount' });
-  }
-
-  if (!address) return res.status(400).json({ error: 'address_required' });
-
-  // ---- فحص الرصيد المتاح قبل أي شيء آخر (قبل إحراق رمز OTP) ----
-  // المتاح = الرصيد − المحجوز لأوامر مفتوحة. لو ما يكفي نرفض فوراً
-  // ونعيد الأرقام للواجهة حتى تعرضها للمستخدم بدل رسالة مبهمة.
-  {
-    const _lk = Number((lockedBalances(req.user.id) || {})[currency]) || 0;
-    const _cur = Number((req.user.balances || {})[currency]) || 0;
-    const _avail = _cur - _lk;
-    if (_avail + 1e-9 < amount) {
-      logSecurity(req, { kind: 'withdraw_insufficient_early', severity: 'warning',
-        detail: 'سحب يتجاوز المتاح (رُفض قبل إرسال الرمز)',
-        meta: { currency, amount, current: _cur, locked: _lk, available: _avail } });
-      return res.status(400).json({ error: 'insufficient_balance', currency,
-        balance: _cur, locked: _lk, available: Math.max(0, _avail), requested: amount });
-    }
-  }
-
-  // ---- خطوة OTP: لازم رمز تأكيد صالح قبل تنفيذ السحب ----
-  {
-    const otp = String(body.otp || '').trim();
-    const rec = withdrawOtps.peek(req.user.id);
-    const meta = rec && rec.meta;
-    if (!meta || meta.uid == null || String(meta.uid) !== String(req.user.id) || Number(meta.amount) !== amount || String(meta.currency) !== currency || String(meta.address || '') !== address)
-      return res.status(400).json({ error: 'otp_transaction_mismatch' });
-    const vr = withdrawOtps.verify(req.user.id, otp);
-    if (!vr.ok) return res.status(400).json({ error: vr.error });
-  }
-
-  // هل العنوان يخص حساباً داخلياً حقيقياً؟ لو نعم فالسحب = تحويل يصل للمستلم
-  // (يُخصم من المُرسِل ويُضاف للمستلم مع إشعار لكلا الطرفين). لو لا فهو سحب
-  // إلى عنوان خارجي (يُخصم فقط ويُعلَّم بأنه لم يصل لحساب داخلي).
-  let recipient = null;
-  try { recipient = address ? store.getUserByAddress(address) : null; } catch (e) { recipient = null; }
-  if (recipient && recipient.id === req.user.id) {
-    return res.status(400).json({ error: 'self_transfer' });
-  }
-  if (recipient && recipient.status === 'banned') {
-    return res.status(403).json({ error: 'recipient_banned' });
-  }
-
-  // المتاح = الرصيد الموحّد − المبالغ المحجوزة لأوامر مفتوحة
-  const lockedForCcy = Number((lockedBalances(req.user.id) || {})[currency]) || 0;
-  const current = Number((req.user.balances || {})[currency]) || 0;
-  const spendable = current - lockedForCcy;
-  if (spendable + 1e-9 < amount) {
-    logSecurity(req, { kind: 'withdraw_insufficient', severity: 'warning',
-      detail: 'محاولة سحب تتجاوز الرصيد المتاح (رُفضت)',
-      meta: { currency, amount, current, locked: lockedForCcy } });
-    logOps(req, { category: 'withdraw', kind: 'withdraw_rejected', status: 'rejected',
-      amount, currency, detail: 'رصيد غير كافٍ', meta: { address, current, locked: lockedForCcy } });
-    return res.status(400).json({ error: 'insufficient_balance', currency,
-      balance: current, locked: lockedForCcy, available: Math.max(0, spendable), requested: amount });
-  }
-
-  // اخصم من الدفتر الموحّد ذرّياً (يرفض أي رصيد سالب)
-  const u = store.debitBalance(req.user.id, currency, amount);
-  if (!u) {
-    logSecurity(req, { kind: 'withdraw_insufficient', severity: 'critical',
-      detail: 'خصم سحب تجاوز الرصيد (خلق مال — رُفض)', meta: { currency, amount } });
-    logOps(req, { category: 'withdraw', kind: 'withdraw_rejected', status: 'rejected',
-      amount, currency, detail: 'فشل الخصم الذرّي', meta: { address } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-
-  const delivered = !!recipient;
-  const recipientName = recipient ? (recipient.name || '') : '';
-  const recipientEmail = recipient ? (recipient.email || '') : '';
-
-  // سجّل حركة الصادر في دفتر معاملات المُرسِل (مع حالة الوصول)
-  try {
-    store.addTransaction(req.user.id, {
-      type: 'transfer_out', amount, currency,
-      counterparty: delivered
-        ? maskedParty(recipientName, address)
-        : (address || 'سحب خارجي'),
-      note: delivered ? 'سحب وصل إلى حساب داخلي' : 'سحب إلى عنوان خارجي',
-      direction: 'out', delivered,
-    });
-  } catch (e) {}
-
-  // إشعار للمُرسِل بأن السحب تم (يظهر في جرس الإشعارات)
-  try {
-    store.addNotification(req.user.id, {
-      title: 'طلب سحب',
-      kind: 'money',
-      body: 'تم سحب ' + amount + ' ' + currency + (delivered
-        ? (' وتحويلها إلى ' + (recipientName ? maskName(recipientName) : 'الحساب المستلم') + '.')
-        : (' إلى العنوان ' + address + '.')),
-    });
-  } catch (e) {}
-
-  // تنبيه بريدي فوري للمُرسِل بالسحب (يحترم تفضيل التنبيهات)
-  try {
-    alertTransfer(req.user.id, { to: req.user.email, kind: 'withdraw', amount, currency,
-      counterparty: delivered ? maskName(recipientName) : (address || 'عنوان خارجي'), delivered });
-  } catch (e) {}
-
-  // لو العنوان يخص حساباً داخلياً: اعتمد المبلغ للمستلم + إشعار إيداع + حركة واردة
-  let recipientDeposit = null;
-  if (delivered) {
-    try {
-      recipientDeposit = store.addDeposit(recipient.id, {
-        amount, currency, kind: 'transfer',
-        from: req.user.depositAddress || '', fromName: req.user.name || '',
-        note: 'تحويل وارد (سحب من حساب آخر)',
-      });
-    } catch (e) {}
-    try {
-      store.addNotification(recipient.id, {
-        title: 'إيداع جديد',
-        kind: 'money',
-        body: 'استلمت ' + amount + ' ' + currency + ' من ' + maskName(req.user.name) + '.',
-      });
-    } catch (e) {}
-    // تنبيه بريدي فوري للمستلم بالإيداع (يحترم تفضيله)
-    try {
-      alertTransfer(recipient.id, { to: recipientEmail, kind: 'deposit', amount, currency,
-        counterparty: maskName(req.user.name) });
-    } catch (e) {}
-    try {
-      store.addTransaction(recipient.id, {
-        type: 'transfer_in', amount, currency,
-        counterparty: maskedParty(req.user.name, req.user.depositAddress),
-        note: 'تحويل وارد', direction: 'in', delivered: true,
-      });
-    } catch (e) {}
-  }
-
-  // زامن جدول wallets في MySQL مع الدفتر الموحّد (لعرض سيولة الأدمن)
-  const newBal = Number((u.balances || {})[currency]) || 0;
-  try {
-    await pool.query(
-      'INSERT INTO wallets (user_id, currency, balance, locked_balance) VALUES (?, ?, ?, 0) ' +
-      'ON DUPLICATE KEY UPDATE balance = VALUES(balance)',
-      [req.user.uid, currency, newBal]);
-  } catch (e) { console.warn('[withdraw] wallet mirror failed:', e.message); }
-
-  logOps(req, { category: 'withdraw', kind: 'withdraw_ok', status: 'ok',
-    amount, currency,
-    detail: delivered
-      ? ('سحب وصل إلى ' + (recipientName || recipientEmail || 'حساب داخلي'))
-      : 'سحب إلى عنوان خارجي (لم يصل لحساب داخلي)',
-    meta: { address, newBalance: newBal, delivered, external: !delivered,
-            recipientId: recipient ? recipient.id : '', recipientName, recipientEmail } });
-
-  // تنبيه فوري للأدمن عند السحوبات الكبيرة (≥ العتبة بالدولار)
-  try {
-    const wUsd = STABLES.has(currency) ? amount : amount * (priceOf(currency + 'USDT') || 0);
-    if (wUsd >= LARGE_WITHDRAW_USD) {
-      pushAdminAlert({
-        kind: 'large_withdraw', severity: wUsd >= LARGE_WITHDRAW_USD * 5 ? 'critical' : 'warning',
-        title: 'سحب كبير',
-        body: (req.user.name || req.user.email || 'مستخدم') + ' سحب ' + amount + ' ' + currency
-          + ' (≈ $' + wUsd.toFixed(2) + ') ' + (delivered ? 'تحويل داخلي' : 'إلى عنوان خارجي'),
-        userId: String(req.user.id), userName: req.user.name || '', userEmail: req.user.email || '',
-        amount, currency, usd: wUsd,
-        meta: { address, delivered, external: !delivered, newBalance: newBal },
-      });
-      logSecurity(req, { kind: 'large_withdraw', severity: wUsd >= LARGE_WITHDRAW_USD * 5 ? 'critical' : 'warning',
-        detail: 'سحب كبير ≈ $' + wUsd.toFixed(2),
-        meta: { amount, currency, usd: wUsd, address, delivered } });
-    }
-  } catch (e) {}
-
-  res.json({ ok: true, message: 'Withdrawal successful', currency, amount,
-    balance: newBal, balances: u.balances || {},
-    delivered, recipientName });
+app.post('/api/wallet/withdraw',walletFinancialLimiter,requireUser,requireApproved,walletFinancialReady,requireWithdrawalDatabase,async(req,res)=>{
+ try{res.json(await walletFinancialService.execute(req.user,req.body||{},'withdraw',(id,cur)=>Number((lockedBalances(id)||{})[cur])||0));}catch(e){walletFinancialError(res,e);}
 });
