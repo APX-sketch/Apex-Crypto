@@ -1,3 +1,4 @@
+import {adminInbox, pruneExpiredAdminNotifications, ADMIN_NOTIFICATION_TTL} from './lib/admin-notifications-policy.js';
 // server.js
 // Express server: pulls prices from Binance on the server side, caches them,
 // and serves them to clients. Clients read from THIS server, not from Binance.
@@ -4571,20 +4572,40 @@ app.post('/api/favorites', requireUser, async (req, res) => {
   }
 });
 
-// ---- Notifications (user side) ----
-app.get('/api/notifications', requireUser, (req, res) => {
-  // جرس الإشعارات يعرض إشعارات الإدارة (العروض/الرسائل) وكذلك
-  // إشعارات الأموال (kind='money'): الإيداعات والسحوبات والتحويلات
-  // بين الفوري والعقود — تظهر كلها في جرس صفحة المحفظة.
-  const all = store.getNotifications(req.user.id) || [];
-  const list = all.filter((n) => n && (n.kind === 'admin' || n.kind === 'money' || n.kind === 'social'));
-  res.json({ ok: true, notifications: list, unread: list.filter((n) => !n.read).length });
+// ---- Admin-only notifications: 30 days from original receipt ----
+let adminCleanupBusy=false;
+async function cleanupAdminNotifications(){
+  if(adminCleanupBusy||PERSIST_RO)return;
+  adminCleanupBusy=true;
+  try{
+    if(futuresService?.ready)await futuresService.ready;
+    const cleanup=async()=>{
+      if(futuresService?.failed)throw Error('futures_reconciliation_required');
+      const removed=pruneExpiredAdminNotifications(store);
+      if(removed){store._save();const snapshot=JSON.stringify(store.db);
+        await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',snapshot,Date.now()]);
+        _lastSnapshotHash['apex-data.json']=_persistHash(snapshot);
+      }
+    };
+    if(futuresService)await futuresService.snapshotWrite(cleanup);else await cleanup();
+  }catch(e){console.warn('[admin-notification-retention]',e.message);}
+  finally{adminCleanupBusy=false;}
+}
+const adminCleanupTimer=setInterval(cleanupAdminNotifications,60*60*1000);adminCleanupTimer.unref();
+setTimeout(cleanupAdminNotifications,1500).unref();
+app.get('/api/notifications', requireUser, (req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  const now=Date.now(),list=adminInbox(store.getNotifications(req.user.id)||[],now);
+  res.json({ok:true,notifications:list,unread:list.filter(n=>!n.read).length,serverTime:now,retentionDays:30});
+  void cleanupAdminNotifications();
 });
-
-app.post('/api/notifications/read', requireUser, (req, res) => {
-  const id = (req.body || {}).id ? String((req.body || {}).id) : '';
-  store.markNotifRead(req.user.id, id);
-  res.json({ ok: true });
+app.post('/api/notifications/read', requireUser, (req,res)=>{
+  const id=(req.body||{}).id?String(req.body.id):'';
+  const list=adminInbox(store.getNotifications(req.user.id)||[]);
+  if(id&&!list.some(n=>String(n.id)===id))return res.status(404).json({ok:false,error:'notification_not_found'});
+  // Never mark financial/social/copy notifications read as a side effect.
+  for(const n of list)if(n.id!=null&&(!id||String(n.id)===id))store.markNotifRead(req.user.id,String(n.id));
+  res.setHeader('Cache-Control','no-store');res.json({ok:true});
 });
 
 // ---- Support chat (user side) ----
@@ -5036,7 +5057,9 @@ app.post('/api/admin/users/:id/notify', requireAdmin, async (req, res) => {
   if (!t && !b) return res.status(400).json({ error: 'empty' });
   const u = await adminResolveUser(req.params.id);
   if (!u) return res.status(404).json({ error: 'not_found' });
-  const n = store.addNotification(u.id, { title: t, body: b, kind: 'admin' });
+  const receivedAt=Date.now();
+  const n = store.addNotification(u.id, { title: t, body: b, kind: 'admin', receivedAt });
+  if(n){n.receivedAt=receivedAt;n.expiresAt=receivedAt+ADMIN_NOTIFICATION_TTL;store._save();}
   store.logAdmin({ admin: 'admin', action: 'notify', targetId: u.id, targetEmail: u.email, targetName: u.name, note: (t || b).slice(0, 200) });
   res.json({ ok: true, notification: n });
 });
