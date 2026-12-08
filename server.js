@@ -2526,6 +2526,46 @@ app.get('/api/klines', async (req, res) => {
   }
 });
 
+// Read-only chart pages. Never calls account mutators or changes execution prices.
+// This endpoint deliberately uses USD-M futures OHLCV, not spot substitutes.
+const futuresChartCache=new Map(),futuresChartInFlight=new Map();
+const FUTURES_CHART_CACHE_MAX=128,FUTURES_CHART_PARALLEL_MAX=4;
+app.get('/api/futures-chart/history',async(req,res)=>{
+ const symbol=String(req.query.symbol||'').toUpperCase(),interval=String(req.query.interval||'15m');
+ const allowed=new Set(['1m','3m','5m','15m','30m','1h','2h','4h','6h','8h','12h','1d','3d','1w','1M']);
+ if(!/^[A-Z0-9]{2,16}USDT$/.test(symbol)||symbol==='APXUSDT')return res.status(400).json({ok:false,error:'bad_symbol'});
+ if(!allowed.has(interval))return res.status(400).json({ok:false,error:'bad_interval'});
+ const limit=req.query.limit===undefined?1000:Number(req.query.limit);
+ const endTime=req.query.endTime===undefined?undefined:Number(req.query.endTime);
+ if(!Number.isSafeInteger(limit)||limit<1||limit>1000)return res.status(400).json({ok:false,error:'bad_limit'});
+ if(endTime!==undefined&&(!Number.isSafeInteger(endTime)||endTime<0||endTime>Date.now()+60000))return res.status(400).json({ok:false,error:'bad_end_time'});
+ const key=[symbol,interval,limit,endTime??'latest'].join(':'),now=Date.now();
+ let cached=futuresChartCache.get(key);
+ if(cached&&cached.until>now){futuresChartCache.delete(key);futuresChartCache.set(key,cached);res.setHeader('Cache-Control',endTime===undefined?'no-store':'public, max-age=60');return res.json(cached.data);}
+ futuresChartCache.delete(key);
+ let task=futuresChartInFlight.get(key);
+ if(!task){
+  if(futuresChartInFlight.size>=FUTURES_CHART_PARALLEL_MAX)return res.status(503).json({ok:false,error:'history_busy'});
+  task=(async()=>{const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);try{
+   const params=new URLSearchParams({symbol,interval,limit:String(limit)});if(endTime!==undefined)params.set('endTime',String(endTime));
+   const upstream=await fetch('https://fapi.binance.com/fapi/v1/klines?'+params,{headers:{Accept:'application/json'},signal:controller.signal});
+   if(!upstream.ok)throw Error('futures_history_unavailable');
+   const raw=await upstream.json();if(!Array.isArray(raw)||raw.length>limit)throw Error('bad_history');
+   const map=new Map();for(const row of raw){if(!Array.isArray(row)||row.length<6)throw Error('bad_history');const values=row.slice(0,6).map(Number),[time,open,high,low,close,volume]=values;
+    if(row.slice(0,6).some(v=>v===null||v==='')||!values.every(Number.isFinite)||!Number.isSafeInteger(time)||time<=0||time>Date.now()+60000||(endTime!==undefined&&time>endTime)||Math.min(open,high,low,close)<=0||volume<0||high<Math.max(open,close,low)||low>Math.min(open,close,high))throw Error('bad_history');
+    map.set(time,values);
+   }
+   const bars=[...map.values()].sort((a,b)=>a[0]-b[0]);const data={ok:true,source:'binance_usdm',symbol,interval,bars};
+   for(const [k,v] of futuresChartCache)if(v.until<=Date.now())futuresChartCache.delete(k);
+   while(futuresChartCache.size>=FUTURES_CHART_CACHE_MAX)futuresChartCache.delete(futuresChartCache.keys().next().value);
+   futuresChartCache.set(key,{until:Date.now()+(endTime===undefined?2000:600000),data});return data;
+  }finally{clearTimeout(timeout);}})();futuresChartInFlight.set(key,task);
+ }
+ try{const data=await task;res.setHeader('Cache-Control',endTime===undefined?'no-store':'public, max-age=60');return res.json(data);}
+ catch(e){return res.status(502).json({ok:false,error:'futures_history_unavailable'});}
+ finally{if(futuresChartInFlight.get(key)===task)futuresChartInFlight.delete(key);}
+});
+
 // Symbol metadata (tick size / lot size). Rarely changes -> long TTL.
 const binanceCoinInfo = createBinanceCoinInfo();
 app.get('/api/coininfo', async (req,res) => {

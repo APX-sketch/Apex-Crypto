@@ -9,6 +9,7 @@
   }
   document.addEventListener('touchstart',function(e){
     armed=false;
+    if(document.querySelector('.chartwrap.max'))return;
     if(e.touches.length!==1)return;
     if(e.touches[0].clientY<window.innerHeight-110)return;
     if(e.target.closest('input,textarea,select,canvas,[contenteditable="true"],[data-noswipe]'))return;
