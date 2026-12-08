@@ -88,12 +88,9 @@ document.querySelector("[data-chart-event=\"event-272\"]").addEventListener("cli
 }).call(this,event);if(result===false)event.preventDefault();});
 document.querySelector("[data-chart-event=\"event-274\"]").addEventListener("click",function(event){var result=(function(event){createGrid()
 }).call(this,event);if(result===false)event.preventDefault();});
-document.querySelector("[data-chart-event=\"event-282\"]").addEventListener("click",function(event){var result=(function(event){pickDtab('orders')
-}).call(this,event);if(result===false)event.preventDefault();});
-document.querySelector("[data-chart-event=\"event-284\"]").addEventListener("click",function(event){var result=(function(event){pickDtab('bal')
-}).call(this,event);if(result===false)event.preventDefault();});
-document.querySelector("[data-chart-event=\"event-286\"]").addEventListener("click",function(event){var result=(function(event){pickDtab('bots')
-}).call(this,event);if(result===false)event.preventDefault();});
+
+
+
 document.querySelector("[data-chart-event=\"event-312\"]").addEventListener("click",function(event){var result=(function(event){closeAiChat()
 }).call(this,event);if(result===false)event.preventDefault();});
 document.querySelector("[data-chart-event=\"event-319\"]").addEventListener("click",function(event){var result=(function(event){closeAiChat()

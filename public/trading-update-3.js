@@ -28,6 +28,7 @@ function quoteCcy(){return cur.q||splitSym(cur.s).quote||'USDT';}
 let lastTickPx=null;/* آخر سعر لتلوين التحديث */
 let cur=SYMBOLS[0], iv='15m', mark=0, side='buy', otype='limit';
 let chartLoadId=0;
+let historyContext=null,historyLoading=false,historyExhausted=false,historyRetryAt=0,historyMutating=false;
 const CHART_HISTORY_BARS=5000;
 const CHART_DEFAULT_SPACING=7;
 let chartFit=true;   /* true = اضبط العرض تلقائياً مرة واحدة (أول تحميل/تبديل زوج أو مدة)؛ غير ذلك نحافظ على تكبير المستخدم */
@@ -253,6 +254,7 @@ function initChart(){
     rsiLo=rsiChart.addLineSeries({color:'rgba(14,203,129,.4)',lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
   }
   new ResizeObserver(()=>{if(lwChart)lwChart.applyOptions({width:el.clientWidth,height:(el.clientHeight||300)});if(volChart&&vp)volChart.applyOptions({width:vp.clientWidth});if(rsiChart&&rp)rsiChart.applyOptions({width:rp.clientWidth});}).observe(el);
+  lwChart.timeScale().subscribeVisibleLogicalRangeChange(function(r){if(r&&r.from<150&&!historyMutating)loadOlderCandles();});
   initDraw();
   try{apxChartTheme();}catch(e){}
 }
@@ -364,6 +366,7 @@ function rsi(arr,p){const o=[];if(arr.length<=p)return o;let g=0,l=0;
 async function loadKlines(){
   if(!candleSeries){setTimeout(loadKlines,600);return;}
   const requestId=++chartLoadId,requestedSymbol=cur.s,requestedInterval=iv;
+  historyContext=null;historyExhausted=false;historyRetryAt=0;
   statsFromTicker=false;
   var _apxPending=!!(window.APX&&APX.is(cur.s)&&typeof APX.klinesReady==='function'&&!APX.klinesReady(iv));
   try{let raw;
@@ -375,10 +378,10 @@ async function loadKlines(){
     raw=Array.from(new Map(raw.filter(k=>Array.isArray(k)&&k.length>=6&&k.slice(0,6).every(v=>Number.isFinite(Number(v)))).map(k=>[Number(k[0]),k])).values()).sort((a,b)=>Number(a[0])-Number(b[0]));
     if(!raw.length)throw new Error('empty_history');
     /* احفظ تكبير المستخدم الحالي قبل إعادة ضبط البيانات حتى لا يرجع الشارت لحجمه */
-    var _savedRange=null;
+    var _savedRange=null,_savedOldest=lastKData&&lastKData[0]?lastKData[0].time:null;
     try{if(!chartFit&&lwChart)_savedRange=lwChart.timeScale().getVisibleLogicalRange();}catch(e){}
     const data=raw.map(k=>({time:Math.floor(k[0]/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4]}));
-    lastKData=data;lastKRaw=raw;
+    lastKData=data;lastKRaw=raw;historyContext={id:requestId,symbol:requestedSymbol,interval:requestedInterval};
     candleSeries.setData(data);lastCandle=data[data.length-1];applyPriceFormat(lastCandle&&lastCandle.close);
     if(ma7)ma7.setData(sma(data,7));if(ma25)ma25.setData(sma(data,25));if(ma99)ma99.setData(sma(data,99));
     if(volSeries)volSeries.setData(raw.map(k=>({time:Math.floor(k[0]/1000),value:+k[5],color:apxVol(+k[4]>=+k[1])})));
@@ -397,7 +400,7 @@ async function loadKlines(){
       lwChart.timeScale().setVisibleLogicalRange({from:data.length-visibleBars,to:data.length+2});
       chartFit=false;
     }
-    else if(_savedRange){try{lwChart.timeScale().setVisibleLogicalRange(_savedRange);}catch(e){}}
+    else if(_savedRange){try{lwChart.timeScale().setVisibleLogicalRange({from:_savedRange.from+(data.findIndex(c=>c.time===_savedOldest)>=0?data.findIndex(c=>c.time===_savedOldest):0),to:_savedRange.to+(data.findIndex(c=>c.time===_savedOldest)>=0?data.findIndex(c=>c.time===_savedOldest):0)});}catch(e){}}
     $('chartLd').style.display='none';
     /* عند أول فتح لـAPX: شموع السيرفر توصل غير متزامنة — أعد التحميل لحين وصولها حتى لا يحتاج المستخدم يضغط زر الفريم */
     if(_apxPending&&window.APX&&APX.is(cur.s)){setTimeout(function(){if(requestId===chartLoadId&&cur.s===requestedSymbol&&iv===requestedInterval)loadKlines();},700);}
@@ -424,6 +427,8 @@ function tickCandle(price){
   if(price>lastCandle.high)lastCandle.high=price;
   if(price<lastCandle.low)lastCandle.low=price;
   candleSeries.update(lastCandle);
+  if(lastKData&&lastKData.length)lastKData[lastKData.length-1]={...lastCandle};
+  if(lastKRaw&&lastKRaw.length){var tail=lastKRaw[lastKRaw.length-1];tail[2]=lastCandle.high;tail[3]=lastCandle.low;tail[4]=lastCandle.close;}
 }
 /* كل فترة نعيد قراءة آخر شمعتين من سيرفرك لالتقاط شمعة جديدة */
 async function syncLastCandles(){
@@ -434,7 +439,7 @@ async function syncLastCandles(){
     else{const r=await fetch(API_BASE+'/api/klines?symbol='+cur.s+'&interval='+iv+'&limit=2',{headers:{'Accept':'application/json'}});
     if(!r.ok)return;raw=await r.json();}
     if(cur.s!==tailSymbol||iv!==tailInterval||!lastCandle||!Array.isArray(raw))return;
-    raw.forEach(k=>{const c={time:Math.floor(k[0]/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4]};if(c.time>=lastCandle.time){candleSeries.update(c);lastCandle=c;if(volSeries)volSeries.update({time:c.time,value:+k[5],color:apxVol(c.close>=c.open)});}});
+    raw.forEach(k=>{const c={time:Math.floor(k[0]/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4]};if(c.time>=lastCandle.time){candleSeries.update(c);lastCandle=c;if(lastKData&&lastKRaw){var n=lastKData.length-1;if(n>=0&&lastKData[n].time===c.time){lastKData[n]=c;lastKRaw[n]=k;}else{lastKData.push(c);lastKRaw.push(k);if(lastKRaw.length>20000){var range=lwChart.timeScale().getVisibleLogicalRange();lastKData.shift();lastKRaw.shift();historyMutating=true;try{candleSeries.setData(lastKData);if(range)lwChart.timeScale().setVisibleLogicalRange({from:range.from-1,to:range.to-1});}finally{historyMutating=false;}}}}if(volSeries)volSeries.update({time:c.time,value:+k[5],color:apxVol(c.close>=c.open)});}});
   }catch(e){}
 }
 /* ===== شيت إدخال الأمر ===== */
@@ -1490,7 +1495,7 @@ function switchCView(name){curCView=name;
   var isPrice=(name==='price');
   var pc=$('priceChart');if(pc)pc.style.display=isPrice?'':'none';
   var mkt=document.querySelector('.mkt');if(mkt)mkt.style.display=isPrice?'':'none';
-  var pb=$('pendBox');if(pb&&isPrice){/* تتحكم به دواله الخاصة */}else if(pb){pb.style.display='none';}
+  var pb=null;
   ['infoView','dataView','squareView','tradexView'].forEach(function(id){var el=$(id);if(el)el.style.display='none';});
   if(name==='info'){var iv=$('infoView');if(iv)iv.style.display='';loadCoinInfo();}
   else if(name==='data'){var dv=$('dataView');if(dv)dv.style.display='';loadDataView();}
@@ -1513,24 +1518,32 @@ function renderInfo(d){
   var body=$('infoBody');if(!body)return;body.replaceChildren();
   function node(tag,cls,value){var el=document.createElement(tag);if(cls)el.className=cls;if(value!==undefined)el.textContent=String(value);return el;}
   function available(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));}
-  function metric(v,format){return available(v)?format(Number(v)):'غير متاح';}
-  function money(v){return metric(v,x=>'$'+fmtBig(x));}
-  var hero=node('div','info-hero'),label=node('div'),price=node('div','ih-px');
-  label.append(node('div','ih-nm',d.name||coinName(cur.b)),node('div','ih-sym',d.symbol||cur.b));
-  price.append(node('b','',available(d.price)?fmt(d.price,pdec(d.price))+' '+quoteCcy():'غير متاح'));
-  var change=available(d.change24h)?Number(d.change24h):null;
-  price.append(node('span',change!==null&&change<0?'down':'up',change===null?'غير متاح':(change>=0?'+':'')+change.toFixed(2)+'%'));hero.append(label,price);body.append(hero);
-  var badges=node('div','info-links');(d.tags||[]).forEach(t=>badges.append(node('span','info-note',t)));body.append(badges);
-  var rows=[['الترتيب السوقي',available(d.rank)?'#'+d.rank:'غير متاح'],['القيمة السوقية',money(d.marketCap)],['التقييم الكامل (FDV)',money(d.fdv)],
-    ['حجم التداول العالمي 24س',money(d.volume24h)],['حجم هذا الزوج على Binance 24س',metric(d.pairVolume24h,fmtBig)+' '+quoteCcy()],
-    ['العرض المتداول',metric(d.circulating,fmtBig)+' '+(d.symbol||cur.b)],['العرض الكلي',metric(d.totalSupply,fmtBig)],
-    ['الحد الأقصى',d.infiniteSupply?'غير محدود':metric(d.maxSupply,fmtBig)],['نسبة المتداول إلى الحد الأقصى',metric(d.supplyRatio,x=>x.toFixed(2)+'%')],
-    ['تاريخ الإصدار',d.genesisDate?fmtDate(d.genesisDate):'غير متاح'],['أعلى سعر تاريخي (ATH)',money(d.ath)+(d.athDate?' · '+fmtDate(d.athDate):'')],
-    ['أدنى سعر تاريخي (ATL)',money(d.atl)+(d.atlDate?' · '+fmtDate(d.atlDate):'')]];
-  var grid=node('div','info-grid');rows.forEach(r=>{var cell=node('div','info-cell');cell.append(node('div','k',r[0]),node('div','v',r[1]));grid.append(cell);});body.append(grid);
-  var links=node('div','info-links');Object.entries(d.links||{}).forEach(([k,v])=>{try{var u=new URL(v);if(u.protocol!=='https:'||u.username||u.password)return;var a=node('a','',({homepage:'الموقع الرسمي',explorer:'مستكشف البلوكتشين',twitter:'إكس',reddit:'ريديت',github:'جيتهاب'})[k]||k);a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}catch(_){}});body.append(links);
-  body.append(node('div','info-note','المصدر: Binance · '+(d.stale?'آخر بيانات محفوظة — تعذّر التحديث':'تحديث دوري')+' · '+(d.updatedAt?new Date(d.updatedAt).toLocaleString('ar'):'')));
-  body.append(node('div','info-note','الحقول غير المتاحة من Binance تُعرض بوضوح، ولا يعني غياب الحد الأقصى أن العرض غير محدود.'));
+  function value(v,format){return available(v)?format(Number(v)):'غير متاح';}
+  function amount(v){return value(v,x=>x.toLocaleString('en-US',{maximumFractionDigits:2}));}
+  function money(v){return value(v,x=>'$'+x.toLocaleString('en-US',{maximumFractionDigits:x>=1?2:8}));}
+  var symbol=d.symbol||cur.b;
+  var style=node('style');style.textContent='.bi-tabs{display:flex;gap:22px;border-bottom:1px solid var(--border,#252d38);margin-bottom:16px}.bi-tab{padding:12px 2px;background:none;border:0;font:700 14px inherit;color:var(--mut,#8993a3);cursor:pointer}.bi-tab.active{color:var(--gold2,#e0a615);border-bottom:2px solid var(--gold2,#e0a615)}.bi-row{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin:0;padding:13px 0;border-bottom:1px solid rgba(255,255,255,.035);font-size:13px}.bi-key{color:var(--mut,#8993a3);line-height:1.7;max-width:49%}.bi-val{font-weight:700;text-align:end;overflow-wrap:anywhere;line-height:1.7;max-width:51%;unicode-bidi:plaintext}.bi-tags{display:flex;flex-wrap:wrap;gap:7px;padding:14px 0}.bi-tag{color:var(--gold2,#e0a615);border:1px solid #39404b;border-radius:7px;padding:5px 9px;font-size:12px}.bi-progress{height:5px;background:#29313c;border-radius:5px;overflow:hidden;margin:8px 0 0}.bi-progress-fill{height:100%;background:var(--gold2,#e0a615)}.bi-source{font-size:11px;line-height:1.8;color:var(--mut,#8993a3);padding:14px 0}.bi-heading{font-size:15px;font-weight:700;margin:16px 0 8px}';body.append(style);
+  var tabs=node('div','bi-tabs'),overview=node('button','bi-tab active','نظرة عامة'),token=node('button','bi-tab','معلومات الرمز');overview.type=token.type='button';overview.setAttribute('role','tab');token.setAttribute('role','tab');tabs.setAttribute('role','tablist');tabs.append(overview,token);body.append(tabs);
+  var summary=node('section',''),detail=node('section','');detail.hidden=true;body.append(summary,detail);
+  function select(showToken){summary.hidden=showToken;detail.hidden=!showToken;overview.classList.toggle('active',!showToken);token.classList.toggle('active',showToken);overview.setAttribute('aria-selected',String(!showToken));token.setAttribute('aria-selected',String(showToken));}
+  overview.addEventListener('click',()=>select(false));token.addEventListener('click',()=>select(true));select(false);
+  var tags=node('div','bi-tags');(d.tags||[]).forEach(t=>tags.append(node('span','bi-tag',t)));summary.append(tags);
+  function row(parent,key,val){var r=node('div','bi-row');r.append(node('span','bi-key',key),node('span','bi-val',val));parent.append(r);return r;}
+  row(summary,'الترتيب السوقي',available(d.rank)?'#'+d.rank:'غير متاح');
+  row(summary,'القيمة السوقية',money(d.marketCap));row(summary,'القيمة السوقية المخففة بالكامل (FDV)',money(d.fdv));
+  row(summary,'هيمنة القيمة السوقية',value(d.marketCapDominance,x=>x.toFixed(2)+'%'));
+  row(summary,'حجم التداول العالمي (24 ساعة)',money(d.volume24h));
+  row(summary,'حجم هذا الزوج على Binance (24 ساعة)',amount(d.pairVolume24h)+' '+quoteCcy());
+  row(summary,'العرض المتداول',amount(d.circulating)+' '+symbol);
+  if(available(d.supplyRatio)){var progress=node('div','bi-progress'),fill=node('div','bi-progress-fill');fill.style.width=Math.max(0,Math.min(100,Number(d.supplyRatio)))+'%';progress.setAttribute('role','progressbar');progress.setAttribute('aria-valuemin','0');progress.setAttribute('aria-valuemax','100');progress.setAttribute('aria-valuenow',String(Math.max(0,Math.min(100,Number(d.supplyRatio)))));progress.append(fill);summary.append(progress);row(summary,'نسبة المتداول من الحد الأقصى',Number(d.supplyRatio).toFixed(2)+'%');}
+  row(summary,'إجمالي العرض',amount(d.totalSupply)+' '+symbol);row(summary,'الحد الأقصى للعرض',d.infiniteSupply?'غير محدود':amount(d.maxSupply)+(available(d.maxSupply)?' '+symbol:''));
+  row(summary,'تاريخ الإصدار',d.genesisDate?fmtDate(d.genesisDate):'غير متاح');
+  row(summary,'أعلى سعر تاريخي (ATH)',money(d.ath)+(d.athDate?' · '+fmtDate(d.athDate):''));row(summary,'أدنى سعر تاريخي (ATL)',money(d.atl)+(d.atlDate?' · '+fmtDate(d.atlDate):''));
+  detail.append(node('div','bi-heading',d.name||coinName(cur.b)));row(detail,'الرمز',symbol);row(detail,'زوج التداول',cur.s);row(detail,'تاريخ الإصدار',d.genesisDate?fmtDate(d.genesisDate):'غير متاح');
+  var linkBox=node('div','info-links');Object.entries(d.links||{}).forEach(([key,url])=>{try{var u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)return;var a=node('a','',({homepage:'الموقع الرسمي',explorer:'المستكشف',twitter:'إكس',reddit:'ريديت',github:'جيتهاب'})[key]||key);a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';linkBox.append(a);}catch(_){}});
+  detail.append(linkBox);if(!linkBox.children.length)detail.append(node('p','bi-source','روابط المشروع غير متاحة في رد Binance الحالي.'));
+  var footer=node('div','bi-source','المصدر: Binance · '+(d.stale?'آخر بيانات محفوظة؛ تعذّر التحديث':'تحديث دوري')+(d.updatedAt?' · '+new Date(d.updatedAt).toLocaleString('ar'):''));body.append(footer);
+  body.append(node('div','bi-source','غياب بيانات حقل لا يعني أن قيمته صفر. الحد الأقصى غير المتاح لا يعني عرضاً غير محدود. ATH وATL لا يُستنتجان من شموع آخر فترة.'));
 }
 setInterval(function(){if(!document.hidden&&curCView==='info')loadCoinInfo();},60000);
 function loadDataView(){var body=$('dataBody');if(!body)return;var q=quoteCcy();
@@ -1548,3 +1561,33 @@ function loadDataView(){var body=$('dataBody');if(!body)return;var q=quoteCcy();
   body.innerHTML=html;}
 /* تهيئة الميزات الجديدة */
 (function(){try{buildIndTabs();}catch(e){}try{pickMkt('book');}catch(e){}try{loadPerf();}catch(e){}})();
+/* Load left-hand history on demand, with a hard 20,000-bar cap. */
+async function loadOlderCandles(){
+  if(historyLoading||historyMutating||historyExhausted||Date.now()<historyRetryAt||!historyContext||!lastKRaw||!lastKRaw.length||lastKRaw.length>=20000)return;
+  if(window.APX&&APX.is(cur.s))return; // APX has its own internal history provider.
+  const context=historyContext;
+  if(context.id!==chartLoadId||context.symbol!==cur.s||context.interval!==iv)return;
+  historyLoading=true;
+  try{
+    const oldest=Number(lastKRaw[0][0]),want=Math.min(1000,20000-lastKRaw.length);
+    const r=await fetch(API_BASE+'/api/klines?symbol='+encodeURIComponent(context.symbol)+'&interval='+encodeURIComponent(context.interval)+'&limit='+want+'&endTime='+(oldest-1),{headers:{Accept:'application/json'}});
+    if(!r.ok)throw Error('history_unavailable');const response=await r.json();
+    if(context!==historyContext||context.id!==chartLoadId||context.symbol!==cur.s||context.interval!==iv)return;
+    if(!Array.isArray(response))throw Error('invalid_history');
+    const clean=Array.from(new Map(response.filter(k=>Array.isArray(k)&&k.length>=6&&k.slice(0,6).every(v=>Number.isFinite(Number(v)))&&Number(k[0])<oldest&&Number(k[0])>=0&&Number(k[2])>=Math.max(Number(k[1]),Number(k[4]))&&Number(k[3])<=Math.min(Number(k[1]),Number(k[4]))).map(k=>[Number(k[0]),k])).values()).sort((a,b)=>Number(a[0])-Number(b[0])).slice(-want);
+    if(!clean.length){if(response.length)throw Error('invalid_history');historyExhausted=true;return;}
+    // Capture the user's latest view, not the range at the start of the request.
+    const range=lwChart.timeScale().getVisibleLogicalRange();
+    const before=lastKRaw.length,room=Math.max(0,20000-before),prefix=clean.slice(-room);
+    if(!prefix.length){historyExhausted=true;return;}
+    const raw=prefix.concat(lastKRaw),data=raw.map(k=>({time:Math.floor(k[0]/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4]}));
+    historyMutating=true;lastKRaw=raw;lastKData=data;candleSeries.setData(data);lastCandle=data[data.length-1];
+    if(ma7)ma7.setData(sma(data,7));if(ma25)ma25.setData(sma(data,25));if(ma99)ma99.setData(sma(data,99));
+    if(volSeries)volSeries.setData(raw.map(k=>({time:Math.floor(k[0]/1000),value:+k[5],color:apxVol(+k[4]>=+k[1])})));
+    if(typeof applyOverlay==='function')applyOverlay();if(typeof applySub==='function')applySub();
+    if(range){const shifted={from:range.from+prefix.length,to:range.to+prefix.length};lwChart.timeScale().setVisibleLogicalRange(shifted);if(volChart)volChart.timeScale().setVisibleLogicalRange(shifted);if(rsiChart)rsiChart.timeScale().setVisibleLogicalRange(shifted);}
+    // A short page is not necessarily the start of history. Only an empty page ends pagination.
+    historyExhausted=lastKRaw.length>=20000;
+  }catch(_){historyRetryAt=Date.now()+5000;}
+  finally{historyMutating=false;historyLoading=false;const current=historyContext;if(!historyExhausted&&current&&current.id===chartLoadId)setTimeout(function(){var r=lwChart&&lwChart.timeScale().getVisibleLogicalRange();if(r&&r.from<150)loadOlderCandles();},Math.max(150,historyRetryAt-Date.now()));}
+}
