@@ -7,7 +7,7 @@
 
 
 <meta charset="UTF-8">
-<script src="futures-fix-1.js?v=chart-2" defer></script>
+<script src="futures-fix-1.js?v=chart-3" defer></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Apex — العقود الآجلة</title>
 <style>
@@ -93,16 +93,17 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .malegend span{display:inline-flex;align-items:center;gap:3px}
 .malegend i{width:10px;height:2px;display:inline-block;border-radius:2px}
 
+.chart-source-badge{font-size:10px;padding:3px 5px;border-radius:4px;white-space:nowrap}.chart-source-badge.spot{color:var(--gold2);background:var(--panel2)}.chart-source-badge.futures{color:var(--green)}
 /* Full viewport chart; app body stays narrow only outside expanded mode. */
-.chart-full-toolbar{display:none;position:relative;z-index:8;background:var(--panel);padding:8px 10px;border-bottom:1px solid var(--border)}
-.chart-full-head{display:flex;align-items:center;gap:10px;direction:ltr}
-.chart-full-head b{flex:1;color:var(--txt);font-size:15px}
+.chart-full-toolbar{display:none;position:relative;z-index:8;min-width:0;max-width:100%;background:var(--panel);padding:8px 10px;border-bottom:1px solid var(--border)}
+.chart-full-head{display:flex;align-items:center;gap:8px;direction:ltr;min-width:0;max-width:100%}
+.chart-full-head b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--txt);font-size:15px}
 .chart-full-toolbar button{font:inherit;font-size:12px;color:var(--txt);background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:6px 10px;cursor:pointer;white-space:nowrap}
-.chart-full-controls{display:flex;align-items:center;gap:5px;padding-top:8px;direction:ltr;overflow-x:auto;scrollbar-width:thin}
+.chart-full-controls{display:flex;align-items:center;gap:5px;padding-top:8px;direction:ltr;overflow-x:auto;flex-wrap:nowrap;min-width:0;max-width:100%;scrollbar-width:thin}
 .chart-full-controls .on{color:var(--gold2);border-color:var(--gold2)}
 #chartHistoryInfo{font-size:11px;color:var(--muted);margin-left:auto;white-space:nowrap;direction:rtl}
 html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
-.chartwrap.max,.chartwrap:fullscreen{position:fixed;inset:0!important;left:0!important;transform:none!important;width:100vw;max-width:none!important;height:100vh;height:100dvh;margin:0!important;z-index:2147483000;border:0;background:var(--panel);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);display:grid;grid-template-rows:auto auto minmax(0,1fr) clamp(55px,15dvh,120px);}
+.chartwrap.max,.chartwrap:fullscreen{position:fixed;inset:0!important;left:0!important;transform:none!important;width:100vw;max-width:none!important;height:100vh;height:100dvh;margin:0!important;z-index:2147483000;border:0;background:var(--panel);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) clamp(55px,15dvh,120px);}
 .chartwrap.max .chart-full-toolbar{display:block}
 .chartwrap.max .malegend{padding:6px 10px}
 .chartwrap.max .chartbox{min-height:0;height:100%;width:100%}
@@ -460,8 +461,8 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
 
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
 
-<script src="futures-fix-2.js?v=chart-2"></script>
-<script src="futures-fix-3.js?v=chart-2"></script>
-<script src="futures-fix-events.js?v=chart-2"></script>
+<script src="futures-fix-2.js?v=chart-3"></script>
+<script src="futures-fix-3.js?v=chart-3"></script>
+<script src="futures-fix-events.js?v=chart-3"></script>
 </body>
 </html>
