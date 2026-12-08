@@ -7,7 +7,7 @@
 
 
 <meta charset="UTF-8">
-<script src="futures-fix-1.js?v=professional-1" defer></script>
+<script src="futures-fix-1.js?v=premium-2" defer></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Apex — العقود الآجلة</title>
 <style>
@@ -280,6 +280,7 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 </style>
 <script src="i18n.js"></script>
+<link rel="stylesheet" href="futures-premium.css?v=premium-2">
 </head>
 <body>
 
@@ -287,8 +288,18 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
 <div class="hdr">
   <a class="bk" href="index.html">›</a>
   <div class="ttl"><b>العقود الآجلة</b><span>USD‑M Perpetual</span></div>
-  <a class="fbal" href="wallet.html?acc=futures" style="text-decoration:none;color:inherit;cursor:pointer"><div class="l">الرصيد (USDT)</div><div class="v" id="fbal">--</div></a>
+  <a class="fbal" href="wallet.html?acc=futures" style="text-decoration:none;color:inherit;cursor:pointer"><div class="l">صافي الحساب · USDT</div><div class="v" id="fbal">--</div></a>
 </div>
+
+<section class="account-hero" aria-label="ملخص حساب العقود">
+<div class="hero-heading"><span class="brand-mark">A</span><div><small>APEX • DERIVATIVES</small><h1>حساب العقود</h1></div><span class="account-health" id="accountHealth">جارٍ التحديث</span></div>
+<div class="hero-value"><span>صافي الحساب <small>USDT</small></span><strong id="accountEquity">—</strong><div class="hero-pnl"><span>الربح / الخسارة غير المحققة</span><b id="accountPnl">—</b></div></div>
+<div class="account-metrics"><div><span>رصيد المحفظة</span><b id="accountWallet">—</b></div><div><span>متاح للتداول</span><b id="accountAvailable">—</b></div><div><span>هامش محجوز</span><b id="accountMargin">—</b></div></div>
+<div class="account-footer"><span>الأرباح المفتوحة ضمن صافي الحساب؛ تُسوّى عند الإغلاق.</span><a href="wallet.html?acc=funding">تحويل رصيد ↗</a></div>
+</section>
+<nav class="workspace-nav" aria-label="أقسام العقود"><a href="#marketWorkspace">السوق</a><a href="#tradeWorkspace">تنفيذ أمر</a><a href="#positionsWorkspace">الصفقات والأوامر</a></nav>
+<div class="terminal-grid"><section id="marketWorkspace" class="market-workspace">
+<div class="section-title"><b>السوق المباشر</b><span id="activeContract">BTC / USDT</span></div>
 
 <!-- SEARCH -->
 <div class="searchwrap" id="searchWrap">
@@ -309,9 +320,9 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
   </div>
   <div class="meta">
     <div>سعر المارك <b id="markPx">--</b></div>
-    <div>24h High <b id="hi24">--</b></div>
-    <div>24h Low <b id="lo24">--</b></div>
-    <div>Vol <b id="vol24">--</b></div>
+    <div>أعلى 24س <b id="hi24">--</b></div>
+    <div>أدنى 24س <b id="lo24">--</b></div>
+    <div>الحجم <b id="vol24">--</b></div>
   </div>
 </div>
 
@@ -321,6 +332,7 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
 
 <!-- CHART -->
 <div class="chartwrap">
+<div class="premium-chart-toolbar"><b>APEX · CHART</b><span>USD‑M</span><button type="button" id="chartZoomIn" aria-label="تكبير الشموع">+</button><button type="button" id="chartZoomOut" aria-label="تصغير الشموع">−</button><button type="button" id="chartExit">العودة ×</button></div>
   <div class="malegend">
     <span style="color:#e0a615"><i style="background:#e0a615"></i>MA7</span>
     <span style="color:#2f83fb"><i style="background:#2f83fb"></i>MA25</span>
@@ -341,6 +353,7 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
   <div class="col"><h5><span>طلبات الشراء</span><span>USDT</span></h5><div id="bids"></div></div>
 </div>
 
+</section><section class="trade-workspace" id="tradeWorkspace"><div class="section-title"><b>تنفيذ أمر</b><span>USD‑M</span></div>
 <!-- TRADE CARD -->
 <div class="tcard">
   <div id="futuresStatus" class="futures-status" role="status" hidden></div>
@@ -371,23 +384,25 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
   <div class="srow"><span class="k">الحجم (القيمة الاسمية)</span><span class="v" id="notional">0.00 USDT</span></div>
   <div class="srow"><span class="k">رسم الفتح التقديري</span><span class="v" id="estimatedOpenFee">--</span></div>
   <div class="srow"><span class="k">سعر التصفية التقريبي</span><span class="v" id="liqPx">--</span></div>
-  <div class="srow"><span class="k">رصيد محفظة العقود</span><span class="v" id="walletTotal">--</span></div>
-  <div class="srow"><span class="k">حقوق الملكية (مع الربح والخسارة)</span><span class="v" id="futuresEquity">--</span></div>
-  <div class="srow"><span class="k">الربح والخسارة غير المحققة</span><span class="v" id="futuresUPnl">--</span></div>
+  <div class="srow" hidden><span class="k">-</span><span class="v" id="walletTotal">--</span></div>
+  <div class="srow" hidden><span class="k">-</span><span class="v" id="futuresEquity">--</span></div>
+  <div class="srow" hidden><span class="k">-</span><span class="v" id="futuresUPnl">--</span></div>
   <div class="srow"><span class="k">الرصيد المتاح للتداول</span><span class="v" id="availBal">--</span></div>
-  <div class="srow"><span class="k">المحجوز في الصفقات (هامش)</span><span class="v" id="lockBal">--</span></div>
+  <div class="srow" hidden><span class="k">-</span><span class="v" id="lockBal">--</span></div>
 
-  <div class="srow"><span class="k">محجوز للأوامر المعلقة</span><span class="v" id="reservedBal">--</span></div>
-  <div class="srow"><span class="k">الرصيد الفوري</span><span class="v" id="nativeSpotBal">--</span></div>
+  <div class="srow" hidden><span class="k">-</span><span class="v" id="reservedBal">--</span></div>
+  <div class="srow" hidden><span class="k">-</span><span class="v" id="nativeSpotBal">--</span></div>
   <div class="lsbtns">
     <button class="lsbtn long" data-futures-event="chart-v2-8"><span data-i18n="buy">شراء / صعود</span><small>Long</small></button>
     <button class="lsbtn short" data-futures-event="chart-v2-9"><span data-i18n="sell">بيع / هبوط</span><small>Short</small></button>
   </div>
 </div>
 
+</section></div>
 <!-- REVENUE (داخلي فقط — غير ظاهر للمستخدم) -->
 <span id="feeTotal" style="display:none"></span>
 
+<section class="positions-workspace" id="positionsWorkspace"><div class="section-title"><b>إدارة التداول</b><span>الصفقات • الأوامر • السجل</span></div>
 <!-- POSITIONS / ORDERS / HISTORY TABS -->
 <div class="ptabs">
   <button class="ptab" data-futures-event="chart-v2-10"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="2.6"/></svg>الأوامر المعلقة<span class="pill" id="ordCount">0</span></button>
@@ -398,9 +413,9 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
 <div id="posPane" class="ppane"><div id="posSummary"></div><div id="posList"></div></div>
 <div id="histPane" class="ppane" style="display:none"><div id="histList"></div></div>
 
+</section>
 <!-- TRANSFER HISTORY (سجل عمليات التحويل) -->
-<div class="sec-head"><b>سجل التحويلات</b><span class="pill" id="xferCount">0</span></div>
-<div id="xferList"></div>
+<section class="positions-workspace transfer-workspace"><div class="section-title"><b>سجل التحويلات</b><span id="xferCount">0</span></div><div id="xferList" style="padding:12px 0"></div></section>
 
 <!-- BOTTOM NAV -->
 <nav class="bnav">
@@ -434,8 +449,8 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
   <div class="mcard">
     <div class="mh"><b>ضبط الرافعة المالية</b><button class="x" data-futures-event="chart-v2-18">×</button></div>
     <div class="levbig"><button class="step" data-futures-event="chart-v2-19">−</button><div class="lv" id="levBig">10x</div><button class="step" data-futures-event="chart-v2-20">+</button></div>
-    <input class="levrange" id="levRange" type="range" min="1" max="125" value="10" data-futures-event="chart-v2-21">
-    <div class="levticks"><span>1x</span><span>25x</span><span>50x</span><span>75x</span><span>100x</span><span>125x</span></div>
+    <input class="levrange" id="levRange" type="range" min="1" max="100" value="10" data-futures-event="chart-v2-21">
+    <div class="levticks"><span>1x</span><span>25x</span><span>50x</span><span>75x</span><span>100x</span></div>
     <div class="levmax" id="levMax"></div>
     <button class="mconfirm" data-futures-event="chart-v2-22">تأكيد</button>
   </div>
@@ -464,8 +479,8 @@ html.futures-chart-full,html.futures-chart-full body{overflow:hidden!important}
 
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
 
-<script src="futures-fix-2.js?v=professional-1"></script>
-<script src="futures-fix-3.js?v=professional-1"></script>
-<script src="futures-fix-events.js?v=professional-1"></script>
+<script src="futures-fix-2.js?v=premium-2"></script>
+<script src="futures-fix-3.js?v=premium-2"></script>
+<script src="futures-fix-events.js?v=premium-2"></script>
 </body>
 </html>
