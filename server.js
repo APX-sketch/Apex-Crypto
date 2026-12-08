@@ -2376,7 +2376,7 @@ app.get('/api/markets', async (req, res) => {
   // ?symbols=BTCUSDT,ETHUSDT → أسعار العملات الظاهرة على الشاشة فقط (رد صغير جداً)
   const symsRaw = String(req.query.symbols || '').trim();
   if (symsRaw) {
-    const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{5,20}$/.test(x) && markets.get(x)).slice(0, Math.min(WATCH_LIMIT, 150));
+    const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{5,20}$/.test(x)).slice(0, Math.min(WATCH_LIMIT, 150));
     markets.touch(list);
     try { await markets.refreshSymbols(list); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
     res.setHeader('Cache-Control', 'private, max-age=0');
