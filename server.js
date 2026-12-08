@@ -1,3 +1,5 @@
+import { createReadMarketQuotes } from './lib/read-market-quotes.js';
+import { installWalletHistory } from './lib/wallet-history-reader.js';
 import {adminInbox, pruneExpiredAdminNotifications, deleteAdminNotification, ADMIN_NOTIFICATION_TTL} from './lib/admin-notifications-policy.js';
 // server.js
 // Express server: pulls prices from Binance on the server side, caches them,
@@ -2372,15 +2374,13 @@ app.get('/api/client-config', (req, res) => {
   });
 });
 
+const readMarketQuotes=createReadMarketQuotes({markets,proxy:bproxy});
 app.get('/api/markets', async (req, res) => {
-  // ?symbols=BTCUSDT,ETHUSDT → أسعار العملات الظاهرة على الشاشة فقط (رد صغير جداً)
   const symsRaw = String(req.query.symbols || '').trim();
   if (symsRaw) {
-    const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{5,20}$/.test(x) && markets.get(x)).slice(0, Math.min(WATCH_LIMIT, 150));
-    markets.touch(list);
-    try { await markets.refreshSymbols(list); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
-    res.setHeader('Cache-Control', 'private, max-age=0');
-    return res.json(markets.getMany(list));
+    const list=[...new Set(symsRaw.split(',').map(x=>x.trim().toUpperCase()))].filter(x=>/^[A-Z0-9]{2,16}USDT$/.test(x)).slice(0,150);
+    try {const rows=await readMarketQuotes(list);res.setHeader('Cache-Control','no-store');res.setHeader('X-Quote-Completeness',rows.length===list.length?'complete':'partial');return res.json(rows);}
+    catch(e){return res.status(503).json({ok:false,error:'price_unavailable'});}
   }
   const q = String(req.query.q || '').trim().toUpperCase();
   let list = markets.getAll();
@@ -3947,6 +3947,7 @@ async function readWalletSummary(user) {
       if (typeof markets.refreshSymbols === 'function') await markets.refreshSymbols(symbols);
       else refreshFailed = true;
     } catch (_) { refreshFailed = true; }
+    const holdingQuotes=await readMarketQuotes(symbols).catch(()=>[]),holdingMap=new Map(holdingQuotes.map(q=>[q.s,q]));
     const quotes = {}, missing = [], staleSymbols = [];
     for (const c of coins) {
       let px = null, pct = 0;
@@ -3954,10 +3955,11 @@ async function readWalletSummary(user) {
       else if (c === 'APX') px = apxPrice;
       else {
         const sym = c+'USDT';
-        px = priceOf(sym);
-        const ticker = markets.get(sym);
+        const holding=holdingMap.get(sym);
+        px = holding ? Number(holding.c) : priceOf(sym);
+        const ticker = holding || markets.get(sym);
         pct = Number(ticker && (ticker.P != null ? ticker.P : ticker.priceChangePercent)) || 0;
-        const at = markets.freshAt && markets.freshAt.get(sym);
+        const at = holding?.quoteTime || (markets.freshAt && markets.freshAt.get(sym));
         if (!at || Date.now()-at > 30000) staleSymbols.push(sym);
       }
       if (!(Number.isFinite(px) && px > 0)) { px = null; missing.push(c); }
@@ -4381,13 +4383,7 @@ function walletReportWhere(f,{id=null,committed=false,coinMatchesTo=false}={}){
 }
 function walletReportRow(r){const operation=JSON.parse(r.payload),result=r.result?JSON.parse(r.result):null;return {requestKey:r.request_key,userId:String(r.user_id),kind:r.kind,status:r.status,createdAt:Number(r.created_at),updatedAt:Number(r.updated_at),operation,result};}
 function walletReportError(res,e){if(e.message==='bad_report_filter')return res.status(400).json({ok:false,error:'bad_report_filter'});console.error('[wallet-report]',e.message);return res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}
-app.get('/api/wallet/transaction-history',strictLimiter,requireUser,walletReportReady,async(req,res)=>{
- let conn;try{const f=walletReportFilters(req.query),w=walletReportWhere(f,{id:req.user.id,coinMatchesTo:true});conn=await pool.getConnection();await conn.beginTransaction();
-  const [counts]=await conn.query('SELECT COUNT(*) AS total FROM apex_wallet_requests r WHERE '+w.sql,w.params);
-  const [rows]=await conn.query('SELECT r.user_id,r.request_key,r.kind,r.status,r.payload,r.result,r.created_at,r.updated_at FROM apex_wallet_requests r WHERE '+w.sql+' ORDER BY r.created_at DESC,r.request_key DESC LIMIT ? OFFSET ?',[...w.params,f.limit,f.offset]);
-  await conn.commit();res.json({ok:true,operations:rows.map(walletReportRow),total:Number(counts[0]?.total||0),limit:f.limit,offset:f.offset});
- }catch(e){if(conn)try{await conn.rollback();}catch(_){}walletReportError(res,e);}finally{conn?.release();}
-});
+installWalletHistory(app,{pool,store,requireUser,limiter:strictLimiter,bootReady:()=>_walletBootReady,futures:()=>futuresService});
 app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportReady,async(req,res)=>{
  let conn;try{const f=walletReportFilters(req.query,true),w=walletReportWhere(f,{committed:true});conn=await pool.getConnection();await conn.beginTransaction();
   const [counts]=await conn.query('SELECT COUNT(*) AS total FROM apex_wallet_requests r WHERE '+w.sql,w.params);
@@ -4595,19 +4591,23 @@ async function cleanupAdminNotifications(){
 }
 const adminCleanupTimer=setInterval(cleanupAdminNotifications,60*60*1000);adminCleanupTimer.unref();
 setTimeout(cleanupAdminNotifications,1500).unref();
-app.get('/api/notifications', requireUser, (req,res)=>{
+app.get('/api/notifications', requireUser, async (req,res)=>{
   res.setHeader('Cache-Control','no-store');
-  const now=Date.now(),list=adminInbox(store.getNotifications(req.user.id)||[],now);
-  res.json({ok:true,notifications:list,unread:list.filter(n=>!n.read).length,serverTime:now,retentionDays:30});
-  void cleanupAdminNotifications();
+  try {const now=Date.now(),rows=await Promise.resolve(store.getNotifications(String(req.user.id)));
+    if(!Array.isArray(rows))throw Error('notifications_storage_invalid');
+    const list=adminInbox(rows,now);res.json({ok:true,notifications:list,unread:list.filter(n=>!n.read).length,serverTime:now,retentionDays:30});
+    void cleanupAdminNotifications();
+  }catch(e){console.error('[notifications-read]',e.message);res.status(503).json({ok:false,error:'notifications_unavailable'});}
 });
-app.post('/api/notifications/read', requireUser, (req,res)=>{
+app.post('/api/notifications/read', requireUser, async (req,res)=>{
+  res.setHeader('Cache-Control','no-store');
   const id=(req.body||{}).id?String(req.body.id):'';
-  const list=adminInbox(store.getNotifications(req.user.id)||[]);
-  if(id&&!list.some(n=>String(n.id)===id))return res.status(404).json({ok:false,error:'notification_not_found'});
-  // Never mark financial/social/copy notifications read as a side effect.
-  for(const n of list)if(n.id!=null&&(!id||String(n.id)===id))store.markNotifRead(req.user.id,String(n.id));
-  res.setHeader('Cache-Control','no-store');res.json({ok:true});
+  try {await notificationWrite(()=>{
+    const list=adminInbox(store.getNotifications(String(req.user.id))||[]);
+    if(id&&!list.some(n=>String(n.id)===id))throw Error('notification_not_found');
+    for(const n of list)if(n.id!=null&&(!id||String(n.id)===id))store.markNotifRead(String(req.user.id),String(n.id));
+  });res.json({ok:true});}
+  catch(e){res.status(e.message==='notification_not_found'?404:503).json({ok:false,error:e.message==='notification_not_found'?'notification_not_found':'notifications_unavailable'});}
 });
 
 // ---- Support chat (user side) ----
