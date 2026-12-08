@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+
+<html dir="rtl" lang="ar">
+<head>
+<meta content="no-store, no-cache, must-revalidate" http-equiv="Cache-Control"/>
+<meta content="no-cache" http-equiv="Pragma"/>
+<meta content="0" http-equiv="Expires"/>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" name="viewport"/>
+<title>Apex — العقود الآجلة</title>
+<style>
+:root{
+  --bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;
+  --txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;
+  --green:#0ecb81;--red:#f6465d;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);color:var(--txt);
+  max-width:480px;margin:0 auto;padding-bottom:150px;min-height:100vh;position:relative;overflow-x:hidden}
+
+.hdr{display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 14px 12px;
+  background:linear-gradient(135deg,#1b1f24,#0f1216);position:sticky;top:0;z-index:20;border-bottom:1px solid var(--border)}
+.hdr .bk{width:36px;height:36px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+  background:var(--panel2);border:1px solid var(--border);border-radius:11px;cursor:pointer;color:var(--txt);font-size:22px;text-decoration:none}
+.hdr .ttl{flex:1}
+.hdr .ttl b{font-size:16px;font-weight:900;display:block}
+.hdr .ttl span{font-size:11px;color:var(--gold2);font-weight:700}
+.hdr .fbal{text-align:end}
+.hdr .fbal .l{font-size:10px;color:var(--muted);font-weight:700}
+.hdr .fbal .v{font-size:14px;font-weight:900;direction:ltr}
+
+/* search */
+.searchwrap{margin:12px 14px 0;position:relative}
+.searchwrap input{width:100%;box-sizing:border-box;padding:11px 40px 11px 14px;border-radius:12px;
+  background:var(--panel);border:1px solid var(--border);color:var(--txt);font-size:14px;font-weight:700;outline:none;direction:ltr;text-align:right}
+.searchwrap input:focus{border-color:var(--gold2)}
+.searchwrap .ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:15px;pointer-events:none}
+.searchwrap .hint{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--gold2);font-weight:800;display:none}
+.searchwrap.busy .ico{display:none}.searchwrap.busy .hint{display:block}
+.sresults{position:absolute;top:100%;left:0;right:0;margin-top:6px;background:#0e1621;border:1px solid var(--border);border-radius:12px;max-height:280px;overflow-y:auto;z-index:60;display:none;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.sresults.on{display:block}
+.sres-item{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid #17212e;cursor:pointer}
+.sres-item:last-child{border-bottom:none}
+.sres-item:hover,.sres-item.hl{background:#17212e}
+.sres-item b{font-size:14px;font-weight:800}
+.sres-item .q{color:var(--muted);font-weight:600;font-size:11px}
+.sres-item .px{color:var(--gold2);font-size:12px;font-weight:700;direction:ltr}
+.sres-empty{padding:14px;text-align:center;color:var(--muted);font-size:12px}
+
+/* symbol tabs */
+.symtabs{display:none}
+.symtabs::-webkit-scrollbar{display:none}
+.symtab{flex:0 0 auto;padding:8px 15px;border-radius:11px;background:var(--panel);border:1px solid var(--border);
+  font-size:13px;font-weight:800;cursor:pointer;color:var(--muted);transition:.2s;white-space:nowrap}
+.symtab.on{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;border-color:transparent}
+
+/* price head */
+.phead{display:flex;align-items:flex-end;justify-content:space-between;padding:14px 18px 6px}
+.phead .px{font-size:30px;font-weight:900;direction:ltr;letter-spacing:-.5px}
+.phead .px.up{color:var(--green)}.phead .px.dn{color:var(--red)}
+.phead .meta{text-align:end;font-size:11px;color:var(--muted);direction:ltr;line-height:1.9}
+.phead .meta b{color:var(--txt);font-weight:700}
+.phead .chg{font-size:14px;font-weight:800;direction:ltr;padding:3px 9px;border-radius:8px;display:inline-block}
+.chg.up{color:#04180f;background:linear-gradient(90deg,#0ecb81,#0a9d64)}
+.chg.dn{color:#fff;background:linear-gradient(90deg,#f6465d,#c62b40)}
+
+/* interval bar */
+.ivbar{display:flex;gap:6px;padding:4px 14px 8px}
+.iv{flex:1;text-align:center;padding:6px 0;border-radius:9px;font-size:12px;font-weight:800;
+  background:var(--panel);border:1px solid var(--border);color:var(--muted);cursor:pointer}
+.iv.on{color:var(--gold2);border-color:var(--gold2)}
+
+/* chart */
+.chartwrap{margin:0;background:var(--panel);border-top:1px solid var(--border);border-bottom:1px solid var(--border);overflow:hidden;position:relative}
+.chartwrap a,#tv-attr-logo,#tradingview-widget-container__widget+div,.tv-widget-copyright,[class*="tv-"][class*="copyright"]{display:none !important}
+.chartbox{position:relative;width:100%}
+.chartmark{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;pointer-events:none;z-index:2;opacity:.1;user-select:none}
+.chartmark svg{width:94px;height:94px;fill:none;stroke:#e0a615;stroke-width:6;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 5px #e0a615) drop-shadow(0 0 13px #e0a615)}
+.chartmark .nm{font-size:20px;font-weight:900;letter-spacing:5px;color:#e0a615;line-height:1;text-shadow:0 0 10px #e0a615}
+.chartmax{position:absolute;bottom:10px;left:10px;z-index:6;width:38px;height:38px;display:flex;align-items:center;justify-content:center;background:rgba(22,27,34,.9);border:1px solid var(--border);border-radius:10px;color:var(--txt);cursor:pointer;padding:0;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);box-shadow:0 2px 8px rgba(0,0,0,.35);-webkit-tap-highlight-color:transparent;transition:background .15s,border-color .15s}
+.chartmax svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2.2}
+.chartmax:active{background:#e0a615;border-color:#e0a615;color:#0b0e11}
+.chartwrap.max .chartmax{bottom:calc(env(safe-area-inset-bottom) + 12px)}
+.chartwrap.max{position:fixed;inset:0;left:50%;transform:translateX(-50%);margin:0;z-index:999;background:var(--panel);border:0;max-width:480px;padding-top:env(safe-area-inset-top)}
+.chartwrap.max #chart{height:70vh}
+#chart{width:100%;height:46vh;min-height:300px;display:block;position:relative}
+#volpane{width:100%;height:90px;display:block;position:relative}
+.chartwrap .ld{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;z-index:5;background:var(--panel)}
+.malegend{display:flex;gap:12px;padding:2px 6px 6px;font-size:10px;font-weight:800;direction:ltr}
+.malegend span{display:inline-flex;align-items:center;gap:3px}
+.malegend i{width:10px;height:2px;display:inline-block;border-radius:2px}
+</style>
+<style>
+/* order book mini */
+.book{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 14px 0}
+.book .col{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:8px 10px}
+.book .col h5{font-size:10px;color:var(--muted);font-weight:800;margin-bottom:5px;display:flex;justify-content:space-between}
+.book .row{display:flex;justify-content:space-between;font-size:11px;direction:ltr;padding:2px 0;position:relative;font-variant-numeric:tabular-nums}
+.book .row span{position:relative;z-index:1}
+.book .row .bar{position:absolute;top:0;bottom:0;right:0;border-radius:3px;opacity:.14}
+.book .ask .p{color:var(--red)}.book .ask .bar{background:var(--red)}
+.book .bid .p{color:var(--green)}.book .bid .bar{background:var(--green)}
+
+/* leverage + margin */
+.tcard{margin:14px 14px 0;background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:14px}
+.lev-lbl{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:9px}
+.lev-lbl b{color:var(--gold2);font-size:15px;font-weight:900}
+.levs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.levs::-webkit-scrollbar{display:none}
+.lev{flex:0 0 auto;min-width:52px;text-align:center;padding:8px 0;border-radius:10px;font-size:13px;font-weight:800;
+  background:var(--panel2);border:1px solid var(--border);color:var(--txt);cursor:pointer}
+.lev.on{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;border-color:transparent}
+
+.fld{margin-top:13px}
+.fld label{display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:7px}
+.inp{display:flex;align-items:center;background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:0 12px;height:48px}
+.inp input{flex:1;background:none;border:0;color:var(--txt);font-family:inherit;font-size:16px;font-weight:800;outline:none;direction:ltr;text-align:start}
+.inp .u{font-size:13px;color:var(--muted);font-weight:800}
+.pcts{display:flex;gap:6px;margin-top:9px}
+.pct{flex:1;text-align:center;padding:7px 0;border-radius:9px;font-size:12px;font-weight:800;
+  background:var(--panel2);border:1px solid var(--border);color:var(--muted);cursor:pointer}
+.pct:active{transform:scale(.97)}
+
+/* summary rows */
+.srow{display:flex;justify-content:space-between;font-size:12px;margin-top:11px}
+.srow .k{color:var(--muted);font-weight:700}
+.srow .v{font-weight:800;direction:ltr}
+.srow .v.fee{color:var(--gold2)}
+.feehint{margin-top:10px;font-size:11px;color:var(--gold2);background:rgba(224,166,21,.10);
+  border:1px solid rgba(224,166,21,.25);border-radius:10px;padding:9px 11px;line-height:1.6}
+
+/* long/short buttons */
+.lsbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.lsbtn{padding:15px 0;border:0;border-radius:14px;font-family:inherit;font-size:15px;font-weight:900;cursor:pointer;color:#fff}
+.lsbtn.long{background:linear-gradient(135deg,#0ecb81,#0a9d64)}
+.lsbtn.short{background:linear-gradient(135deg,#f6465d,#c62b40)}
+.lsbtn:active{transform:scale(.98)}
+.lsbtn small{display:block;font-size:11px;font-weight:700;opacity:.9;margin-top:2px;direction:ltr}
+
+/* positions */
+.sec-head{display:flex;align-items:center;justify-content:space-between;padding:20px 18px 10px}
+.sec-head b{font-size:15px;font-weight:800}
+.sec-head .pill{font-size:11px;color:var(--gold2);background:rgba(224,166,21,.12);padding:3px 9px;border-radius:8px;font-weight:800}
+.pos{margin:0 14px 10px;background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:13px 14px}
+.pos .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:9px}
+.pos .sy{display:flex;align-items:center;gap:8px}
+.pos .sy b{font-size:14px;font-weight:900}
+.pos .side{font-size:10px;font-weight:900;padding:2px 8px;border-radius:6px}
+.pos .side.long{color:#04180f;background:var(--green)}
+.pos .side.short{color:#fff;background:var(--red)}
+.pos .lev{font-size:10px;color:var(--muted);font-weight:800;background:var(--panel2);padding:2px 7px;border-radius:6px}
+.pos .pnl{text-align:end}
+.pos .pnl .v{font-size:16px;font-weight:900;direction:ltr}
+.pos .pnl .r{font-size:11px;font-weight:800;direction:ltr}
+.pos .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin:6px 0 10px}
+.pos .grid .c .k{font-size:10px;color:var(--muted);font-weight:700}
+.pos .grid .c .val{font-size:12px;font-weight:800;direction:ltr;margin-top:2px}
+.pos .cls{width:100%;padding:11px 0;border:1px solid var(--border);border-radius:11px;background:var(--panel2);
+  color:var(--txt);font-family:inherit;font-size:13px;font-weight:800;cursor:pointer}
+.pos .cls:active{background:#242c36}
+/* أزرار الصفقة: الرافعة / حد الربح والخسارة / إغلاق */
+.pactions{display:grid;grid-template-columns:auto auto 1fr;gap:8px;margin-top:4px}
+.pbtn-ic{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  padding:8px 12px;border:1px solid var(--border);border-radius:11px;background:var(--panel2);color:var(--txt);
+  font-family:inherit;font-size:10px;font-weight:800;cursor:pointer;white-space:nowrap}
+.pbtn-ic:active{background:#242c36}
+.pbtn-ic svg{width:18px;height:18px;stroke:var(--gold2);fill:none;stroke-width:1.9}
+.pos .tpsl-line{display:flex;gap:14px;font-size:11px;font-weight:800;margin:0 0 9px;direction:ltr}
+.pos .tpsl-line .tp{color:var(--green)} .pos .tpsl-line .sl{color:var(--red)}
+/* modal سفلي */
+.modal{position:fixed;inset:0;z-index:200;display:none;align-items:flex-end;justify-content:center}
+.modal.show{display:flex}
+.modal .mbg{position:absolute;inset:0;background:rgba(4,6,9,.6);backdrop-filter:blur(3px)}
+.modal .mcard{position:relative;width:100%;max-width:480px;background:var(--panel);border:1px solid var(--border);
+  border-radius:20px 20px 0 0;padding:20px 18px calc(22px + env(safe-area-inset-bottom));z-index:1;animation:mup .28s ease}
+@keyframes mup{from{transform:translateY(100%)}to{transform:translateY(0)}}
+.modal .mh{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.modal .mh b{font-size:17px;font-weight:900}
+.modal .mh .x{width:32px;height:32px;border-radius:9px;background:var(--panel2);border:1px solid var(--border);color:var(--txt);font-size:19px;cursor:pointer}
+.mfield{margin-bottom:14px}
+.mfield label{display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:7px}
+.mfield .inp{display:flex;align-items:center;background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:0 12px}
+.mfield .inp input{flex:1;background:none;border:0;color:var(--txt);font-family:inherit;font-size:16px;padding:13px 0;outline:none;direction:ltr}
+.mfield .inp .u{font-size:12px;color:var(--muted);font-weight:800}
+.mconfirm{width:100%;border:0;border-radius:13px;font-family:inherit;font-size:15px;font-weight:900;padding:15px 0;cursor:pointer;color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2));box-shadow:0 6px 18px rgba(224,166,21,.25)}
+.mconfirm:active{transform:scale(.98)}
+.levbig{display:flex;align-items:center;justify-content:center;gap:18px;margin:6px 0 16px}
+.levbig .step{width:46px;height:46px;border-radius:50%;border:1px solid var(--border);background:var(--panel2);color:var(--gold2);font-size:26px;font-weight:900;cursor:pointer;line-height:1}
+.levbig .step:active{background:#242c36}
+.levbig .lv{font-size:40px;font-weight:900;color:var(--gold1);min-width:120px;text-align:center;direction:ltr}
+.levrange{width:100%;margin:4px 0 6px;accent-color:var(--gold2)}
+.levticks{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);font-weight:800;direction:ltr;margin-bottom:14px}
+.levmax{font-size:11px;color:var(--muted);font-weight:700;margin-bottom:16px;text-align:center}
+/* شريط إجمالي الربح/الخسارة + إغلاق الكل */
+.possum{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:11px 14px;margin-bottom:12px}
+.possum .sm{display:flex;flex-direction:column;gap:3px}
+.possum .sm .k{font-size:11px;color:var(--muted);font-weight:700}
+.possum .sm b{font-size:16px;font-weight:900;direction:ltr}
+.closeall{border:0;border-radius:10px;font-family:inherit;font-size:13px;font-weight:900;padding:10px 16px;cursor:pointer;color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2));white-space:nowrap}
+.closeall:active{transform:scale(.97)}
+/* تبويبات: أوامر معلقة / صفقات / سجل */
+.ptabs{display:flex;align-items:center;gap:8px;padding:4px 2px 12px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.ptab{display:flex;align-items:center;gap:7px;padding:8px 13px;border:0;background:none;color:var(--muted);font-family:inherit;font-size:14px;font-weight:800;cursor:pointer;border-radius:10px}
+.ptab.on{color:var(--gold1);background:var(--panel2)}
+.ptab svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.9}
+.ptab .pill{background:var(--panel);color:inherit;border:1px solid var(--border);font-size:11px;padding:1px 7px;border-radius:8px}
+.ptab-ic{margin-inline-start:auto;width:38px;height:38px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border);background:var(--panel2);border-radius:10px;color:var(--txt);cursor:pointer}
+.ptab-ic.on{color:var(--gold1);border-color:var(--gold2);background:var(--panel)}
+.ptab-ic svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.8}
+/* مبدّل نوع الأمر (سوق/حد) */
+.otype{display:flex;gap:6px;background:var(--panel2);border:1px solid var(--border);border-radius:11px;padding:4px;margin-bottom:4px}
+.otype button{flex:1;padding:8px 0;border:0;border-radius:8px;background:none;color:var(--muted);font-family:inherit;font-size:13px;font-weight:800;cursor:pointer}
+.otype button.on{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02}
+.up{color:var(--green)}.dn{color:var(--red)}
+.empty{text-align:center;color:var(--muted);font-size:12.5px;padding:26px 14px}
+
+/* history */
+.hitem{display:flex;justify-content:space-between;align-items:center;margin:0 14px 8px;
+  background:var(--panel);border:1px solid var(--border);border-radius:13px;padding:11px 13px}
+.hitem .l b{font-size:13px;font-weight:800}
+.hitem .l span{font-size:10.5px;color:var(--muted);direction:ltr;display:block;margin-top:2px}
+.hitem .r{text-align:end}
+.hitem .r .v{font-size:13px;font-weight:900;direction:ltr}
+.hitem .r .f{font-size:10px;color:var(--gold2);direction:ltr;margin-top:2px}
+/* transfer history */
+.xitem{display:flex;justify-content:space-between;align-items:center;margin:0 14px 8px;
+  background:var(--panel);border:1px solid var(--border);border-radius:13px;padding:11px 13px}
+.xitem .l{display:flex;align-items:center;gap:9px}
+.xitem .l .ar{width:30px;height:30px;flex:0 0 auto;border-radius:9px;display:flex;align-items:center;justify-content:center;
+  background:var(--panel2);border:1px solid var(--border);color:var(--gold2);font-size:15px;font-weight:900}
+.xitem .l .ar.in{color:var(--green)}.xitem .l .ar.out{color:var(--red)}
+.xitem .l .tx b{font-size:12.5px;font-weight:800;display:block}
+.xitem .l .tx span{font-size:10.5px;color:var(--muted);direction:ltr;display:block;margin-top:2px}
+.xitem .r{font-size:13px;font-weight:900;direction:ltr}
+.xitem .r.in{color:var(--green)}.xitem .r.out{color:var(--red)}
+
+/* revenue banner */
+.rev{margin:6px 14px 0;background:linear-gradient(135deg,#1b1f24,#12151a);border:1px solid var(--border);
+  border-radius:14px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center}
+.rev .k{font-size:11px;color:var(--muted);font-weight:700}
+.rev .v{font-size:16px;font-weight:900;color:var(--gold2);direction:ltr}
+
+/* bottom nav */
+.bnav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;
+  display:grid;grid-template-columns:repeat(5,1fr);background:#0f1216;border-top:1px solid var(--border);
+  padding:8px 0 calc(8px + env(safe-area-inset-bottom));z-index:30}
+.bnav a{display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--muted);text-decoration:none;font-size:10px;font-weight:700}
+.bnav a svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8}
+.bnav a.active{color:var(--gold2)}
+
+.toast{position:fixed;bottom:160px;left:50%;transform:translate(-50%,20px);background:#20272f;color:#fff;
+  padding:12px 20px;border-radius:12px;font-size:13px;font-weight:700;opacity:0;pointer-events:none;
+  transition:.3s;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.5);max-width:88%;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+</style>
+<style>[hidden]{display:none!important}#nativeTransferCard select,#nativeTransferCard input{width:100%;padding:10px;margin:5px 0;background:var(--panel2);border:1px solid var(--border);border-radius:9px;color:var(--txt)}#nativeTransferCard button{padding:9px 15px;margin:7px 4px;background:var(--panel2);border:1px solid var(--gold2);border-radius:9px;color:var(--gold1)}button:disabled{opacity:.45;cursor:wait}.fbal,.meta b,.px{font-variant-numeric:tabular-nums}</style></head>
+<body>
+<!-- HEADER -->
+<div class="hdr">
+<a class="bk" href="index.html">›</a>
+<div class="ttl"><b>العقود الآجلة</b><span>USDT · عقود دائمة · هامش معزول</span></div>
+<a class="fbal" href="wallet.html?acc=futures" style="text-decoration:none;color:inherit;cursor:pointer"><div class="l">حقوق ملكية العقود (USDT)</div><div class="v" id="fbal">--</div></a>
+</div>
+<!-- SEARCH -->
+<div hidden="" id="futuresStatus" role="status" style="margin:10px 14px;padding:10px;border:1px solid var(--border);border-radius:10px;color:var(--txt);font-size:12px"></div><button hidden="" id="nativeRetry">تحقق من الطلب</button><a href="wallet.html?acc=funding" style="display:block;margin:12px 14px;color:var(--gold2)">التحويل من المحفظة</a><div id="marketSourceNote" style="margin:8px 14px;color:var(--muted);font-size:12px;line-height:1.8">جميع بيانات السوق تُقرأ من سيرفر المنصة</div>
+<div class="searchwrap" id="searchWrap">
+<input autocomplete="off" id="coinSearch" inputmode="text" placeholder="ابحث عن أي عملة (مثال: DOGE, ADA, LINK)" spellcheck="false" type="text"/>
+<span class="ico">🔍</span>
+<span class="hint">جارٍ البحث…</span>
+<div class="sresults" id="sresults"></div>
+</div>
+<div class="symtabs" id="symtabs"></div>
+<!-- PRICE HEAD -->
+<div class="phead">
+<div>
+<div class="px" id="lastPx">--</div>
+<div style="margin-top:6px"><span class="chg" id="chg24">--</span></div>
+</div>
+<div class="meta"><div>Mark <b id="markPx">--</b></div>
+<div>24h High <b id="hi24">--</b></div>
+<div>24h Low <b id="lo24">--</b></div>
+<div>Vol <b id="vol24">--</b></div>
+</div>
+</div>
+<!-- INTERVAL -->
+<div class="ivbar" id="ivbar"></div>
+<!-- CHART -->
+<div class="chartwrap">
+<div class="malegend">
+<span style="color:#e0a615"><i style="background:#e0a615"></i>MA7</span>
+<span style="color:#2f83fb"><i style="background:#2f83fb"></i>MA25</span>
+<span style="color:#e256c9"><i style="background:#e256c9"></i>MA99</span>
+</div>
+<div class="chartbox">
+<div id="chart"></div>
+<div class="chartmark"><svg viewbox="0 0 100 100"><path d="M20 84 L50 16 L80 84 M33 60 L67 60"></path></svg><div class="nm">Apex</div></div>
+<button aria-label="تكبير الشارت" class="chartmax" data-futures-event="event-55"><svg viewbox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5"></path></svg></button>
+</div>
+<div id="volpane"></div>
+<div class="ld" id="chartLd">… تحميل الرسم البياني</div>
+</div>
+<!-- ORDER BOOK -->
+<div class="book">
+<div class="col"><h5><span>طلبات البيع</span><span>USDT</span></h5><div id="asks"></div></div>
+<div class="col"><h5><span>طلبات الشراء</span><span>USDT</span></h5><div id="bids"></div></div>
+</div>
+<!-- TRADE CARD -->
+<div class="tcard">
+<div class="lev-lbl"><span>الرافعة المالية</span><b id="levLbl">10x</b></div>
+<div class="levs" id="levs"></div>
+<div class="otype" style="margin-top:13px">
+<button class="on" data-futures-event="event-77" id="otMarket">سوق (Market)</button>
+<button data-futures-event="event-78" id="otLimit">حد (Limit)</button>
+</div>
+<div class="fld" id="limitFld" style="display:none">
+<label for="limitInp">سعر التنفيذ (Limit)</label>
+<div class="inp"><input id="limitInp" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div>
+</div>
+<div class="fld">
+<label for="marginInp">الهامش (Margin)</label>
+<div class="inp"><input id="marginInp" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div>
+<div class="pcts">
+<div class="pct" data-futures-event="event-90">25%</div>
+<div class="pct" data-futures-event="event-91">50%</div>
+<div class="pct" data-futures-event="event-92">75%</div>
+<div class="pct" data-futures-event="event-93">100%</div>
+</div>
+</div>
+<div class="srow"><span class="k">الحجم (القيمة الاسمية)</span><span class="v" id="notional">0.00 USDT</span></div>
+<div class="srow"><span class="k">سعر التصفية التقريبي</span><span class="v" id="liqPx">--</span></div>
+<div class="srow"><span class="k">الرصيد المتاح للتداول</span><span class="v" id="availBal">--</span></div>
+<div class="srow"><span class="k">المحجوز في الصفقات (هامش)</span><span class="v" id="lockBal">0.00</span></div>
+<div class="lsbtns">
+<button class="lsbtn long" data-futures-event="event-107" data-native-write="1"><span data-i18n="buy">شراء / صعود</span><small>Long</small></button>
+<button class="lsbtn short" data-futures-event="event-110" data-native-write="1"><span data-i18n="sell">بيع / هبوط</span><small>Short</small></button>
+</div>
+</div>
+<!-- REVENUE (داخلي فقط — غير ظاهر للمستخدم) -->
+<span id="feeTotal" style="display:none"></span>
+<!-- POSITIONS / ORDERS / HISTORY TABS -->
+<div class="ptabs">
+<button class="ptab" data-futures-event="event-115"><svg viewbox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"></path><circle cx="18" cy="17" r="2.6"></circle></svg>الأوامر المعلقة<span class="pill" id="ordCount">0</span></button>
+<button class="ptab on" data-futures-event="event-120"><svg viewbox="0 0 24 24"><path d="M3 17l5-5 4 3 6-7M14 8h5v5"></path></svg>الصفقات<span class="pill" id="posCount">0</span></button>
+<button aria-label="السجل" class="ptab-ic" data-futures-event="event-124" id="histTabBtn"><svg viewbox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7M9 8h3"></path></svg></button>
+</div>
+<div class="ppane" id="ordPane" style="display:none"><div id="ordList"></div></div>
+<div class="ppane" id="posPane"><div id="posSummary"></div><div id="posList"></div></div>
+<div class="ppane" id="histPane" style="display:none"><div id="histList"></div></div>
+<!-- TRANSFER HISTORY (سجل عمليات التحويل) -->
+<div class="sec-head"><b>سجل التحويلات</b><span class="pill" id="xferCount">0</span></div>
+<div id="xferList"></div>
+<!-- BOTTOM NAV -->
+<nav class="bnav">
+<a href="index.html"><svg viewbox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"></path></svg><span data-i18n="navHome">الرئيسية</span></a>
+<a href="markets.html"><svg viewbox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"></path></svg><span data-i18n="navMarkets">الأسواق</span></a>
+<a href="trading.html"><svg viewbox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"></path></svg><span data-i18n="navTrading">التداول</span></a>
+<a class="active" href="futures.html"><svg viewbox="0 0 24 24"><path d="M3 3v18h18M8 14l3-3 3 3 4-5"></path></svg><span data-i18n="navFutures">عقود آجلة</span></a>
+<a href="wallet.html"><svg viewbox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM16 13h.01"></path></svg><span data-i18n="navWallet">المحفظة</span></a>
+</nav>
+<div class="toast" id="toast"></div>
+<!-- ===== MODAL: حد الربح / حد الخسارة ===== -->
+<div class="modal" id="mTpsl">
+<div class="mbg" data-futures-event="event-161"></div>
+<div class="mcard">
+<div class="mh"><b>حد الربح وحد الخسارة</b><button class="x" data-futures-event="event-165">×</button></div>
+<div id="tpslInfo" style="font-size:12px;color:var(--muted);font-weight:700;margin-bottom:14px;direction:ltr"></div>
+<div class="mfield"><label>حد الربح (Take Profit) — السعر</label>
+<div class="inp"><input id="tpInp" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div></div>
+<div class="mfield"><label>حد الخسارة (Stop Loss) — السعر</label>
+<div class="inp"><input id="slInp" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div></div>
+<button class="mconfirm" data-futures-event="event-177" data-native-write="1">تأكيد</button>
+<button class="mconfirm" data-futures-event="event-178" data-native-write="1" style="background:var(--panel2);color:var(--txt);box-shadow:none;margin-top:10px">إزالة الحدود</button>
+</div>
+</div>
+<!-- ===== MODAL: ضبط الرافعة المالية ===== -->
+<div class="modal" id="mLev">
+<div class="mbg" data-futures-event="event-180"></div>
+<div class="mcard">
+<div class="mh"><b>ضبط الرافعة المالية</b><button class="x" data-futures-event="event-184">×</button></div>
+<div class="levbig"><button class="step" data-futures-event="event-186">−</button><div class="lv" id="levBig">10x</div><button class="step" data-futures-event="event-188">+</button></div>
+<input class="levrange" data-futures-event="event-189" id="levRange" max="100" min="1" type="range" value="10"/>
+<div class="levticks"><span>1x</span><span>25x</span><span>50x</span><span>75x</span><span>100x</span></div>
+<div class="levmax" id="levMax"></div>
+<button class="mconfirm" data-futures-event="event-198" data-native-write="1">تأكيد</button>
+</div>
+</div>
+<!-- ===== MODAL: الإغلاق الجزئي ===== -->
+<div class="modal" id="mClose">
+<div class="mbg" data-futures-event="event-200"></div>
+<div class="mcard">
+<div class="mh"><b>إغلاق الصفقة</b><button class="x" data-futures-event="event-204">×</button></div>
+<div id="closeInfo" style="font-size:12px;color:var(--muted);font-weight:700;margin-bottom:14px;direction:ltr"></div>
+<div class="levbig"><button class="step" data-futures-event="event-207">−</button><div class="lv" id="closeBig">100%</div><button class="step" data-futures-event="event-209">+</button></div>
+<input class="levrange" data-futures-event="event-210" id="closeRange" max="100" min="1" type="range" value="100"/>
+<div class="levticks"><span>1%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+<div class="otype" style="margin-bottom:14px">
+<button data-futures-event="event-218">25%</button><button data-futures-event="event-219">50%</button>
+<button data-futures-event="event-220">75%</button><button data-futures-event="event-221">100%</button>
+</div>
+<div class="levmax" id="closeEst"></div>
+<button class="mconfirm" data-futures-event="event-223" data-native-write="1">تأكيد الإغلاق</button>
+</div>
+</div>
+<style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
+<script src="api-config.js"></script>
+<script src="session-core.js"></script>
+<script src="guest-session.js"></script>
+<script src="i18n.js"></script>
+<script src="apx-coin.js"></script>
+<script src="/lib/lightweight-charts.js"></script>
+<script src="futures-fix-1.js?v=market-repair-3"></script>
+<script src="futures-fix-2.js?v=market-repair-3"></script>
+<script src="futures-fix-3.js?v=market-repair-3"></script>
+<script src="futures-fix-events.js?v=market-repair-3"></script>
+</body>
+</html>
