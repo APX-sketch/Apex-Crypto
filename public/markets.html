@@ -169,6 +169,12 @@ html[data-theme=light] .bnav{background:#ffffff}
 .market-stats{padding:8px 12px;color:var(--muted);font-size:11px;line-height:1.7}.mrow:focus-visible{outline:1px solid var(--gold2);outline-offset:-2px}
 @media(max-width:360px){.mrow,.sortbar{grid-template-columns:26px minmax(0,1fr) 100px 62px;column-gap:6px}.mrow>.mpx{width:100px;font-size:12px}.mrow>.mpc{width:62px;font-size:11px}.mrow>.nm b{font-size:12px}.mrow>.axic{max-width:26px;max-height:26px}}
 </style>
+<style>
+.mrow>.nm{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:5px;overflow:hidden}
+.mrow>.nm>b{width:100%;margin:0;text-align:right;line-height:1.35;direction:ltr}
+.mrow>.nm>.coin-volume{display:block;width:100%;text-align:right;direction:rtl;line-height:1.4;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow>.nm>.coin-volume bdi{direction:ltr;unicode-bidi:isolate}
+</style>
 <!-- HEADER -->
 <div class="hdr">
   <div class="ttl">الأسواق</div>
@@ -188,26 +194,18 @@ html[data-theme=light] .bnav{background:#ffffff}
 <!-- SUB TABS (crypto only) -->
 <div class="subs" id="subs">
   <button class="sub active" data-s="spot">التداول الفوري</button>
+  <button class="sub" data-s="usdt">USDT</button>
   <button class="sub" data-s="usdm">USD-M</button>
   <button class="sub" data-s="coinm">COIN-M</button>
   <button class="sub" data-s="options">الخيارات</button>
 </div>
 <!-- SORT BAR -->
-<div class="quotes" id="quoteFilters" aria-label="عملة تسعير الزوج">
-<button type="button" class="quote-filter" data-quote="ALL">الكل</button>
-<button type="button" class="quote-filter active" data-quote="USDT">USDT</button>
-<button type="button" class="quote-filter" data-quote="USDC">USDC</button>
-<button type="button" class="quote-filter" data-quote="BTC">BTC</button>
-<button type="button" class="quote-filter" data-quote="ETH">ETH</button>
-<button type="button" class="quote-filter" data-quote="BNB">BNB</button>
-</div>
 <div class="sortbar" id="sortbar">
 <span class="sortopt sort-name" data-k="name">الزوج <i class="ar"></i></span>
 <span class="sortopt sort-price" data-k="price">آخر سعر <i class="ar"></i></span>
-<span class="sortopt sort-change on" data-k="chg">24 ساعة <i class="ar">▼</i></span>
+<span class="sortopt sort-change" data-k="chg">24 ساعة <i class="ar"></i></span>
 </div>
 <!-- LIST -->
-<div id="marketCatalogInfo" class="market-stats" aria-live="polite"></div>
 <div class="mlist" id="mktBody"></div>
 <!-- BOTTOM NAV (التعدين أُزيل، أُضيف Square) -->
 <nav class="bnav">
@@ -282,14 +280,19 @@ function checkAlerts(){Object.keys(ALERTS).forEach(sym=>{const al=ALERTS[sym];if
 </script>
 <script>
 /* ===== الحالة: الفئة + التبويب الفرعي + الترتيب ===== */
-let CAT='fav',SUB='spot',QSTR='',QUOTE_FILTER='USDT';
-let SORT={key:'chg',dir:'desc'};
+let CAT='fav',SUB='spot',QSTR='';
+let SORT={key:'rank',dir:'asc'};
 /* يُرجع القائمة المفلترة حسب الفئة/التبويب */
 function catList(){
   let out=ROWS.slice();
   if(CAT==='fav'){return out.filter(r=>FAVS.includes(r.sym));}
   if(CAT!=='crypto')return [];
-  if(SUB==='spot'&&QUOTE_FILTER!=='ALL'){out=out.filter(r=>r.quote===QUOTE_FILTER);}
+  if(SUB==='spot'){
+    const order=['USDT','USDC','FDUSD','USD','BTC','ETH','BNB'],selected=new Map();
+    const score=q=>{const i=order.indexOf(q);return i<0?99:i;};
+    for(const row of out){const previous=selected.get(row.base);if(!previous||score(row.quote)<score(previous.quote)||(score(row.quote)===score(previous.quote)&&row.sym<previous.sym))selected.set(row.base,row);}
+    out=Array.from(selected.values());
+  }else if(SUB==='usdt'){out=out.filter(r=>r.quote==='USDT');}
   else if(SUB==='usdm'){out=out.filter(r=>r.quote==='USDT');out.forEach(r=>r.mkt='USDⓈ-M');}
   else if(SUB==='coinm'){out=out.filter(r=>r.quote==='USDT');out.forEach(r=>r.mkt='COIN-M');}
   else if(SUB==='options'){return [];}
@@ -298,6 +301,7 @@ function catList(){
 function sortList(list){
   const k=SORT.key,s=SORT.dir==='desc'?-1:1;
   return list.sort((a,b)=>{
+    if(k==='rank')return (a.rank||999999)-(b.rank||999999)||a.base.localeCompare(b.base);
     if(k==='name')return s*a.base.localeCompare(b.base);
     if(k==='vol')return s*((a.vol||0)-(b.vol||0));
     if(k==='price')return s*((a.price||0)-(b.price||0));
@@ -317,7 +321,7 @@ function emptyState(){
 function priceText(r,p){var n=Number(p);if(!Number.isFinite(n)||n<=0)return '—';var d=Number.isInteger(r.precision)?r.precision:(n>=1?2:n>=.01?4:n>=.0001?6:8);return n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});}
 function rowHtml(r){
  const up=r.pct>=0,isApx=(window.APX&&r.base===APX.BASE),logo=isApx?'<span class="apxlogo">A</span>':icoImg(r.base),tag=r.mkt?'<span class="tag">'+esc(r.mkt)+'</span>':'';
- return '<div class="mrow" data-sym="'+esc(r.sym)+'" tabindex="0" role="button" aria-label="تداول '+esc(r.base+'/'+r.quote)+'">'+logo+'<div class="nm"><b>'+esc(r.base+'/'+r.quote)+tag+'</b><span>'+esc(r.name||r.base)+' · حجم '+fmtVol(r.vol)+' '+esc(r.quote)+'</span></div><span class="mpx px eq"><span class="price-value">'+priceText(r,r.price)+'</span><small class="price-unit">'+esc(r.quote)+'</small></span><span class="mpc pc '+(up?'up':'dn')+'">'+(up?'+':'')+r.pct.toFixed(2)+'%</span></div>';
+ return '<div class="mrow" data-sym="'+esc(r.sym)+'" tabindex="0" role="button" aria-label="تداول '+esc(r.base+'/'+r.quote)+'">'+logo+'<div class="nm"><b>'+esc(r.base+'/'+r.quote)+tag+'</b><span class="coin-volume">حجم <bdi>'+fmtVol(r.vol)+' '+esc(r.quote)+'</bdi></span></div><span class="mpx px eq"><span class="price-value">'+priceText(r,r.price)+'</span><small class="price-unit">'+esc(r.quote)+'</small></span><span class="mpc pc '+(up?'up':'dn')+'">'+(up?'+':'')+r.pct.toFixed(2)+'%</span></div>';
 }
 function openMarketRow(el){if(!el)return;var futures=CAT==='crypto'&&(SUB==='usdm'||SUB==='coinm');location.href=(futures?'futures.html':'trading.html')+'?symbol='+encodeURIComponent(el.dataset.sym.toLowerCase());}
 $('mktBody').addEventListener('click',function(e){openMarketRow(e.target.closest('.mrow[data-sym]'));});
@@ -326,7 +330,7 @@ $('mktBody').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preven
    السبب: إعادة بناء innerHTML مع كل تحديث سعر (كل 6 ثوانٍ) كانت تحذف صور العملات
    وتُعيد طلبها → تختفي وترجع. هلق الصف والصورة يبقون بمكانهم ويتغيّر النص وحده. */
 function listSig(list){
-  return CAT+'|'+SUB+'|'+QUOTE_FILTER+'|'+QSTR+'|'+SORT.key+'|'+SORT.dir+'||'+list.map(r=>r.sym).join(',');
+  return CAT+'|'+SUB+'|'+QSTR+'|'+SORT.key+'|'+SORT.dir+'||'+list.map(r=>r.sym).join(',');
 }
 function updateRows(list){
   const body=$('mktBody');if(!body)return;
@@ -365,7 +369,6 @@ function updateRows(list){
   }
 }
 function render(){
-  const info=$('marketCatalogInfo');if(info)info.textContent=ROWS.length?ROWS.length.toLocaleString('ar')+' زوج تداول • '+new Set(ROWS.map(x=>x.base)).size.toLocaleString('ar')+' عملة • السعر بوحدة تسعير كل زوج':'';
   const body=$('mktBody');if(!body)return;
   if(CAT==='tradfi'){body.dataset.sig='';body.innerHTML='';renderTradFi();return;}
   if(CAT==='predict'){body.dataset.sig='';body.innerHTML='';renderPredict();return;}
@@ -560,7 +563,7 @@ function mkRow(d){
   const pct=d.priceChangePercent!=null?d.priceChangePercent:(d.P!=null?d.P:(d.changePct24h!=null?d.changePct24h:0));
   const vol=d.quoteVolume!=null?d.quoteVolume:(d.q!=null?d.q:(d.volume!=null?d.volume:0));
   const q=splitSym(sym);
-  return{sym,base:d.baseAsset||q.base,quote:d.quoteAsset||q.quote,name:d.name||d.baseAsset||q.base,updatedAt:d.updatedAt||null,source:d.source||'',precision:Number.isInteger(d.pricePrecision)?d.pricePrecision:null,price:parseFloat(last),pct:parseFloat(pct)||0,vol:parseFloat(vol)||0};
+  return{sym,base:d.baseAsset||q.base,quote:d.quoteAsset||q.quote,name:d.name||d.baseAsset||q.base,updatedAt:d.updatedAt||null,source:d.source||'',rank:Number(d.popularityRank)||999999,precision:Number.isInteger(d.pricePrecision)?d.pricePrecision:null,price:parseFloat(last),pct:parseFloat(pct)||0,vol:parseFloat(vol)||0};
 }
 /* Actual active exchange pairs, with each quote currency retained. */
 var _sqT=null,_sqSeq=0;
@@ -584,15 +587,13 @@ async function poll(){
     const arr=Array.isArray(raw)?raw:(Array.isArray(raw.data)?raw.data:Object.values(raw));
     ROWS=arr.map(mkRow).filter(Boolean).filter(r=>isFinite(r.price)&&r.price>0);
     try{if(window.APX&&typeof APX.cfg==='function'&&typeof APX.ticker==='function'&&APX.cfg().enabled){var _t=APX.ticker();var _row={sym:APX.SYM,base:APX.BASE,quote:'USDT',price:APX.live(),pct:parseFloat(_t.priceChangePercent)||0,vol:parseFloat(_t.quoteVolume)||0};var _i=ROWS.findIndex(function(x){return x.sym===APX.SYM;});if(_i>=0)ROWS[_i]=_row;else ROWS.unshift(_row);}}catch(_){}
-    var known=new Set(Array.from(document.querySelectorAll('#quoteFilters [data-quote]')).map(x=>x.dataset.quote));Array.from(new Set(ROWS.map(x=>x.quote))).sort().forEach(function(q){if(known.has(q))return;var b=document.createElement('button');b.type='button';b.className='quote-filter';b.dataset.quote=q;b.textContent=q;$('quoteFilters').appendChild(b);});
     checkAlerts();
     render();
-  }catch(e){var info=$('marketCatalogInfo');if(info)info.textContent=ROWS.length?'تعذّر التحديث؛ الأسعار المعروضة من آخر تحميل ناجح.':'تعذّر تحميل أزواج التداول من المزوّد؛ حاول مجدداً.';}
+  }catch(e){if(!ROWS.length){var body=$('mktBody');if(body)body.textContent='تعذّر تحميل الأسواق؛ أعد المحاولة.';}}
 }
 /* ===== الأحداث ===== */
 function syncBars(){
   $('subs').style.display=(CAT==='crypto')?'flex':'none';
-  $('quoteFilters').style.display=(CAT==='crypto'&&SUB==='spot')?'flex':'none';
   var showSort=(CAT==='fav')||(CAT==='crypto'&&SUB!=='options');
   $('sortbar').style.display=showSort?'flex':'none';
 }
@@ -604,11 +605,10 @@ $('cats').addEventListener('click',e=>{
   syncBars();
   render();
 });
-$('quoteFilters').addEventListener('click',function(e){var b=e.target.closest('[data-quote]');if(!b)return;QUOTE_FILTER=b.dataset.quote;document.querySelectorAll('.quote-filter').forEach(function(x){x.classList.toggle('active',x===b);});render();});
 $('subs').addEventListener('click',e=>{
   const b=e.target.closest('.sub');if(!b)return;
   document.querySelectorAll('.sub').forEach(c=>c.classList.remove('active'));
-  b.classList.add('active');SUB=b.dataset.s;syncBars();render();
+  b.classList.add('active');SUB=b.dataset.s;SORT={key:'rank',dir:'asc'};document.querySelectorAll('.sortopt').forEach(function(x){x.classList.remove('on');x.querySelector('.ar').textContent='';});syncBars();render();
 });
 $('sortbar').addEventListener('click',e=>{
   const o=e.target.closest('.sortopt');if(!o)return;
