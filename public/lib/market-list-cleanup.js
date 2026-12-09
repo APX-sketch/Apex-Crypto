@@ -1,6 +1,0 @@
-/* Keep the favorites tab; remove only star controls inside individual market rows. */
-(function(){'use strict';
-function sweep(root){const candidates=root.querySelectorAll?.('button,span,a,svg')||[];for(const el of candidates){const text=(el.textContent||'').trim(),title=(el.getAttribute('title')||'')+' '+(el.getAttribute('aria-label')||''),classes=el.getAttribute('class')||'';const marker=/^[★☆⭐]$/.test(text)||/(?:^|\s)(?:fav-btn|star-btn|favbtn|starbtn|fav|star|m-fav|mstar|coin-star|coin-fav|favstar|sd-fav)(?:\s|$)/.test(classes)||(/المفضلة|favorite/i.test(title)&&el.querySelector('svg'));
- if(!marker)continue;const row=el.closest('[data-symbol],[data-sym],[data-s],[data-coin],[data-base],tr,.mrow,.row,.m-item,.coin-row,.market-row,.market-item,.list-row');if(!row||row===el)continue;let control=el.closest('button,a')||el;if(control===row||!row.contains(control))control=el;control.remove();}}
-function boot(){sweep(document);new MutationObserver(records=>{for(const r of records){if(r.target.nodeType===1)sweep(r.target);}}).observe(document.body,{childList:true,subtree:true});}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
-})();
