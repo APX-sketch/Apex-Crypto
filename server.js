@@ -2377,7 +2377,7 @@ app.get('/api/markets', async (req, res) => {
   // ?symbols=BTCUSDT,ETHUSDT → أسعار العملات الظاهرة على الشاشة فقط (رد صغير جداً)
   const symsRaw = String(req.query.symbols || '').trim();
   if (symsRaw) {
-    const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{5,20}$/.test(x)).slice(0, Math.min(WATCH_LIMIT, 150));
+    const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{4,20}$/.test(x)).slice(0, Math.min(WATCH_LIMIT, 150));
     markets.touch(list);
     try { await markets.refreshSymbols(list); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
     res.setHeader('Cache-Control', 'private, max-age=0');
@@ -3690,6 +3690,11 @@ app.post('/api/orders', requireUser, async (req, res) => {
   if (!VALID_SYMBOL.test(sym)) return res.status(400).json({ error: 'bad_symbol' });
   if (!CCY_RE.test(base) || !CCY_RE.test(quote)) return res.status(400).json({ error: 'bad_currency' });
   if (sym !== base + quote) return res.status(400).json({ error: 'symbol_mismatch' });
+  if(sym!=='APXUSDT'){
+    try{const meta=await bproxy.get('/api/v3/exchangeInfo',{symbol:sym},3600000);const pair=(meta.symbols||[]).find(x=>x.symbol===sym);
+      if(!pair||pair.status!=='TRADING'||pair.isSpotTradingAllowed===false||pair.baseAsset!==base||pair.quoteAsset!==quote)return res.status(400).json({error:'unsupported_pair'});
+    }catch(_){return res.status(503).json({error:'pair_validation_unavailable'});}
+  }
   if (!(qty > 0) || !isFinite(qty)) return res.status(400).json({ error: 'bad_qty' });
   if (type === 'tpsl') {
     side = 'sell'; // TP/SL always protects a held base position by selling
@@ -3772,6 +3777,11 @@ app.post('/api/orders/market', requireUser, async (req, res) => {
   if (sym !== base + quote) {
     logSecurity(req, { kind: 'symbol_mismatch', severity: 'warning', detail: 'طلب أمر سوق بزوج لا يطابق العملة الأساس/المقتبسة', meta: { sym, base, quote } });
     return res.status(400).json({ error: 'symbol_mismatch' });
+  }
+  if(sym!=='APXUSDT'){
+    try{const meta=await bproxy.get('/api/v3/exchangeInfo',{symbol:sym},3600000);const pair=(meta.symbols||[]).find(x=>x.symbol===sym);
+      if(!pair||pair.status!=='TRADING'||pair.isSpotTradingAllowed===false||pair.baseAsset!==base||pair.quoteAsset!==quote)return res.status(400).json({error:'unsupported_pair'});
+    }catch(_){return res.status(503).json({error:'pair_validation_unavailable'});}
   }
   if (!(qty > 0) || !isFinite(qty)) return res.status(400).json({ error: 'bad_qty' });
   try { await requireFreshMarketSymbols([sym]); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
@@ -7736,6 +7746,7 @@ app.use((req,res,next)=>{
     if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
     if(['markets.html','trading.html'].includes(name)&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
     if(name==='trading.html'){
+      if(!html.includes('trading-pairs-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="trading-pairs-client.js?v=pairs-7"></script></body>');
       html=html.replace(/trading-ai-client\.js\?v=[^"']+/g,'trading-ai-client.js?v=market-6');
       if(!html.includes('apx-ico.js'))html=html.replace(/<\/body\s*>/i,'<script src="apx-ico.js?v=market-6"></script></body>');
       if(!html.includes('apx-favorites.js'))html=html.replace(/<\/body\s*>/i,'<script src="apx-favorites.js?v=market-6"></script></body>');
