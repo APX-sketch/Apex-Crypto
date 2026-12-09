@@ -4539,6 +4539,7 @@ async function readFavs(uid) {
 app.get('/api/favorites', requireUser, async (req, res) => {
   try {
     const uid = Number(req.user.uid);
+    res.setHeader('Cache-Control','no-store');
     res.json({ ok: true, favorites: await readFavs(uid) });
   } catch (e) {
     console.warn('[favorites] read failed:', e.message);
@@ -4549,6 +4550,8 @@ app.post('/api/favorites', requireUser, async (req, res) => {
   try {
     const uid = Number(req.user.uid);
     const b = req.body || {};
+    res.setHeader('Cache-Control','no-store');
+    if (!Array.isArray(b.list) && typeof b.on !== 'boolean') return res.status(400).json({error:'bad_favorite_state'});
     if (Array.isArray(b.list)) {
       // ترحيل/دمج قائمة كاملة (مرة واحدة عند أول تحميل من المتصفّح)
       const syms = Array.from(new Set(b.list.map(normFavSym).filter(Boolean))).slice(0, 300);
@@ -7731,7 +7734,12 @@ app.use((req,res,next)=>{
   if(!toastPages.has(name))return next();
   try{const file=join(__dirname,'public',name);if(!existsSync(file))return next();let html=readFileSync(file,'utf8');
     if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
-    if(name==='markets.html'&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
+    if(['markets.html','trading.html'].includes(name)&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
+    if(name==='trading.html'){
+      html=html.replace(/trading-ai-client\.js\?v=[^"']+/g,'trading-ai-client.js?v=market-6');
+      if(!html.includes('apx-ico.js'))html=html.replace(/<\/body\s*>/i,'<script src="apx-ico.js?v=market-6"></script></body>');
+      if(!html.includes('apx-favorites.js'))html=html.replace(/<\/body\s*>/i,'<script src="apx-favorites.js?v=market-6"></script></body>');
+    }
     res.setHeader('Cache-Control','no-store');res.type('html').send(html);
   }catch(e){next();}
 });

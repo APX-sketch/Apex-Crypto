@@ -8,8 +8,8 @@
 <script src="api-config.js"></script>
 <meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" name="viewport"/>
 <title>Apex — التداول</title>
-<script src="trading-update-1.js?v=progressive-history-1"></script>
-<script src="trading-update-2.js?v=progressive-history-1"></script>
+<script src="trading-update-1.js?v=chart-info-2"></script>
+<script src="trading-update-2.js?v=chart-info-2"></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{--bg:#0b0e11;--card:#12161c;--card2:#161b22;--line:#1f2731;--txt:#eaecef;--mut:#848e9c;
@@ -480,7 +480,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 .trade-coin-icon:has(img.loaded)>span{visibility:hidden}
 </style>
 <script src="i18n.js"></script>
-<link rel="stylesheet" href="trading-catalog.css?v=catalog-5"/></head>
+</head>
 <body>
 <div class="app">
 <!-- شريط التنقل العلوي: تحويل العملة / التداول الفوري / الأسهم / توقّع -->
@@ -493,7 +493,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 </div>
 <div class="top">
 <button class="back" data-chart-event="event-21">‹</button>
-<span id="pairLogo" aria-hidden="true"></span><div class="pairhd">
+<div class="pairhd">
 <div class="pairtop" data-chart-event="event-23" id="pairTop"><span id="pairName">BTC<small>/USDT</small></span><span class="caret">▾</span></div>
 <div class="pairsub" id="pairSub">Bitcoin</div>
 </div>
@@ -688,7 +688,21 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 </div>
 </div>
 </div>
-
+<div class="account-only" id="pendBox" style="display:none">
+<div class="seclbl">الأوامر المعلّقة <span id="pendCnt">0</span></div>
+<div class="pendwrap" id="pendList"></div>
+</div>
+<!-- تبويبات البيانات: الطلبات المفتوحة / الأرصدة / بوتات -->
+<div class="dtabs-wrap account-only">
+<div class="dtabs">
+<button class="dtab on" data-chart-event="event-282" data-dt="orders">الطلبات المفتوحة <span class="dtc" id="dtOrdCnt">(0)</span></button>
+<button class="dtab" data-chart-event="event-284" data-dt="bal">الأرصدة <span class="dtc" id="dtBalCnt">(0)</span></button>
+<button class="dtab" data-chart-event="event-286" data-dt="bots">بوتات <span class="dtc" id="dtBotCnt">(0)</span></button>
+</div>
+<div class="dtpanel" id="dtOrders"></div>
+<div class="dtpanel" id="dtBal" style="display:none"></div>
+<div class="dtpanel" id="dtBots" style="display:none"></div>
+</div>
 </div>
 <nav class="bnav">
 <a href="index.html"><svg viewbox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"></path></svg><span data-i18n="navHome">الرئيسية</span></a>
@@ -708,7 +722,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <div class="ac-sugg" id="aiSugg"></div>
 <div class="ac-in">
 <input autocomplete="off" id="aiInput" placeholder="اسأل عن العملة وتحليلاتها..." type="text"/>
-<button id="aiSendBtn" aria-label="إرسال" data-chart-event="event-324">➤</button>
+<button aria-label="إرسال" data-chart-event="event-324">➤</button>
 </div>
 </div>
 <div class="mask" id="mask"></div>
@@ -788,7 +802,6 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <a class="obfund-link" href="convert.html">حوّل الأموال إلى محفظتك الفورية للتداول ›</a>
 </div>
 </div>
-
 </div>
 <div class="toast" id="toast"></div>
 <!-- ===== طبقة التعتيم المشتركة للشيتات ===== -->
@@ -865,7 +878,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 </div>
 <script src="/lib/lightweight-charts.js"></script>
 <script src="apx-coin.js"></script>
-<script src="trading-update-3.js?v=catalog-5"></script>
+<script src="trading-update-3.js?v=chart-info-2"></script>
 <style>
 /* ===== Square نقاش العملة ===== */
 .sq-wrap{padding-top:6px}
@@ -939,13 +952,15 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 .tx-add{background:var(--card2);border:1px dashed var(--line);color:var(--gold2);border-radius:9px;padding:8px;width:100%;font-size:12.5px;font-weight:700;cursor:pointer;font-family:inherit}
 .tx-note{color:var(--mut);font-size:10.5px;line-height:1.6;margin-top:12px}
 </style>
-<script src="trading-update-4.js?v=progressive-history-1"></script>
+<script src="trading-update-4.js?v=chart-info-2"></script>
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-<script src="trading-update-5.js?v=progressive-history-1"></script>
-<script src="trading-update-events.js?v=progressive-history-1"></script>
+<script src="trading-update-5.js?v=chart-info-2"></script>
+<script src="trading-update-events.js?v=chart-info-2"></script>
 <!-- باقي محتوى صفحة التداول -->
 
-<script src="trading-catalog-client.js?v=catalog-5"></script>
-<script src="trading-ai-client.js?v=catalog-5"></script></body>
+<script src="apx-ico.js?v=market-6"></script>
+<script src="apx-favorites.js?v=market-6"></script>
+<script src="market-list-cleanup.js?v=market-6"></script>
+<script src="trading-ai-client.js?v=market-6"></script></body>
 
 </html>

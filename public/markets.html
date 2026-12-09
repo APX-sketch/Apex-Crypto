@@ -11,7 +11,8 @@
 <script src="api-config.js"></script>
 <script src="i18n.js"></script>
 <script src="apx-coin.js"></script>
-<script src="apx-ico.js"></script>
+<script src="apx-ico.js?v=market-6"></script>
+<script src="apx-favorites.js?v=market-6"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Apex — الأسواق</title>
 <style>
@@ -190,6 +191,7 @@ html[data-theme=light] .bnav{background:#ffffff}
   </div>
 </div>
 <!-- LIST -->
+<div id="marketCatalogInfo" style="padding:8px 14px;color:#8993a3;font-size:11px;line-height:1.7"></div>
 <div class="mlist" id="mktBody"></div>
 <!-- BOTTOM NAV (التعدين أُزيل، أُضيف Square) -->
 <nav class="bnav">
@@ -223,7 +225,7 @@ const ICO_SRC=[
 ];
 function icoHue(b){var h=0;for(var i=0;i<b.length;i++)h=(h*31+b.charCodeAt(i))%360;return h;}
 function icoImg(base){
-  var b=String(base||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6)||'?';
+  var b=String(base||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,20)||'?';
   /* الأولوية للموديول المشترك (يخزّن الصورة محلياً فلا تُطلب مرة ثانية ولا تختفي) */
   if(window.APXICO&&APXICO.html){try{return APXICO.html(b,30);}catch(e){}}
   var letter=b.slice(0,1);
@@ -249,50 +251,10 @@ const MSESS=JSON.parse(localStorage.getItem('skygo_session')||'{}');
 function _uid(e){var h=0;e=(e||'').toLowerCase();for(var i=0;i<e.length;i++){h=(h*31+e.charCodeAt(i))>>>0;}return(100000000+(h%900000000));}
 const FAVKEY='apex_favs_'+_uid(MSESS.email);
 const FAVSYNC='apex_favs_synced_'+_uid(MSESS.email);
-function loadFavs(){try{var a=JSON.parse(localStorage.getItem(FAVKEY)||'[]');return Array.isArray(a)?a.filter(function(x){return typeof x==='string'&&x;}):[];}catch(e){return[];}}
+function loadFavs(){return window.ApexFavorites?ApexFavorites.list():[];}
 let FAVS=loadFavs();
-function saveFavs(){try{localStorage.setItem(FAVKEY,JSON.stringify(FAVS));}catch(e){}}
-function favToken(){try{return (MSESS&&MSESS.token)||localStorage.getItem('apex_token')||'';}catch(e){return '';}}
-function favApi(method,body){
-  var tk=favToken();if(!tk)return Promise.resolve(null);
-  try{
-    return fetch(API_BASE+'/api/favorites',{method:method,headers:{'Content-Type':'application/json','Accept':'application/json','Authorization':'Bearer '+tk},body:body?JSON.stringify(body):undefined})
-      .then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});
-  }catch(e){return Promise.resolve(null);}
-}
-/* مزامنة المفضّلة مع السيرفر (حتى تبقى معك على أي جهاز):
-   أول مرة: نرفع مفضّلة هذا المتصفّح ونندمجها مع اللي على السيرفر بلا تكرار.
-   بعد كذا: السيرفر هو المرجع، فأي إضافة/حذف من الجوال تطلع على الكمبيوتر والعكس. */
-async function syncFavs(){
-  var d=await favApi('GET');
-  if(!d||!Array.isArray(d.favorites))return;
-  var srv=d.favorites.map(function(x){return String(x).toUpperCase();});
-  var migrated=false;try{migrated=localStorage.getItem(FAVSYNC)==='1';}catch(e){}
-  if(!migrated){
-    var wasEmpty=!FAVS.length;
-    var uni=[],seen={};
-    srv.concat(FAVS).forEach(function(x){if(x&&!seen[x]){seen[x]=1;uni.push(x);}});
-    FAVS=uni;saveFavs();
-    var up=await favApi('POST',{list:uni});
-    if(up&&Array.isArray(up.favorites)){FAVS=up.favorites.map(function(x){return String(x).toUpperCase();});saveFavs();}
-    try{localStorage.setItem(FAVSYNC,'1');}catch(e){}
-    render();
-    if(wasEmpty&&FAVS.length){var fb=document.querySelector('.cat[data-c="fav"]');if(fb&&CAT!=='fav')fb.click();}
-    return;
-  }
-  var same=srv.length===FAVS.length&&srv.every(function(x,i){return x===FAVS[i];});
-  if(!same){FAVS=srv;saveFavs();render();}
-}
-const STAR='<svg viewBox="0 0 24 24"><path d="M12 3l2.9 6 6.1.9-4.5 4.4 1.1 6.3L12 18.6 6.4 20.6l1.1-6.3L3 9.9 9.1 9z"/></svg>';
-function toggleFav(e,sym){
-  if(e&&e.stopPropagation)e.stopPropagation();
-  var i=FAVS.indexOf(sym),on=i<0;
-  if(on)FAVS.push(sym);else FAVS.splice(i,1);
-  saveFavs();
-  favApi('POST',{symbol:sym,on:on});
-  render();
-}
-window.toggleFav=toggleFav;
+async function syncFavs(){if(window.ApexFavorites)await ApexFavorites.sync();}
+if(window.ApexFavorites)ApexFavorites.subscribe(function(list){FAVS=list;try{render();}catch(_){}});
 /* تنبيهات الأسعار */
 const ALKEY='apex_alerts_'+_uid(MSESS.email);
 function loadAlerts(){try{return JSON.parse(localStorage.getItem(ALKEY)||'{}')||{};}catch(e){return{};}}
@@ -312,8 +274,8 @@ function catList(){
   if(CAT==='fav'){return out.filter(r=>FAVS.includes(r.sym));}
   if(CAT!=='crypto')return [];
   if(SUB==='spot'){out=out.filter(r=>STABLE.includes(r.quote));}
-  else if(SUB==='usdm'){out=out.filter(r=>r.quote==='USDT');out.forEach(r=>r.mkt='USDⓈ-M');}
-  else if(SUB==='coinm'){out=out.filter(r=>r.quote==='USDT');out.forEach(r=>r.mkt='COIN-M');}
+  else if(SUB==='usdm'){out=out.filter(r=>r.quote==='USDT'&&!r.reference);out.forEach(r=>r.mkt='USDⓈ-M');}
+  else if(SUB==='coinm'){out=out.filter(r=>r.quote==='USDT'&&!r.reference);out.forEach(r=>r.mkt='COIN-M');}
   else if(SUB==='options'){return [];}
   return out;
 }
@@ -329,7 +291,7 @@ function sortList(list){
 function emptyState(){
   if(CAT==='fav'){
     if(FAVS.length&&!ROWS.length)return '<div class="empty"><div class="big">⏳</div><b>جارٍ تحميل الأسعار…</b><p>مفضلتك محفوظة على حسابك، لحظة وتظهر.</p></div>';
-    return '<div class="empty"><div class="big">⭐</div><b>لا مفضلة بعد</b><p>اضغط النجمة بجانب أي عملة لإضافتها هنا والوصول السريع لها.</p></div>';
+    return '<div class="empty"><div class="big">⭐</div><b>لا مفضلة بعد</b><p>أضف العملة من نجمة صفحة التداول؛ ستظهر هنا وتبقى محفوظة على حسابك.</p></div>';
   }
   if(CAT==='tradfi')return '<div class="empty"><div class="big">🏦</div><b>التمويل التقليدي</b><p>فوركس، أسهم، سلع ومؤشرات عالمية — تُطرح قريباً على منصّة Apex.</p></div>';
   if(CAT==='predict')return '<div class="empty"><div class="big">🔮</div><b>أسواق التوقّع</b><p>راهن على نتائج الأحداث والأسعار المستقبلية — قريباً.</p></div>';
@@ -337,22 +299,14 @@ function emptyState(){
   return '<div class="empty"><div class="big">🔍</div><b>لا نتائج</b><p>جرّب كلمة بحث أخرى.</p></div>';
 }
 function rowHtml(r){
-  const up=r.pct>=0;
-  const pxCls='eq';   /* اللون يُحدَّد بعد أول حركة سعرية فعلية */
-  const isApx=(window.APX&&r.base===APX.BASE);
-  const logo=isApx?'<span class="apxlogo">A</span>':icoImg(r.base);
-  const tag=r.mkt?'<span class="tag">'+r.mkt+'</span>':'';
-  const sub='حجم '+fmtVol(r.vol)+' • '+esc(r.base)+'/'+esc(r.quote||'');
-  const routeFut=(CAT==='crypto'&&(SUB==='usdm'||SUB==='coinm'));
-  const href=routeFut?('futures.html?symbol='+r.sym.toLowerCase()):('trading.html?symbol='+r.sym.toLowerCase());
-  return '<div class="mrow" data-sym="'+esc(r.sym)+'" onclick="location.href=\''+href+'\'">'+
-    '<span class="fav'+(FAVS.includes(r.sym)?' on':'')+'" onclick="toggleFav(event,\''+r.sym+'\')">'+STAR+'</span>'+
-    logo+
-    '<div class="nm"><b>'+esc(r.base)+tag+'</b><span>'+sub+'</span></div>'+
-    '<span class="mpx px '+pxCls+'">$'+fmtPx(r.price)+'</span>'+
-    '<span class="mpc pc '+(up?'up':'dn')+'">'+(up?'+':'')+r.pct.toFixed(2)+'%</span>'+
-  '</div>';
+ const up=r.pct>=0,isApx=(window.APX&&r.base===APX.BASE),logo=isApx?'<span class="apxlogo">A</span>':icoImg(r.base);
+ const badge=r.reference?'<span class="tag">مرجع USD</span>':r.mkt?'<span class="tag">'+esc(r.mkt)+'</span>':'';
+ const subtitle=esc(r.name||r.base)+' • '+(r.reference?'للمتابعة فقط':'حجم '+fmtVol(r.vol));
+ return '<div class="mrow" data-sym="'+esc(r.sym)+'" data-reference="'+(r.reference?'1':'0')+'" tabindex="0" role="button" aria-label="'+esc(r.base)+'" title="'+esc(r.source||'')+' · '+esc(r.updatedAt||'')+'">'+logo+'<div class="nm"><b>'+esc(r.base)+badge+'</b><span>'+subtitle+'</span></div><span class="mpx px eq">$'+fmtPx(r.price)+'</span><span class="mpc pc '+(up?'up':'dn')+'">'+(up?'+':'')+r.pct.toFixed(2)+'%</span></div>';
 }
+function openMarketRow(el){if(!el)return;if(el.dataset.reference==='1'){alert('هذه العملة معروضة للمراقبة بسعر USD مرجعي من CoinPaprika، وليست زوجاً متاحاً للتنفيذ على المنصة. وقت تحديث البيانات: '+(ROWS.find(x=>x.sym===el.dataset.sym)?.updatedAt||'غير متاح'));return;}var futures=CAT==='crypto'&&(SUB==='usdm'||SUB==='coinm');location.href=(futures?'futures.html':'trading.html')+'?symbol='+encodeURIComponent(el.dataset.sym.toLowerCase());}
+$('mktBody').addEventListener('click',function(e){openMarketRow(e.target.closest('.mrow[data-sym]'));});
+$('mktBody').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();openMarketRow(e.target.closest('.mrow[data-sym]'));}});
 /* ===== بناء القائمة مرة واحدة ثم تحديث الأرقام فقط =====
    السبب: إعادة بناء innerHTML مع كل تحديث سعر (كل 6 ثوانٍ) كانت تحذف صور العملات
    وتُعيد طلبها → تختفي وترجع. هلق الصف والصورة يبقون بمكانهم ويتغيّر النص وحده. */
@@ -396,12 +350,13 @@ function updateRows(list){
   }
 }
 function render(){
+  const info=$('marketCatalogInfo');if(info)info.textContent=ROWS.length?ROWS.length.toLocaleString('ar')+' عملة • أسعار الأزواج المتاحة مباشرة؛ العملات الموسومة «مرجع USD» للمراقبة فقط.':'';
   const body=$('mktBody');if(!body)return;
   if(CAT==='tradfi'){body.dataset.sig='';body.innerHTML='';renderTradFi();return;}
   if(CAT==='predict'){body.dataset.sig='';body.innerHTML='';renderPredict();return;}
   if(CAT==='crypto'&&SUB==='options'){body.dataset.sig='';body.innerHTML='';renderOptions();return;}
   let list=catList();
-  if(QSTR){const s=QSTR.toUpperCase();list=list.filter(r=>r.sym.includes(s)||r.base.includes(s));}
+  if(QSTR){const s=QSTR.toUpperCase();list=list.filter(r=>(r.sym+' '+r.base+' '+r.name).toUpperCase().includes(s));}
   list=sortList(list);
   if(!list.length){body.dataset.sig='';body.innerHTML=emptyState();return;}
   const sig=listSig(list);
@@ -590,16 +545,15 @@ function mkRow(d){
   const pct=d.priceChangePercent!=null?d.priceChangePercent:(d.P!=null?d.P:(d.changePct24h!=null?d.changePct24h:0));
   const vol=d.quoteVolume!=null?d.quoteVolume:(d.q!=null?d.q:(d.volume!=null?d.volume:0));
   const q=splitSym(sym);
-  return{sym,base:q.base,quote:q.quote,price:parseFloat(last),pct:parseFloat(pct)||0,vol:parseFloat(vol)||0};
+  return{sym,base:d.baseAsset||q.base,quote:d.quoteAsset||q.quote,name:d.name||d.baseAsset||q.base,reference:d.reference===true,tradable:d.tradable!==false,updatedAt:d.updatedAt||null,source:d.source||'',price:parseFloat(last),pct:parseFloat(pct)||0,vol:parseFloat(vol)||0};
 }
-/* القائمة الافتراضية = أكثر 500 زوج نشاطاً (باندويث أقل). عند البحث نطلب
-   من السيرفر المطابقات من كل الأزواج (~2900) بدل تحميلها كلها مسبقاً. */
+/* Full real-asset catalog; exchange quotes and USD reference assets remain distinct. */
 var _sqT=null,_sqSeq=0;
 async function searchRemote(){
   var q=QSTR;if(q.length<2)return;
   var seq=++_sqSeq;
   try{
-    const r=await fetch(API_BASE+'/api/markets?q='+encodeURIComponent(q),{headers:{'Accept':'application/json'}});
+    const r=await fetch(API_BASE+'/api/catalog/markets?q='+encodeURIComponent(q),{headers:{'Accept':'application/json'}});
     if(!r.ok)return;const arr=await r.json();if(seq!==_sqSeq)return;
     if(!Array.isArray(arr))return;
     var have={};ROWS.forEach(function(x){have[x.sym]=1;});
@@ -609,12 +563,12 @@ async function searchRemote(){
 }
 async function poll(){
   try{
-    const r=await fetch(API_BASE+'/api/markets',{headers:{'Accept':'application/json'}});
+    const r=await fetch(API_BASE+'/api/catalog/markets?favorites=1',{headers:{'Accept':'application/json'}});
     if(!r.ok)throw new Error('HTTP '+r.status);
     const raw=await r.json();
     const arr=Array.isArray(raw)?raw:(Array.isArray(raw.data)?raw.data:Object.values(raw));
     ROWS=arr.map(mkRow).filter(Boolean).filter(r=>isFinite(r.price)&&r.price>0);
-    if(window.APX&&APX.cfg().enabled){var _t=APX.ticker();var _row={sym:APX.SYM,base:APX.BASE,quote:'USDT',price:APX.live(),pct:parseFloat(_t.priceChangePercent)||0,vol:parseFloat(_t.quoteVolume)||0};var _i=ROWS.findIndex(function(x){return x.sym===APX.SYM;});if(_i>=0)ROWS[_i]=_row;else ROWS.unshift(_row);}
+    try{if(window.APX&&typeof APX.cfg==='function'&&typeof APX.ticker==='function'&&APX.cfg().enabled){var _t=APX.ticker();var _row={sym:APX.SYM,base:APX.BASE,quote:'USDT',price:APX.live(),pct:parseFloat(_t.priceChangePercent)||0,vol:parseFloat(_t.quoteVolume)||0};var _i=ROWS.findIndex(function(x){return x.sym===APX.SYM;});if(_i>=0)ROWS[_i]=_row;else ROWS.unshift(_row);}}catch(_){}
     checkAlerts();
     render();
   }catch(e){}
@@ -674,7 +628,7 @@ $('mdl').addEventListener('click',e=>{if(e.target===$('mdl'))closeMdl();});
    • الأسعار الحيّة: فقط الصفوف الظاهرة على الشاشة (IntersectionObserver)،
      وتُحدَّث في مكانها بلا إعادة بناء → لا تختفي الأيقونات ولا تتغيّر الألوان.
    • العملات اللي تطلع من الشاشة تتوقّف أسعارها، واللي تدخل تتحرّك فوراً. */
-var VIS=new Set(),_io=null,PRICE_MS=10000,LIST_MS=3600000;
+var VIS=new Set(),_io=null,PRICE_MS=10000,LIST_MS=300000;
 function observeRows(){
   var body=$('mktBody');if(!body)return;
   if(!('IntersectionObserver' in window)){
@@ -718,7 +672,7 @@ var _tickBusy=false,marketPriceAt={};
 async function tickVisible(){
   if(document.hidden||_tickBusy)return;
   /* العملات الرقمية فقط — أزواج الفوركس/المعادن تُحدَّث محلياً في الصفحة */
-  var syms=visibleList().filter(function(s){return s.indexOf('/')<0;});if(!syms.length)return;
+  var syms=visibleList().filter(function(s){return s.indexOf('/')<0&&ROWS.some(function(x){return x.sym===s&&!x.reference;});});if(!syms.length)return;
   if(window.APX&&APX.cfg&&APX.cfg().enabled){syms=syms.filter(function(s){return s!==APX.SYM;});}
   syms=syms.filter(function(s){return !marketPriceAt[s]||Date.now()-marketPriceAt[s]>=10000;});
   if(!syms.length)return;
@@ -743,7 +697,7 @@ async function tickVisible(){
   }
   fetch(API_BASE+'/api/client-config',{headers:{'Accept':'application/json'}})
     .then(function(r){return r.json();})
-    .then(function(c){if(c&&c.priceMs)PRICE_MS=10000;if(c&&c.listMs)LIST_MS=Math.max(3600000,c.listMs);start();})
+    .then(function(c){if(c&&c.priceMs)PRICE_MS=10000;if(c&&c.listMs)LIST_MS=300000;start();})
     .catch(start);
 })();
 /* APX يتحرّك محلياً — نحدّث الظاهر فقط بلا سحب قائمة السوق */
@@ -846,5 +800,5 @@ async function tickVisible(){
   document.addEventListener('touchend',function(){armed=false;},{passive:true});
 })();
 </script>
-</body>
+<script src="market-list-cleanup.js?v=market-6"></script></body>
 </html>
