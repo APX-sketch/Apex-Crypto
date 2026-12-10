@@ -2400,6 +2400,7 @@ app.get('/api/markets', async (req, res) => {
 const bproxy = new BinanceProxy();
 futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,marketProxy:bproxy,readOnly:PERSIST_RO,
  initialBalances:id=>futuresWallets[id]||{},
+ waitLegacy:async()=>{await _walletBootReady;while(_walletLedgerWrites.size)await Promise.allSettled([..._walletLedgerWrites]);},
  spotAvailable:id=>availableBalance(id,'USDT'),
  onCache:(id,snapshot)=>{futuresWallets[id]={USDT:snapshot.walletBalance};},
  onInvalidate:()=>{try{walletSummaryCache.clear();}catch(_){}},
@@ -3938,7 +3939,7 @@ function summaryBalances(raw) {
 async function readWalletSummary(user) {
   const nativeFutures=await futuresService.state(user.id);
   const balances = summaryBalances(store.findUserById(user.id)?.balances||user.balances);
-  const futures = summaryBalances(futuresBalances(user.id));
+  const futures = {USDT:nativeFutures.walletBalance};
   const apxQty = Math.max(0, Number(apx.getHold(user.email)) || 0);
   // APX has its own central holdings store. Override, never count twice.
   if (apxQty) balances.APX = apxQty; else delete balances.APX;
@@ -3946,7 +3947,7 @@ async function readWalletSummary(user) {
   const signature = JSON.stringify([balances, futures, apxPrice,nativeFutures.revision,nativeFutures.equity]);
   const key = String(user.id);
   const cached = walletSummaryCache.get(key);
-  if (cached && cached.signature === signature && Date.now()-cached.at < 10000) return cached.data;
+  if (cached && cached.signature === signature && Date.now()-cached.at < 3000) return cached.data;
   const flightKey = key + '|' + signature;
   if (walletSummaryInflight.has(flightKey)) return walletSummaryInflight.get(flightKey);
   const task = (async () => {
@@ -3987,7 +3988,7 @@ async function readWalletSummary(user) {
     const totalUsd = spotUsd === null || futuresUsd === null ? null : spotUsd + futuresUsd;
     const status = missing.length || nativeFutures.equity===null ? 'incomplete' : (refreshFailed || staleSymbols.length ? 'stale' : 'ok');
     const data = { ok: true, version: 'wallet-summary-1', status, asOf: Date.now(),
-      balances, futures, prices: quotes, spotUsd, futuresUsd, totalUsd, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
+      balances, futures, futuresState:nativeFutures, prices: quotes, spotUsd, futuresUsd, totalUsd, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
       missingPrices: missing, staleSymbols,
       scope: 'server_spot_plus_futures_balances_plus_apx',
       localFuturesPositionsIncluded: false,
@@ -4036,6 +4037,7 @@ app.get('/api/futures/reconciliation', requireUser, async (req, res) => {
 // The client credits its local wallet from any new deposits (idempotent by id)
 // then re-syncs, so balances stay consistent with the admin liquidity view.
 app.get('/api/wallet/me', requireUser, (req, res) => {
+  res.setHeader('Cache-Control','no-store');
   try { pnlTouch(req.user.id); } catch (e) {}
   res.json({
     ok: true,
@@ -7743,6 +7745,8 @@ app.use((req,res,next)=>{
   const name=req.path==='/'?'index.html':String(req.path||'').replace(/^\//,'');
   if(!toastPages.has(name))return next();
   try{const file=join(__dirname,'public',name);if(!existsSync(file))return next();let html=readFileSync(file,'utf8');
+    if(['deposit.html','withdraw.html','wallet.html','futures.html'].includes(name)&&!html.includes('account-theme.js'))html=html.replace(/<\/head\s*>/i,'<script src="account-theme.js?v=balance-20261211-1" defer></script></head>');
+    if(name==='index.html'&&!html.includes('account-balance-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="account-balance-client.js?v=balance-20261211-1"></script></body>');
     if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
     if(['markets.html','trading.html'].includes(name)&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
     if(name==='trading.html'){
