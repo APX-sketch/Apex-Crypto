@@ -493,11 +493,12 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 </div>
 <div class="top">
 <button class="back" data-chart-event="event-21">‹</button>
+<span class="pair-logo" id="pairLogo" aria-label="شعار العملة"></span>
 <div class="pairhd">
 <div class="pairtop" data-chart-event="event-23" id="pairTop"><span id="pairName">BTC<small>/USDT</small></span><span class="caret">▾</span></div>
 <div class="pairsub" id="pairSub">Bitcoin</div>
 </div>
-<div class="topicons">
+<div class="topicons"><button type="button" class="icbtn" id="proTheme" aria-label="تبديل المظهر"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 15A8 8 0 019 4a8 8 0 1011 11z"></path></svg></button>
 <span class="aibadge" data-chart-event="event-29">Ai</span>
 <button aria-label="المفضلة" class="icbtn star" id="favBtn">
 <svg fill="#e0a615" height="23" stroke="#e0a615" stroke-linejoin="round" stroke-width="1.2" viewbox="0 0 24 24" width="23"><path d="M12 2.6l2.9 5.88 6.49.94-4.69 4.57 1.1 6.47L12 17.9l-5.8 3.05 1.1-6.47-4.69-4.57 6.49-.94z"></path></svg>
@@ -729,6 +730,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <div class="sheet" id="sheet">
 <div class="sh-top">
 <button class="x" data-chart-event="event-328">←</button>
+<span class="pair-logo" id="sheetPairLogo" aria-label="شعار عملة الأمر"></span>
 <div class="pair" id="shTitle" style="font-size:16px">BTC/USDT</div>
 <div class="chg" id="shChg" style="margin-inline-start:auto;font-size:13px"></div>
 </div>
@@ -962,6 +964,8 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <script src="apx-ico.js?v=market-6"></script>
 <script src="apx-favorites.js?v=market-6"></script>
 <script src="market-list-cleanup.js?v=market-6"></script>
-<script src="trading-ai-client.js?v=market-6"></script></body>
+<script src="trading-ai-client.js?v=market-6"></script><link rel="stylesheet" href="trading-pro.css?v=analysis-10">
+<script src="trading-pro-client.js?v=analysis-10"></script>
+<script src="trading-analysis.js?v=analysis-10"></script></body>
 
 </html>
