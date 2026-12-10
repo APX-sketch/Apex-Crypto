@@ -411,7 +411,8 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 <script defer="" src="alerts-core.js"></script>
 <script src="apx-coin.js"></script>
 <script src="i18n.js"></script>
-<link href="notification-toast.css?v=inbox-4" rel="stylesheet"/></head>
+<link href="notification-toast.css?v=inbox-4" rel="stylesheet"/><link rel="stylesheet" href="platform-elegant.css?v=elegant-8">
+</head>
 <body>
 <!-- ===== HEADER ===== -->
 <div class="hdr">
@@ -487,7 +488,7 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 </div>
 <div class="cmp"><table class="cmp-tbl">
 <thead><tr>
-<th style="text-align:start">العملة</th>
+<th style="text-align:start"><div class="market-sort-group"><button type="button" class="market-sort" data-market-sort="name">الاسم ↕</button><button type="button" class="market-sort" data-market-sort="volume">الحجم ↕</button></div></th>
 <th style="text-align:end">السعر</th>
 <th style="text-align:end">التغير 24س</th>
 </tr></thead>
@@ -801,9 +802,10 @@ html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity 
 </div>
 <div class="toast" id="toast"></div>
 <div id="mxBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:98;background:linear-gradient(90deg,#1b3a2b,#12251b);color:var(--txt);border-bottom:1px solid var(--green);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;font-size:13px;font-weight:700;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.5)"></div>
-<script src="index-ui-main.js?v=professional-3"></script>
+<script src="index-ui-main.js?v=elegant-8"></script>
 <!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
 
 
-<script src="index-ui-events.js?v=professional-3"></script><script src="passkeys-client.js?v=professional-3"></script><script src="notification-toast.js?v=inbox-4"></script></body>
+<script src="index-ui-events.js?v=professional-3"></script><script src="passkeys-client.js?v=elegant-8"></script><script src="notification-toast.js?v=inbox-4"></script><script src="home-market-layout.js?v=elegant-8"></script>
+</body>
 </html>

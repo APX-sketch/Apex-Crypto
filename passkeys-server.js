@@ -27,7 +27,8 @@ export function installPasskeyRoutes(app, deps) {
   function config(req){
     const configured=String(process.env.WEBAUTHN_ORIGIN||'').split(',').map(x=>x.trim()).filter(Boolean);
     const origin=String(req.headers.origin||'');
-    const allowed=configured.length?configured:['http://localhost:3000'];
+    const fallback=String(process.env.PUBLIC_BASE_URL||'https://apex-crypto-1.onrender.com').trim();
+    const allowed=configured.length?configured:[fallback,'http://localhost:3000','http://127.0.0.1:3000'];
     if(!allowed.includes(origin))throw failure('passkey_origin_invalid');
     const url=new URL(origin);
     if(url.protocol!=='https:'&&!['localhost','127.0.0.1'].includes(url.hostname))throw failure('passkey_https_required');
@@ -63,7 +64,7 @@ export function installPasskeyRoutes(app, deps) {
   }
   const handle=fn=>async(req,res)=>{res.setHeader('Cache-Control','no-store');try{await fn(req,res);}catch(e){report(res,e);}};
   app.post('/api/auth/passkeys/register/options',strictLimiter,requireUser,handle(async(req,res)=>{
-    const lib=await ready(),cfg=config(req),uid=String(req.user.id);
+    const cfg=config(req),lib=await ready(),uid=String(req.user.id);
     const [rows]=await pool.query('SELECT cred_id,transports FROM apx_passkeys WHERE user_id = ?',[uid]);
     if(rows.length>=10)throw failure('passkey_limit');
     const options=await lib.generateRegistrationOptions({
@@ -76,7 +77,7 @@ export function installPasskeyRoutes(app, deps) {
     const ticket=await issue('register',uid,'',options.challenge);res.json({ok:true,options,ticket});
   }));
   app.post('/api/auth/passkeys/register/verify',strictLimiter,requireUser,handle(async(req,res)=>{
-    const lib=await ready(),cfg=config(req),row=await consume(req.body?.ticket,'register');
+    const cfg=config(req),lib=await ready(),row=await consume(req.body?.ticket,'register');
     if(row.user_id!==String(req.user.id))throw failure('passkey_challenge_invalid');
     const result=await lib.verifyRegistrationResponse({response:req.body?.credential,
       expectedChallenge:row.challenge,expectedOrigin:cfg.origin,expectedRPID:cfg.rpID,requireUserVerification:true});
@@ -88,7 +89,7 @@ export function installPasskeyRoutes(app, deps) {
     res.json({ok:true,credentialId:c.id,email:req.user.email||''});
   }));
   app.post('/api/auth/passkeys/login/options',strictLimiter,handle(async(req,res)=>{
-    const lib=await ready(),cfg=config(req),id=String(req.body?.credentialId||'');
+    const cfg=config(req),lib=await ready(),id=String(req.body?.credentialId||'');
     if(id.length<8||id.length>2048)throw failure('passkey_not_found');
     const [rows]=await pool.query('SELECT * FROM apx_passkeys WHERE cred_hash = ?',[digest(id)]),row=rows[0];
     if(!row)throw failure('passkey_not_found');
@@ -97,7 +98,7 @@ export function installPasskeyRoutes(app, deps) {
     const ticket=await issue('login',row.user_id,row.cred_hash,options.challenge);res.json({ok:true,options,ticket});
   }));
   app.post('/api/auth/passkeys/login/verify',strictLimiter,handle(async(req,res)=>{
-    const lib=await ready(),cfg=config(req),challenge=await consume(req.body?.ticket,'login');
+    const cfg=config(req),lib=await ready(),challenge=await consume(req.body?.ticket,'login');
     const [rows]=await pool.query('SELECT * FROM apx_passkeys WHERE cred_hash = ?',[challenge.credential_hash]),row=rows[0];
     if(!row||row.user_id!==challenge.user_id||req.body?.credential?.id!==row.cred_id)throw failure('passkey_not_found');
     const user=await dbGetUserById(row.user_id);if(!user)throw failure('passkey_not_found');
@@ -117,8 +118,17 @@ export function installPasskeyRoutes(app, deps) {
     const token=signUserToken(user.id);setSessionCookie(res,token);
     res.json({ok:true,token,status:user.status||'pending',user:dbPublicUser(user),biometric:true});
   }));
+  app.post('/api/auth/passkeys/config',strictLimiter,requireUser,handle(async(req,res)=>{
+    const cfg=config(req);await ready();res.json({ok:true,rpID:cfg.rpID,timeout:60000,userVerification:'required'});
+  }));
+  app.post('/api/auth/passkeys/status',strictLimiter,requireUser,handle(async(req,res)=>{
+    config(req);await ready();const id=String(req.body?.credentialId||'');
+    if(!id||id.length>2048)return res.json({ok:true,enabled:false});
+    const [rows]=await pool.query('SELECT cred_id FROM apx_passkeys WHERE cred_hash = ? AND user_id = ?',[digest(id),String(req.user.id)]);
+    res.json({ok:true,enabled:rows.length===1});
+  }));
   app.post('/api/auth/passkeys/revoke',strictLimiter,requireUser,handle(async(req,res)=>{
-    await ready();config(req);
+    config(req);await ready();
     const id=String(req.body?.credentialId||'');if(id.length>2048)throw failure('passkey_not_found');
     await pool.query('DELETE FROM apx_passkeys WHERE cred_hash = ? AND user_id = ?',[digest(id),String(req.user.id)]);
     res.json({ok:true});

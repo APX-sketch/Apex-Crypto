@@ -795,7 +795,7 @@ function _b64uFromBuf(buf){var b=new Uint8Array(buf),s='';for(var i=0;i<b.length
 function _bufFromB64u(str){str=String(str||'').replace(/-/g,'+').replace(/_/g,'/');while(str.length%4)str+='=';var bin=atob(str),b=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b.buffer;}
 function _randBuf(n){var b=new Uint8Array(n);(window.crypto||{}).getRandomValues&&window.crypto.getRandomValues(b);return b.buffer;}
 
-async function toggleBio(el){if(window.ApexPasskeyToggle)return window.ApexPasskeyToggle(el);toast('جارٍ تجهيز مفتاح الدخول…');}
+async function toggleBio(el){if(window.ApexPasskeyToggle)return window.ApexPasskeyToggle(el);toast('تعذّر تحميل مكوّن البصمة. حدّث الصفحة وتأكد من رفع passkeys-client.js.');}
 function saveAnti(){
   const v=$('antiInp').value.trim();
   if(!v){toast(t('msgAntiEmpty'));return;}
