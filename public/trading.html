@@ -8,8 +8,8 @@
 <script src="api-config.js"></script>
 <meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" name="viewport"/>
 <title>Apex — التداول</title>
-<script src="trading-update-1.js?v=apx-settlement-1"></script>
-<script src="trading-update-2.js?v=apx-settlement-1"></script>
+<script src="trading-update-1.js?v=apx-btc-motion-2"></script>
+<script src="trading-update-2.js?v=apx-btc-motion-2"></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{--bg:#0b0e11;--card:#12161c;--card2:#161b22;--line:#1f2731;--txt:#eaecef;--mut:#848e9c;
@@ -776,6 +776,7 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <div class="avail"><span>المتاح</span><b id="availTxt">--</b></div>
 </div>
 <div class="ord-book">
+<div class="apx-sim-notice" id="apxSheetSimNotice" role="note" hidden>دفتر محاكاة — ليس أوامر حقيقية</div>
 <div class="bookhd"><span>السعر (USDT)</span><span>الكمية</span></div>
 <div class="book" id="book"></div>
 </div>
@@ -879,8 +880,8 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <div class="al-list" id="alList"></div>
 </div>
 <script src="/lib/lightweight-charts.js"></script>
-<script src="apx-coin.js?v=apx-settlement-1"></script>
-<script src="trading-update-3.js?v=apx-settlement-1"></script>
+<script src="apx-coin.js?v=apx-btc-motion-2"></script>
+<script src="trading-update-3.js?v=apx-btc-motion-2"></script>
 <style>
 /* ===== Square نقاش العملة ===== */
 .sq-wrap{padding-top:6px}
@@ -954,18 +955,18 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 .tx-add{background:var(--card2);border:1px dashed var(--line);color:var(--gold2);border-radius:9px;padding:8px;width:100%;font-size:12.5px;font-weight:700;cursor:pointer;font-family:inherit}
 .tx-note{color:var(--mut);font-size:10.5px;line-height:1.6;margin-top:12px}
 </style>
-<script src="trading-update-4.js?v=apx-settlement-1"></script>
+<script src="trading-update-4.js?v=apx-btc-motion-2"></script>
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-<script src="trading-update-5.js?v=apx-settlement-1"></script>
-<script src="trading-update-events.js?v=apx-settlement-1"></script>
+<script src="trading-update-5.js?v=apx-btc-motion-2"></script>
+<script src="trading-update-events.js?v=apx-btc-motion-2"></script>
 <!-- باقي محتوى صفحة التداول -->
 
 <script src="trading-pairs-client.js?v=pairs-7"></script>
-<script src="apx-ico.js?v=apx-settlement-1"></script>
+<script src="apx-ico.js?v=apx-btc-motion-2"></script>
 <script src="apx-favorites.js?v=market-6"></script>
 <script src="market-list-cleanup.js?v=market-6"></script>
-<script src="trading-ai-client.js?v=market-6"></script><link rel="stylesheet" href="trading-pro.css?v=apx-settlement-1">
-<script src="trading-pro-client.js?v=apx-settlement-1"></script>
-<script src="trading-analysis.js?v=apx-settlement-1"></script></body>
+<script src="trading-ai-client.js?v=market-6"></script><link rel="stylesheet" href="trading-pro.css?v=apx-btc-motion-2">
+<script src="trading-pro-client.js?v=apx-btc-motion-2"></script>
+<script src="trading-analysis.js?v=apx-btc-motion-2"></script></body>
 
 </html>

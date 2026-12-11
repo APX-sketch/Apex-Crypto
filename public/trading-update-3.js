@@ -106,7 +106,7 @@ let pendingOrders=GUEST_MODE?[]:loadPend();
 
 /* ===== أدوات ===== */
 function fmt(n,d){n=+n;if(!isFinite(n))return'0';return n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});}
-function pdec(p){p=Math.abs(+p);if(!isFinite(p)||p===0)return 2;if(p>=1000)return 2;if(p>=1)return 3;if(p>=0.1)return 4;if(p>=0.01)return 5;if(p>=0.001)return 6;if(p>=0.0001)return 7;return 8;}
+function pdec(p){if(window.APX&&typeof cur!=='undefined'&&APX.is(cur.s))return 6;p=Math.abs(+p);if(!isFinite(p)||p===0)return 2;if(p>=1000)return 2;if(p>=1)return 3;if(p>=0.1)return 4;if(p>=0.01)return 5;if(p>=0.001)return 6;if(p>=0.0001)return 7;return 8;}
 function qdec(){return cur.s==='BTCUSDT'?5:(cur.s==='ETHUSDT'?4:(mark<1?1:3));}
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),2200);}
 function setConn(live){var _d=$('dot');if(_d)_d.classList.toggle('live',live);var _c=$('connT');if(_c)_c.textContent=live?'متصل':'إعادة اتصال...';}
@@ -137,11 +137,12 @@ function startFeed(){pollTicker();pollDepth();
   timers.push(setInterval(function(){if(!document.hidden)pollDepth();},10000));
   timers.push(setInterval(function(){if(!document.hidden)syncLastCandles();},15000));
   /* عملة APX: تحديث السعر والشمعة كل 3 ثوانٍ (حركة هادئة) */
-  timers.push(setInterval(function(){if(!document.hidden&&window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());if(typeof syncLastCandles==='function')syncLastCandles();}},3000));
+  timers.push(setInterval(function(){if(!document.hidden&&window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());if(typeof syncLastCandles==='function')syncLastCandles();}},1000));
   /* سجل عمليات APX المباشر (Order History) — تحديث دوري من السيرفر */
   timers.push(setInterval(function(){if(document.hidden)return;if(window.APX&&APX.is(cur.s)&&typeof loadApxOrders==='function')loadApxOrders();},10000));
   /* مراقبة أوامر APX المعلّقة دائماً (حتى وأنت على زوج آخر) */
-  timers.push(setInterval(checkApxPending,2000));}
+  timers.push(setInterval(checkApxPending,2000));
+  timers.push(setInterval(function(){if(!document.hidden&&window.APX&&APX.is(cur.s))pollDepth();},1000));}
 async function pollTicker(){
   if(window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());setConn(!!APX.cfg().asOf&&Date.now()-APX.cfg().asOf<=30000);return;}
   try{const r=await fetch(API_BASE+'/api/ticker?symbol='+cur.s,{headers:{'Accept':'application/json'}});
@@ -175,15 +176,16 @@ var symTick={};
 
 /* ===== دفتر الأوامر ===== */
 async function pollDepth(){
-  if(window.APX&&APX.is(cur.s)){lastBook=APX.depth(12);if($('sheet').classList.contains('on'))renderBook();if(typeof renderMkt==='function'&&(curMkt==='book'||curMkt==='depth'))renderMkt();return;}
+  if(window.APX&&APX.is(cur.s)){const sym=cur.s;const book=APX.refreshDepth?await APX.refreshDepth(20):APX.depth(20);if(cur.s!==sym)return;lastBook=book;if($('sheet').classList.contains('on'))renderBook();if(typeof renderMkt==='function'&&(curMkt==='book'||curMkt==='depth'))renderMkt();return;}
   try{const r=await fetch(API_BASE+'/api/depth?symbol='+cur.s+'&limit=12',{headers:{'Accept':'application/json'}});
     if(!r.ok)throw 0;lastBook=await r.json();if($('sheet').classList.contains('on'))renderBook();if(typeof renderMkt==='function'&&(curMkt==='book'||curMkt==='depth'))renderMkt();}catch(e){}
 }
 function renderBook(){
+  const notice=$('apxSheetSimNotice');if(notice){notice.hidden=!(window.APX&&APX.is(cur.s));notice.textContent=apxDepthNotice();}
   if(!lastBook||!lastBook.asks)return;const dd=pdec(mark);
   const asks=lastBook.asks.slice(0,5).reverse(),bids=lastBook.bids.slice(0,5);
   const maxQ=Math.max(...asks.concat(bids).map(x=>+x[1]))||1;
-  const row=(x,cls)=>`<div class="brow ${cls}" onclick="fillPrice(${(+x[0])})"><span class="bg" style="width:${(+x[1]/maxQ*100).toFixed(0)}%"></span><span class="bp">${fmt(+x[0],dd)}</span><span class="bq">${fmt(+x[1],4)}</span></div>`;
+  const row=(x,cls)=>`<div class="brow ${cls}" data-book-price="${(+x[0])}"><span class="bg" style="width:${(+x[1]/maxQ*100).toFixed(0)}%"></span><span class="bp">${fmt(+x[0],dd)}</span><span class="bq">${fmt(+x[1],4)}</span></div>`;
   $('book').innerHTML=asks.map(a=>row(a,'ask')).join('')+`<div class="bmid ${lastUp?'up':''}">${fmt(mark,dd)}</div>`+bids.map(b=>row(b,'bid')).join('');
   renderRatio();
 }
@@ -627,6 +629,7 @@ async function placeApxOrder(){
  }catch(error){if(e)e.textContent=error.message||'تعذّر الاتصال؛ أعد المحاولة بنفس الأمر دون تكرار الخصم';}
  finally{apxExecuting=false;$('confirmBtn').disabled=false;}
 }
+function clearEntry(){if($('inQty'))$('inQty').value='';if($('inTotal'))$('inTotal').value='';}
 function checkApxPending(){/* Legacy browser-only pending APX orders are never executed. */}
 /* Existing server TP/SL handling remains in place. */
 function placeTpslOrder(){if(!ApexGuest.allow())return;
@@ -1384,16 +1387,16 @@ function renderMkBook(){var el=$('mkBook');if(!el)return;if(!lastBook||!lastBook
   bids.forEach(function(x){cb+=+x[1];bCum.push(cb);});
   var maxCum=Math.max(ca,cb)||1;
   function cmp(v){v=+v;if(v>=1e6)return (v/1e6).toFixed(2)+'M';if(v>=1e3)return (v/1e3).toFixed(2)+'K';return v.toFixed(3);}
-  function row(x,cum,cls){var w=(cum/maxCum*100).toFixed(1);return '<div class="ob-row '+cls+'" onclick="fillPrice('+(+x[0])+')"><span class="ob-bg" style="width:'+w+'%"></span><span class="ob-p">'+fmt(+x[0],dd)+'</span><span class="ob-q">'+fmt(+x[1],4)+'</span><span class="ob-t">'+cmp(cum)+'</span></div>';}
+  function row(x,cum,cls){var w=(cum/maxCum*100).toFixed(1);return '<div class="ob-row '+cls+'" data-book-price="'+(+x[0])+'"><span class="ob-bg" style="width:'+w+'%"></span><span class="ob-p">'+fmt(+x[0],dd)+'</span><span class="ob-q">'+fmt(+x[1],4)+'</span><span class="ob-t">'+cmp(cum)+'</span></div>';}
   var asksHtml='';for(var i=asks.length-1;i>=0;i--){asksHtml+=row(asks[i],aCum[i],'ask');}
   var bidsHtml='';for(var j=0;j<bids.length;j++){bidsHtml+=row(bids[j],bCum[j],'bid');}
   var bestAsk=asks.length?+asks[0][0]:mark,bestBid=bids.length?+bids[0][0]:mark;
   var spread=bestAsk-bestBid,spPct=bestBid>0?(spread/bestBid*100):0;
-  el.innerHTML='<div class="ob-head"><span>السعر('+quoteCcy()+')</span><span>الكمية('+cur.b+')</span><span>الإجمالي</span></div>'+asksHtml+'<div class="ob-mid '+(lastUp?'up':'down')+'"><span class="obm-px">'+(lastUp?'▲':'▼')+' '+fmt(mark,dd)+'</span><span class="obm-sp">السبريد '+fmt(spread,dd)+' ('+spPct.toFixed(2)+'٪)</span></div>'+bidsHtml;}
+  el.innerHTML=apxDepthBadge()+'<div class="ob-head"><span>السعر('+quoteCcy()+')</span><span>الكمية('+cur.b+')</span><span>الإجمالي</span></div>'+asksHtml+'<div class="ob-mid '+(lastUp?'up':'down')+'"><span class="obm-px">'+(lastUp?'▲':'▼')+' '+fmt(mark,dd)+'</span><span class="obm-sp">السبريد '+fmt(spread,dd)+' ('+spPct.toFixed(2)+'٪)</span></div>'+bidsHtml;}
 function renderMkDepth(){var el=$('mkDepth');if(!el)return;if(!lastBook||!lastBook.asks||!lastBook.bids){el.innerHTML='<div class="mk-empty">جارٍ التحميل...</div>';return;}
   var dd=pdec(mark);var bidsR=lastBook.bids.slice(0,30),asksR=lastBook.asks.slice(0,30);
   var cb=0,ca=0,bb=[],aa=[];bidsR.forEach(function(x){cb+=+x[1];bb.push({p:+x[0],c:cb});});asksR.forEach(function(x){ca+=+x[1];aa.push({p:+x[0],c:ca});});
-  if(!bb.length||!aa.length){el.innerHTML='<div class="mk-empty">جارٍ التحميل...</div>';return;}
+  if(!bb.length||!aa.length){el.innerHTML=apxDepthBadge()+'<div class="mk-empty">لا توجد مستويات متاحة الآن</div>';return;}
   var mx=Math.max(cb,ca)||1,W=320,H=160,pad=16;
   var loP=bb[bb.length-1].p,hiP=aa[aa.length-1].p,span=(hiP-loP)||1;
   function X(p){return (pad+((p-loP)/span)*(W-2*pad)).toFixed(1);}
@@ -1404,7 +1407,7 @@ function renderMkDepth(){var el=$('mkDepth');if(!el)return;if(!lastBook||!lastBo
   var aPts=aa.map(function(o){return X(o.p)+','+Y(o.c);});
   var aPoly=X(aa[0].p)+','+(H-pad)+' '+aPts.join(' ')+' '+X(aa[aa.length-1].p)+','+(H-pad);
   var midX=X(mark);
-  el.innerHTML='<div class="dpchart"><svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none"><defs><linearGradient id="gBid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0ecb81" stop-opacity=".45"/><stop offset="1" stop-color="#0ecb81" stop-opacity="0"/></linearGradient><linearGradient id="gAsk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6465d" stop-opacity=".45"/><stop offset="1" stop-color="#f6465d" stop-opacity="0"/></linearGradient></defs><polygon points="'+bPoly+'" fill="url(#gBid)" stroke="#0ecb81" stroke-width="1.6"/><polygon points="'+aPoly+'" fill="url(#gAsk)" stroke="#f6465d" stroke-width="1.6"/><line x1="'+midX+'" y1="'+pad+'" x2="'+midX+'" y2="'+(H-pad)+'" stroke="#8a94a3" stroke-width="1" stroke-dasharray="3 3"/></svg><div class="dp-axis"><span class="up">'+fmt(loP,dd)+'</span><span class="mid">'+fmt(mark,dd)+'</span><span class="down">'+fmt(hiP,dd)+'</span></div></div>';}
+  el.innerHTML=apxDepthBadge()+'<div class="dpchart"><svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none"><defs><linearGradient id="gBid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0ecb81" stop-opacity=".45"/><stop offset="1" stop-color="#0ecb81" stop-opacity="0"/></linearGradient><linearGradient id="gAsk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6465d" stop-opacity=".45"/><stop offset="1" stop-color="#f6465d" stop-opacity="0"/></linearGradient></defs><polygon points="'+bPoly+'" fill="url(#gBid)" stroke="#0ecb81" stroke-width="1.6"/><polygon points="'+aPoly+'" fill="url(#gAsk)" stroke="#f6465d" stroke-width="1.6"/><line x1="'+midX+'" y1="'+pad+'" x2="'+midX+'" y2="'+(H-pad)+'" stroke="#8a94a3" stroke-width="1" stroke-dasharray="3 3"/></svg><div class="dp-axis"><span class="up">'+fmt(loP,dd)+'</span><span class="mid">'+fmt(mark,dd)+'</span><span class="down">'+fmt(hiP,dd)+'</span></div></div>';}
 function renderMkTrades(){var el=$('mkTrades');if(!el)return;if(!tape.length){el.innerHTML='<div class="mk-empty">لا تنفيذات لك بعد — أي تنفيذ يظهر هنا بعد تسويته على السيرفر</div>';return;}
   var dd=pdec(mark);el.innerHTML='<div class="tr-head"><span>السعر('+quoteCcy()+')</span><span>الكمية('+cur.b+')</span><span>الوقت</span></div>'+tape.slice(0,30).map(function(x){return '<div class="tr-row"><span class="'+(x.buy?'up':'down')+'">'+fmt(x.p,dd)+'</span><span>'+fmt(x.q,qdec())+'</span><span class="tr-t">'+timeStr(x.t)+'</span></div>';}).join('');}
 /* ===== (5) التداول بالشبكة (Grid) — محلي عبر localStorage ===== */
@@ -1521,3 +1524,8 @@ function renderApxEntryMarkers(){
   markers.push({time:t,position:o.side==='buy'?'belowBar':'aboveBar',shape:o.side==='buy'?'arrowUp':'arrowDown',color:o.side==='buy'?'#0ecb81':'#f6465d',text:(o.side==='buy'?'شراء ':'بيع ')+Number(o.price).toFixed(6),id:String(o.id)});
  }candleSeries.setMarkers(markers.sort((a,b)=>a.time-b.time));
 }
+
+// A conspicuous label stays alongside every APX simulated order-book view.
+function apxDepthNotice(){return lastBook?.stale?'محاكاة متوقفة — سعر BTC الحي غير متاح':'دفتر محاكاة متحرك — الأسعار والكميات وهمية، وليست أوامر حقيقية';}
+function apxDepthBadge(){if(!(window.APX&&APX.is(cur.s)))return '';return '<div class="apx-sim-notice" role="note">'+apxDepthNotice()+'</div>';}
+document.addEventListener('click',function(event){const row=event.target.closest('[data-book-price]');if(!row)return;const price=Number(row.dataset.bookPrice);if(price>0&&Number.isFinite(price))fillPrice(price);});

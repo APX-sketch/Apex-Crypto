@@ -15,3 +15,7 @@ html,body,.app{background:var(--bg);color:var(--txt)}.top,.tnav,.bnav,.sh-top,.o
 
 /* Closed off-screen sheets must not cast dark shadows over light-mode navigation. */
 .bsheet:not(.on){box-shadow:none;visibility:hidden}.bsheet.on{visibility:visible}
+
+/* Simulation label is distinct from genuine account orders and fills. */
+.apx-sim-notice{font-size:10px;line-height:1.6;padding:6px 8px;margin-bottom:6px;border:1px solid var(--yellow);border-radius:6px;background:var(--card2);color:var(--yellow);font-weight:700}
+.apx-sim-notice[hidden]{display:none!important}.ord-book .apx-sim-notice{font-size:9px;padding:4px 5px}

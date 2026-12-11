@@ -1,3 +1,4 @@
+import { simulatedApxDepth } from './lib/apx-simulated-depth.js';
 import { ApxSettlement } from './lib/apx-settlement.js';
 import {adminInbox, pruneExpiredAdminNotifications, deleteAdminNotification, ADMIN_NOTIFICATION_TTL} from './lib/admin-notifications-policy.js';
 // server.js
@@ -2471,9 +2472,9 @@ setInterval(_apxSampleBtc, 5000).unref();
 setInterval(async () => {
   try {
     const btc=prices.get('BTCUSDT');
-    if (_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {apx.tick({price:_apxBtcLast});await persistApxSnapshot();}
+    if (_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {const btcPrice=Number(btc.price??btc.c);if(btcPrice>0){apx.tick({price:btcPrice});await persistApxSnapshot();}}
   } catch (e) { console.error('[APX] market persistence failed:',e.message); }
-}, 3000).unref();
+}, 1000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
 const _APX_IVS = ['1m', '5m', '15m', '1h', '4h'];
 let _apxWarmBusy = false;
@@ -6020,6 +6021,11 @@ app.post('/api/admin/chats/:userId/reply', requireAdmin, (req, res) => {
 // ---- APX platform coin: public + admin endpoints ----
 // Public reads (shared by all pages). Config + price history.
 app.get('/api/apx', (req, res) => { res.setHeader('Cache-Control','no-store');res.json(apx.config()); });
+// Public read-only simulation. Never matched by /api/orders or added to real trade history.
+app.get('/api/apx/depth', (req,res)=>{
+ res.setHeader('Cache-Control','no-store');
+ res.json(simulatedApxDepth(apx.config(),{limit:req.query.limit}));
+});
 app.get('/api/apx/history', (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 500, 5000);
   res.json(apx.history(limit));
