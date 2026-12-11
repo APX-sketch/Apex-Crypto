@@ -257,7 +257,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .toast.show{opacity:1;transform:translate(-50%,0)}
 </style>
 <script src="i18n.js"></script>
-<script defer="" src="futures-fix-1.js?v=final-20261211-3"></script><script src="account-theme.js?v=final-20261211-3" defer></script><style>#balStat,#valNote,#marketSourceNote{display:none!important}</style></head>
+<script defer="" src="futures-fix-1.js?v=recovery-20261211-5"></script><script src="account-theme.js?v=final-20261211-3" defer></script><style>#balStat,#valNote,#marketSourceNote{display:none!important}</style><style>#nativeRetry,#futuresStatus{display:none!important}</style></head>
 <body>
 <!-- HEADER -->
 <div class="hdr">
@@ -317,11 +317,11 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 </div>
 <div class="fld" id="limitFld" style="display:none">
 <label for="limitInp">سعر التنفيذ (Limit)</label>
-<div class="inp"><input id="limitInp" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div>
+<div class="inp"><input id="limitInp" step="0.00000001" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div>
 </div>
 <div class="fld">
 <label for="marginInp">الهامش (Margin)</label>
-<div class="inp"><input id="marginInp" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div>
+<div class="inp"><input id="marginInp" step="0.00000001" min="0.01" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div>
 <div class="pcts">
 <div class="pct" data-account-event-click="balance-3">25%</div>
 <div class="pct" data-account-event-click="balance-4">50%</div>
@@ -331,7 +331,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 </div>
 <div class="srow"><span class="k">الحجم (القيمة الاسمية)</span><span class="v" id="notional">0.00 USDT</span></div>
 <div class="srow"><span class="k">سعر التصفية التقريبي</span><span class="v" id="liqPx">--</span></div>
-<div class="srow"><span class="k">الرصيد المتاح للتداول</span><span class="v" id="availBal">--</span></div><div hidden="" id="futuresStatus" role="status"></div><button hidden="" id="nativeRetry" type="button">تحقق من نفس الطلب</button>
+<div class="srow"><span class="k">الرصيد المتاح للتداول</span><span class="v" id="availBal">--</span></div><div hidden="" id="futuresStatus" role="status"></div>
 <div class="srow"><span class="k">المحجوز في الصفقات (هامش)</span><span class="v" id="lockBal">0.00</span></div>
 <div class="lsbtns">
 <button class="lsbtn long" data-account-event-click="balance-7"><span data-i18n="buy">شراء / صعود</span><small>Long</small></button>
@@ -409,5 +409,5 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
 
-<script src="futures-fix-2.js?v=final-20261211-3"></script><script src="futures-fix-3.js?v=final-20261211-3"></script><script src="futures-fix-events.js?v=final-20261211-3"></script></body>
+<script src="futures-fix-2.js?v=recovery-20261211-5"></script><script src="futures-fix-3.js?v=recovery-20261211-5"></script><script src="futures-fix-events.js?v=recovery-20261211-5"></script></body>
 </html>
