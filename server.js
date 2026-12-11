@@ -1,3 +1,4 @@
+import { ApxSettlement } from './lib/apx-settlement.js';
 import {adminInbox, pruneExpiredAdminNotifications, deleteAdminNotification, ADMIN_NOTIFICATION_TTL} from './lib/admin-notifications-policy.js';
 // server.js
 // Express server: pulls prices from Binance on the server side, caches them,
@@ -233,7 +234,7 @@ async function restoreDataFromDb() {
       const curIsEmpty = (!cur || cur.trim() === '');
       const dbWouldWipe = _snapshotWouldWipe(cur, incoming); // incoming أفقر من الملف → لا تستعد
       const fileIsPoorer = _snapshotWouldWipe(incoming, cur); // الملف أفقر من القاعدة → استعد
-      const shouldRestore = incoming && (r.k==='apex-data.json' || (!dbWouldWipe && (curIsEmpty || fileIsPoorer)));
+      const shouldRestore = incoming && (['apex-data.json','apex-apx.json'].includes(r.k) || (!dbWouldWipe && (curIsEmpty || fileIsPoorer)));
       if (shouldRestore) {
         try {
           writeFileSync(p, incoming); restored++;
@@ -274,6 +275,16 @@ const apx = new ApxStore(join(__dirname, 'data', 'apex-apx.json'), {
   bigOrder: Number(process.env.APX_BIG_ORDER || 5000),
   btcKlines: (iv) => _apxBtcKl[iv] || null,
 });
+let _apxPersistTail=Promise.resolve();
+function persistApxSnapshot(){
+ const task=_apxPersistTail.then(async()=>{
+  if(PERSIST_RO||_restoreInProgress)throw Error('apx_storage_unavailable');
+  const snapshot=JSON.stringify(apx.data),hash=_persistHash(snapshot);
+  if(_lastSnapshotHash['apex-apx.json']===hash)return;
+  await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-apx.json',snapshot,Date.now()]);
+  _lastSnapshotHash['apex-apx.json']=hash;
+ });_apxPersistTail=task.catch(()=>{});return task;
+}
 import mysql from 'mysql2/promise';
 import * as ledger from './lib/ledger.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -502,6 +513,7 @@ async function snapshotDataToDb(force) {
   if (PERSIST_RO) return;
   try {
     for (const f of PERSIST_FILES) {
+      if(f==='apex-apx.json'){await persistApxSnapshot();continue;}
       const p = join(DATA_DIR, f);
       if (!existsSync(p)) continue;
       let content = '';
@@ -2443,7 +2455,7 @@ async function _apxSampleBtc() {
     // نقرأ BTC من كاش الأسعار الموجود أصلاً (صفر طلبات خارجية جديدة).
     const e = prices.get('BTCUSDT');
     const p = parseFloat(e && (e.price != null ? e.price : e.c));
-    if (p > 0) {
+    if (p > 0 && e?.updatedAt && Date.now()-Number(e.updatedAt)<=30000) {
       if (_apxBtcLast != null && _apxBtcLast > 0) {
         let d = p / _apxBtcLast - 1;
         if (d > 0.01) d = 0.01; if (d < -0.01) d = -0.01;
@@ -2456,11 +2468,11 @@ async function _apxSampleBtc() {
 _apxSampleBtc();
 setInterval(_apxSampleBtc, 5000).unref();
 // خطوة كل 3 ثوانٍ: نمرّر سعر BTC اللحظي → APX يتبع BTC تراكمياً بلا توقف (حركة هادئة مثل BTC)
-setInterval(() => {
+setInterval(async () => {
   try {
-    if (_apxBtcLast != null && _apxBtcLast > 0) apx.tick({ price: _apxBtcLast });
-    else apx.tick((Math.random() - 0.5) * 0.0006);
-  } catch (e) { /* ignore */ }
+    const btc=prices.get('BTCUSDT');
+    if (_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {apx.tick({price:_apxBtcLast});await persistApxSnapshot();}
+  } catch (e) { console.error('[APX] market persistence failed:',e.message); }
 }, 3000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
 const _APX_IVS = ['1m', '5m', '15m', '1h', '4h'];
@@ -3781,6 +3793,11 @@ app.post('/api/orders/:id/cancel', requireUser, (req, res) => {
 app.post('/api/orders/market', requireUser, async (req, res) => {
   const b = req.body || {};
   const sym = String(b.sym || '').toUpperCase();
+  if(sym==='APXUSDT'){
+    if(String(b.base||'').toUpperCase()!=='APX'||String(b.quote||'USDT').toUpperCase()!=='USDT')return res.status(400).json({ok:false,error:'symbol_mismatch'});
+    try{return res.json(await apxSettlement.execute(req.user,{side:b.side,qty:b.qty,requestKey:b.requestKey}));}
+    catch(e){return walletFinancialError(res,e);}
+  }
   const base = String(b.base || '').toUpperCase();
   const quote = String(b.quote || 'USDT').toUpperCase();
   const side = b.side === 'sell' ? 'sell' : 'buy';
@@ -3845,8 +3862,10 @@ app.post('/api/orders/market', requireUser, async (req, res) => {
 //  - funds were already HELD (reserved) at placement, so a fill only CREDITS
 //    the opposite leg; the held leg is consumed. Money can never be created
 //    because the hold itself went through store.applyDeltas.
-function matchOrders() {
-  if(futuresService?.locked)return;
+let matchingOrdersBusy=false;
+async function matchOrders() {
+  if(futuresService?.locked||matchingOrdersBusy)return;
+  matchingOrdersBusy=true;try{
   markets.setRequiredSymbols(orders.filter(o=>o.status==='open').map(o=>o.sym));
   let changed = false;
   for (const o of orders) {
@@ -3864,6 +3883,13 @@ function matchOrders() {
       execPx = o.price; // limit price (client UX parity)
     }
     if (!hit) continue;
+    if(o.sym==='APXUSDT'){
+      const user=store.findUserById(o.userId);if(!user)continue;
+      try{const settled=await apxSettlement.execute(user,{side:o.side,qty:o.qty,requestKey:'apx-limit-'+createHash('sha256').update(o.id).digest('hex').slice(0,40),orderId:o.id},{limitPrice:o.type==='tpsl'?null:execPx});
+        o.status='filled';o.filledAt=Date.now();o.execPrice=settled.exec.price;changed=true;
+      }catch(e){if(['insufficient_balance','account_restricted','account_not_approved'].includes(e.message)){o.status='canceled';o.cancelReason=e.message;changed=true;}}
+      continue;
+    }
     const val = execPx * o.qty;
     const fee = val * SPOT_FEE_RATE; // fee computed server-side -> tamper-proof
     // Debit the real money now (the lock was virtual). Atomic + rejects
@@ -3928,8 +3954,9 @@ function matchOrders() {
     changed = true;
   }
   if (changed) saveOrders();
+  }finally{matchingOrdersBusy=false;}
 }
-setInterval(matchOrders, 2000);
+setInterval(()=>matchOrders().catch(e=>console.error('[spot-match]',e.message)), 2000);
 setInterval(() => {
   markets.setRequiredSymbols(orders.filter(o => o.status === 'open').map(o => o.sym));
   markets.refreshWatch().catch(e => console.warn('[order-price-feed]',e.message));
@@ -3952,9 +3979,7 @@ async function readWalletSummary(user) {
   const nativeFutures=await futuresService.state(user.id);
   const balances = summaryBalances(store.findUserById(user.id)?.balances||user.balances);
   const futures = {USDT:nativeFutures.walletBalance};
-  const apxQty = Math.max(0, Number(apx.getHold(user.email)) || 0);
-  // APX has its own central holdings store. Override, never count twice.
-  if (apxQty) balances.APX = apxQty; else delete balances.APX;
+  // Settled APX and USDT share the canonical server wallet; never override with a legacy holding.
   const apxPrice = Number(apx.config().price);
   const signature = JSON.stringify([balances, futures, apxPrice,nativeFutures.revision,nativeFutures.equity]);
   const key = String(user.id);
@@ -4375,6 +4400,15 @@ walletFinancialService=new WalletFinancialService({pool,store,quote:walletFinanc
 });
 walletFinancialService.initReady=(async()=>{await _walletBootReady;if(!await ledger.ensure())throw Error('wallet_storage_unavailable');if(!await ensureWalletsUnique())throw Error('wallet_storage_unavailable');await walletFinancialService.init();})();
 walletFinancialService.initReady.catch(e=>{walletFinancialService.failed=true;console.error('[wallet-financial-init]',e.message);});
+const apxSettlement=new ApxSettlement({pool,store,queue:walletFinancialQueue,
+ ready:()=>walletFinancialService.initReady,
+ waitLegacy:async()=>{while(_walletLedgerWrites.size)await Promise.allSettled([..._walletLedgerWrites]);},
+ market:()=>apx.config(),feeRate:SPOT_FEE_RATE,
+ validOrder:(id)=>orders.some(o=>o.id===id&&o.status==='open'),
+ locked:(id,currency,exceptId)=>orders.filter(o=>String(o.userId)===String(id)&&o.status==='open'&&o.id!==exceptId&&o.reserve?.ccy===currency).reduce((sum,o)=>sum+Number(o.reserve.amount||0),0),
+ mirror:data=>walletFinancialService.mirror(data),
+ onFailure:()=>{walletFinancialService.failed=true;futuresService.failed=true;futuresService.locked=true;},
+});
 const walletFinancialLimiter=rateLimit({windowMs:60000,max:20,standardHeaders:true,legacyHeaders:false,message:{ok:false,error:'too_many_requests'}});
 async function walletFinancialReady(req,res,next){res.setHeader('Cache-Control','no-store');try{await walletFinancialService.initReady;if(walletFinancialService.failed||PERSIST_RO)throw Error('wallet_storage_unavailable');next();}catch(_){res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}}
 function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
@@ -5422,6 +5456,7 @@ async function requireFreshMarketSymbols(symbols) {
   await markets.refreshSymbols(list);
 }
 function freshPriceOf(sym) {
+  if(sym==='APXUSDT'){const c=apx.config();return c.enabled!==false&&c.asOf&&Date.now()-c.asOf<=30000?Number(c.price):null;}
   const at = markets.freshAt.get(sym) || 0;
   if (at && Date.now()-at<=30000) return Number(markets.get(sym).c)||null;
   const p=prices.get(sym);
@@ -5429,6 +5464,7 @@ function freshPriceOf(sym) {
   return null;
 }
 function priceOf(sym) {
+  if(sym==='APXUSDT')return Number(apx.config().price)||null;
   const list = markets.getAll() || [];
   const m = list.find((t) => (t.symbol || t.s) === sym);
   if (m) {
@@ -5983,17 +6019,20 @@ app.post('/api/admin/chats/:userId/reply', requireAdmin, (req, res) => {
 
 // ---- APX platform coin: public + admin endpoints ----
 // Public reads (shared by all pages). Config + price history.
-app.get('/api/apx', (req, res) => { res.json(apx.config()); });
+app.get('/api/apx', (req, res) => { res.setHeader('Cache-Control','no-store');res.json(apx.config()); });
 app.get('/api/apx/history', (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 500, 5000);
   res.json(apx.history(limit));
 });
 // شموع APX المركزية (نفس الشموع لكل الحسابات، محفوظة على السيرفر)
-app.get('/api/apx/klines', (req, res) => {
+app.get('/api/apx/klines', async (req, res) => {
   const interval = String(req.query.interval || '15m');
   if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
   const limit = Math.min(MAX_DEEP, Math.max(1, Math.floor(Number(req.query.limit) || 5000)));
-  res.json(apx.klines(interval, limit));
+  try{const bars=apx.klines(interval,limit);
+    if(PERSIST_RO)return res.status(503).json({error:'apx_storage_unavailable'});
+    await persistApxSnapshot();res.setHeader('Cache-Control','no-store');res.json(bars);
+  }catch(_){res.status(503).json({error:'apx_storage_unavailable'});} 
 });
 // A logged-in user reports an APX buy; the server decides if it is "big"
 // (>= APX_BIG_ORDER USDT) and, if so, records an admin notification. The email
@@ -6009,13 +6048,17 @@ app.post('/api/apx/trade', requireUser, (req, res) => {
 });
 // رصيد المستخدم الحالي من APX (مرجعي على السيرفر)
 app.get('/api/apx/holding', requireUser, (req, res) => {
-  const qty = apx.getHold(req.user.email);
+  const qty = Math.max(0,Number(store.findUserById(req.user.id)?.balances?.APX||0));
   res.json({ qty, usdt: +(qty * apx.config().price).toFixed(2) });
 });
 // سجل عمليات APX للمستخدم (Order History)
-app.get('/api/apx/orders', requireUser, (req, res) => {
+app.get('/api/apx/orders', requireUser, walletReportReady, (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 100, 500);
-  res.json(apx.orders({ email: req.user.email, limit }));
+  const actual=(store.getTransactions(req.user.id)||[]).filter(t=>t.currency==='APX'&&['order_buy','order_sell'].includes(t.type)&&Number(t.price)>0)
+    .map(t=>({id:t.id,t:Number(t.at||t.time),side:t.type==='order_buy'?'buy':'sell',qty:Number(t.amount),price:Number(t.price),value:Number(t.amount)*Number(t.price)}));
+  const unique=new Map();
+  for(const o of actual){if(o.id&&!unique.has(o.id))unique.set(o.id,o);}
+  res.setHeader('Cache-Control','no-store');res.json([...unique.values()].sort((a,b)=>b.t-a.t).slice(0,limit));
 });
 // Admin: read full config + history, update price/change/volume/supply/enabled,
 // and manage big-order notifications. All guarded by requireAdmin.
@@ -6023,8 +6066,8 @@ app.get('/api/admin/apx', requireAdmin, (req, res) => {
   res.json({ config: apx.config(), history: apx.history(500), bigOrder: apx.bigOrder });
 });
 // أرصدة المستخدمين من APX مقيّمة بالدولار (للوحة الأدمن)
-app.get('/api/admin/apx/holdings', requireAdmin, (req, res) => {
-  res.json(apx.holdingsList());
+app.get('/api/admin/apx/holdings', requireAdmin, walletReportReady, (req, res) => {
+ const price=Number(apx.config().price)||0;res.json((store.db.users||[]).map(u=>({email:u.email,qty:Math.max(0,Number(u.balances?.APX||0)),usdt:Math.max(0,Number(u.balances?.APX||0))*price})).filter(u=>u.qty>0));
 });
 // إدارة يدوية لرصيد مستخدم من APX (ضبط لقيمة محددة أو إضافة/خصم)
 // body: { email, qty, mode: 'set' | 'add' }

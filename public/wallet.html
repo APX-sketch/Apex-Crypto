@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<script src="apx-ico.js"></script>
+<script src="apx-ico.js?v=apx-settlement-1"></script>
 <script>
 (function(){
   try{
@@ -16,7 +16,7 @@
 </script>
 <meta charset="UTF-8">
 <script src="i18n.js"></script>
-<script src="apx-coin.js"></script>
+<script src="apx-coin.js?v=apx-settlement-1"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Apex — المحفظة</title>
 <style>
@@ -460,14 +460,13 @@ function priceOf(coin){if(coin==='USDT'||coin==='USDC'||coin==='BUSD'||coin==='F
 /* أيقونة العملة: شعار A الذهبي لـAPX */
 /* أيقونة العملة: الحلّ المشترك الثابت — دائرة ملونة بالحرف وتحتها الصورة،
    فلا يوجد أي لحظة فراغ حتى لو فشل تحميل الصورة أو انقطع الإنترنت. */
-function coinIcon(c,size){return (window.APX&&c===APX.BASE)?'<span class="apxlogo">A</span>':((window.APXICO)?APXICO.html(c,size||30):'<span style="width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#2a3441;color:#fff;font-weight:900">'+String(c||'?').slice(0,1)+'</span>');}
+function coinIcon(c,size){return window.APXICO?APXICO.html(c,size||30):'';}
 /* حقن عملة APX ضمن المحفظة (الرصيد محفوظ لكل حساب) + سعرها الحيّ */
 function injectApx(){
   if(!window.APX)return;
   var c=APX.cfg();
   if(c.enabled!==false){var tk=APX.ticker();PRICES[APX.SYM]={price:APX.live(),pct:parseFloat(tk.priceChangePercent)||0};}
-  var h=APX.hold();
-  if(h>0)wallet[APX.BASE]=h; else if(wallet[APX.BASE]!=null)delete wallet[APX.BASE];
+  // APX balance is provided exclusively by the canonical server wallet.
 }
 function mask(s){return HIDE?'∗∗∗∗∗∗':s;}
 function renderBalances(){
