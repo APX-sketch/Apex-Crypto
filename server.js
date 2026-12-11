@@ -3986,9 +3986,12 @@ async function readWalletSummary(user) {
     const spotUsd = value(balances), futuresUsd = nativeFutures.equity;
     const futuresWalletUsd=nativeFutures.walletBalance;
     const totalUsd = spotUsd === null || futuresUsd === null ? null : spotUsd + futuresUsd;
+    const pricedSpotUsd=Object.entries(balances).reduce((sum,[c,amount])=>sum+(quotes[c]?.price===null?0:amount*quotes[c].price),0);
+    const displayTotalUsd=totalUsd!==null?totalUsd:spotUsd!==null?spotUsd+nativeFutures.walletBalance:null;
+    const displayBasis=totalUsd!==null?'marked_equity':spotUsd!==null?'spot_plus_futures_wallet':'unavailable';
     const status = missing.length || nativeFutures.equity===null ? 'incomplete' : (refreshFailed || staleSymbols.length ? 'stale' : 'ok');
     const data = { ok: true, version: 'wallet-summary-1', status, asOf: Date.now(),
-      balances, futures, futuresState:nativeFutures, prices: quotes, spotUsd, futuresUsd, totalUsd, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
+      balances, futures, futuresState:nativeFutures, prices: quotes, spotUsd, futuresUsd, totalUsd, displayTotalUsd, displayBasis, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
       missingPrices: missing, staleSymbols,
       scope: 'server_spot_plus_futures_balances_plus_apx',
       localFuturesPositionsIncluded: false,
@@ -7745,8 +7748,8 @@ app.use((req,res,next)=>{
   const name=req.path==='/'?'index.html':String(req.path||'').replace(/^\//,'');
   if(!toastPages.has(name))return next();
   try{const file=join(__dirname,'public',name);if(!existsSync(file))return next();let html=readFileSync(file,'utf8');
-    if(['deposit.html','withdraw.html','wallet.html','futures.html'].includes(name)&&!html.includes('account-theme.js'))html=html.replace(/<\/head\s*>/i,'<script src="account-theme.js?v=balance-20261211-1" defer></script></head>');
-    if(name==='index.html'&&!html.includes('account-balance-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="account-balance-client.js?v=balance-20261211-1"></script></body>');
+    if(['deposit.html','withdraw.html','wallet.html','futures.html'].includes(name)&&!html.includes('account-theme.js'))html=html.replace(/<\/head\s*>/i,'<script src="account-theme.js?v=final-20261211-3" defer></script></head>');
+    if(name==='index.html'&&!html.includes('account-balance-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="account-balance-client.js?v=final-20261211-3"></script></body>');
     if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
     if(['markets.html','trading.html'].includes(name)&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
     if(name==='trading.html'){
