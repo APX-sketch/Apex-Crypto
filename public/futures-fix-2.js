@@ -73,13 +73,13 @@ async function nativeResolve(){if(!NATIVE_PENDING||NATIVE_BUSY||NATIVE_CHECKING|
  if(NATIVE_PENDING===body)await nativeSend(body);
 }
 async function nativeSend(b,rebased=false){if(NATIVE_BUSY||b!==NATIVE_PENDING)return;NATIVE_BUSY=true;nativeLock();let rebase=null;
- try{const d=await nativeApi('/api/futures-v2/operation',b);nativeApply(d);if(HISTORY_LOADED)loadFuturesHistory(true);nativeRemember(null);NATIVE_RETRY_COUNT=0;clearTimeout(NATIVE_RETRY_TIMER);nativeError('');document.querySelectorAll('.modal.show').forEach(m=>m.classList.remove('show'));}
+ try{const d=await nativeApi('/api/futures-v2/operation',b);nativeApply(d);if(HISTORY_LOADED&&$('histPane')?.style.display!=='none')setTimeout(()=>loadFuturesHistory(true),0);nativeRemember(null);NATIVE_RETRY_COUNT=0;clearTimeout(NATIVE_RETRY_TIMER);nativeError('');document.querySelectorAll('.modal.show').forEach(m=>m.classList.remove('show'));}
  catch(e){console.warn('[futures-operation]',e.message);if(e.definitive){nativeRemember(null);NATIVE_RETRY_COUNT=0;if(e.message==='state_conflict'&&!rebased){try{nativeApply(await nativeApi('/api/futures-v2/state'));rebase={...b,key:nativeKey(),revision:NATIVE_STATE.revision};nativeRemember(rebase);}catch(_){nativeError('تعذّر تحديث الحساب حالياً.');}}else nativeError(e.message==='market_unavailable'?'السوق غير متاح مؤقتاً.':nativeMessages[e.message]||'لم تُنفّذ العملية.');}else{nativeSchedule();}}
- finally{NATIVE_BUSY=false;nativeLock();if(!NATIVE_PENDING)await pullState();}if(rebase)await nativeSend(rebase,true);
+ finally{NATIVE_BUSY=false;nativeLock();}if(rebase)await nativeSend(rebase,true);
 }
 function nativeKey(){if(globalThis.crypto?.randomUUID)return crypto.randomUUID();if(!globalThis.crypto?.getRandomValues)throw Error('secure_random_unavailable');const a=crypto.getRandomValues(new Uint8Array(16));a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;return [...a].map((v,i)=>([4,6,8,10].includes(i)?'-':'')+v.toString(16).padStart(2,'0')).join('');}
 async function nativeWrite(b){if(NATIVE_BUSY||NATIVE_PENDING)return;NATIVE_BUSY=true;nativeLock();let body;
- try{nativeApply(await nativeApi('/api/futures-v2/state'));if(!walletReady)throw Error('futures_storage_unavailable');NATIVE_RETRY_COUNT=0;body={...b,key:nativeKey(),revision:NATIVE_STATE.revision};nativeRemember(body);}
+ try{if(!walletReady||!NATIVE_STATE)nativeApply(await nativeApi('/api/futures-v2/state'));if(!walletReady)throw Error('futures_storage_unavailable');NATIVE_RETRY_COUNT=0;body={...b,key:nativeKey(),revision:NATIVE_STATE.revision};nativeRemember(body);}
  catch(e){nativeError(nativeMessages[e.message]||'تعذّر تحميل الحساب حالياً.');}
  finally{NATIVE_BUSY=false;nativeLock();}if(body)await nativeSend(body);}
 
