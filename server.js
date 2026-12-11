@@ -2338,7 +2338,7 @@ app.use('/api/', apiLimiter);
 app.use((req, res, next) => {
   if (!['GET', 'POST'].includes(req.method)) return next();
   const p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
-  if (/^\/api\/(?:prices|markets|alerts|ticker|depth|klines|exchangeinfo|binance|orders|wallet|admin|portfolio|apx)(?:\/|$)/.test(p))
+  if (/^\/api\/(?:prices|markets|alerts|ticker|depth|klines|exchangeinfo|binance|orders|wallet|admin|portfolio|apx|futures-v2|futures-market|futures-symbols)(?:\/|$)/.test(p))
     noteFeedVisitor();
   next();
 });
@@ -2399,6 +2399,18 @@ app.get('/api/markets', async (req, res) => {
 // trading page never talks to Binance directly.
 const bproxy = new BinanceProxy();
 futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,marketProxy:bproxy,readOnly:PERSIST_RO,
+ referenceMarket:process.env.FUTURES_REFERENCE_MARKET||'platform',
+ platformQuote:async sym=>{
+  if(!/^[A-Z0-9]{2,16}USDT$/.test(sym))throw Error('unsupported_symbol');
+  noteFeedVisitor();
+  const read=()=>{const m=markets.get(sym),mt=Number(markets.freshAt.get(sym)||0);if(m&&mt&&Date.now()-mt<=30000){const v=Number(m.c??m.lastPrice??m.price);if(v>0&&Number.isFinite(v))return {price:v.toFixed(8),at:mt,source:'platform_reference',ticker:{priceChangePercent:m.P??m.priceChangePercent,highPrice:m.h??m.highPrice,lowPrice:m.l??m.lowPrice,quoteVolume:m.q??m.quoteVolume}};}
+   const p=prices.get(sym),pt=Number(p?.updatedAt||0);if(p&&pt&&Date.now()-pt<=30000){const v=Number(p.price);if(v>0&&Number.isFinite(v))return {price:v.toFixed(8),at:pt,source:'platform_reference'};}return null;};
+  let q=read();if(q)return q;
+  if(markets.get(sym)){markets.touch([sym]);await markets.refreshSymbols([sym]);}
+  else if(SYMBOLS.includes(sym))await prices.refresh();
+  else throw Error('unsupported_symbol');
+  q=read();if(!q)throw Error('market_unavailable');return q;
+ },
  initialBalances:id=>futuresWallets[id]||{},
  waitLegacy:async()=>{await _walletBootReady;while(_walletLedgerWrites.size)await Promise.allSettled([..._walletLedgerWrites]);},
  spotAvailable:id=>availableBalance(id,'USDT'),

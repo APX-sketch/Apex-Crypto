@@ -57,7 +57,7 @@ async function nativeApi(path,body){
  e.definitive=d.outcome==='rejected'||(!['unknown','committed'].includes(d.outcome)&&((r.status===409&&rejected.has(d.error))||[401,403,429].includes(r.status)||(r.status===503&&d.error==='market_unavailable')));throw e;}return d;
  }finally{clearTimeout(t);}
 }
-function nativeApply(d){if(!d||d.mode!=='platform'||(NATIVE_STATE&&d.revision<NATIVE_STATE.revision))return;NATIVE_STATE=d;const live=(d.positions||[]).find(p=>p.sym===cur.s&&Number(p.mark)>0&&Date.now()-Number(p.quoteAt)<5000);if(live){mark=Number(live.mark);if($('markPx'))$('markPx').textContent=fmt(mark,pdec(mark));}wallet={USDT:d.cash};walletReady=true;positions=d.positions||[];pending=d.orders||[];history=d.history||[];feeTotal=d.fees;lockedMargin=d.lockedMargin;reservedMargin=d.reservedMargin;uPnL=d.unrealizedPnl;XFERS=Array.isArray(d.transactions)?d.transactions:XFERS;window.dispatchEvent(new Event('apex:account-change'));renderPositions();renderOrders();renderHistory();renderXfers();updateSummary();nativeLock();}
+function nativeApply(d){if(!d||d.mode!=='platform'||(NATIVE_STATE&&d.revision<NATIVE_STATE.revision))return;NATIVE_STATE=d;const live=(d.positions||[]).find(p=>p.sym===cur.s&&Number(p.mark)>0&&Date.now()-Number(p.quoteAt)<(p.reference==='platform_reference'?30000:5000));if(live){mark=Number(live.mark);if($('markPx'))$('markPx').textContent=fmt(mark,pdec(mark));}wallet={USDT:d.cash};walletReady=true;positions=d.positions||[];pending=d.orders||[];history=d.history||[];feeTotal=d.fees;lockedMargin=d.lockedMargin;reservedMargin=d.reservedMargin;uPnL=d.unrealizedPnl;XFERS=Array.isArray(d.transactions)?d.transactions:XFERS;window.dispatchEvent(new Event('apex:account-change'));renderPositions();renderOrders();renderHistory();renderXfers();updateSummary();nativeLock();}
 async function pullState(){if(!FTOK||NATIVE_POLL||NATIVE_BUSY)return;NATIVE_POLL=true;try{nativeApply(await nativeApi('/api/futures-v2/state'));if(!NATIVE_PENDING)nativeError('');}catch(e){console.warn('[futures-state]',e.message);}finally{NATIVE_POLL=false;}}
 function nativeRemember(b){NATIVE_PENDING=b;try{if(b)sessionStorage.setItem('apex_futures_pending',JSON.stringify({token:NATIVE_SESSION,body:b}));else sessionStorage.removeItem('apex_futures_pending');}catch(_){}nativeLock();}
 var NATIVE_RETRY_TIMER=null,NATIVE_RETRY_COUNT=0,NATIVE_CHECKING=false;
@@ -71,16 +71,21 @@ async function nativeResolve(){if(!NATIVE_PENDING||NATIVE_BUSY||NATIVE_CHECKING|
  finally{NATIVE_CHECKING=false;}
  if(NATIVE_PENDING===body)await nativeSend(body);
 }
-async function nativeSend(b){if(NATIVE_BUSY||b!==NATIVE_PENDING)return;NATIVE_BUSY=true;nativeLock();
+async function nativeSend(b,rebased=false){if(NATIVE_BUSY||b!==NATIVE_PENDING)return;NATIVE_BUSY=true;nativeLock();let rebase=null;
  try{const d=await nativeApi('/api/futures-v2/operation',b);nativeApply(d);nativeRemember(null);NATIVE_RETRY_COUNT=0;clearTimeout(NATIVE_RETRY_TIMER);nativeError('');document.querySelectorAll('.modal.show').forEach(m=>m.classList.remove('show'));}
- catch(e){console.warn('[futures-operation]',e.message);if(e.definitive){nativeRemember(null);NATIVE_RETRY_COUNT=0;nativeError(e.message==='market_unavailable'?'السوق غير متاح مؤقتاً.':nativeMessages[e.message]||'لم تُنفّذ العملية.');}else{nativeSchedule();}}
- finally{NATIVE_BUSY=false;nativeLock();if(!NATIVE_PENDING)await pullState();}
+ catch(e){console.warn('[futures-operation]',e.message);if(e.definitive){nativeRemember(null);NATIVE_RETRY_COUNT=0;if(e.message==='state_conflict'&&!rebased){try{nativeApply(await nativeApi('/api/futures-v2/state'));rebase={...b,key:nativeKey(),revision:NATIVE_STATE.revision};nativeRemember(rebase);}catch(_){nativeError('تعذّر تحديث الحساب حالياً.');}}else nativeError(e.message==='market_unavailable'?'السوق غير متاح مؤقتاً.':nativeMessages[e.message]||'لم تُنفّذ العملية.');}else{nativeSchedule();}}
+ finally{NATIVE_BUSY=false;nativeLock();if(!NATIVE_PENDING)await pullState();}if(rebase)await nativeSend(rebase,true);
 }
-function nativeWrite(b){if(!walletReady||NATIVE_BUSY||NATIVE_PENDING)return;NATIVE_RETRY_COUNT=0;const body={...b,key:crypto.randomUUID(),revision:NATIVE_STATE.revision};nativeRemember(body);nativeSend(body);}
+function nativeKey(){if(globalThis.crypto?.randomUUID)return crypto.randomUUID();if(!globalThis.crypto?.getRandomValues)throw Error('secure_random_unavailable');const a=crypto.getRandomValues(new Uint8Array(16));a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;return [...a].map((v,i)=>([4,6,8,10].includes(i)?'-':'')+v.toString(16).padStart(2,'0')).join('');}
+async function nativeWrite(b){if(NATIVE_BUSY||NATIVE_PENDING)return;NATIVE_BUSY=true;nativeLock();let body;
+ try{nativeApply(await nativeApi('/api/futures-v2/state'));if(!walletReady)throw Error('futures_storage_unavailable');NATIVE_RETRY_COUNT=0;body={...b,key:nativeKey(),revision:NATIVE_STATE.revision};nativeRemember(body);}
+ catch(e){nativeError(nativeMessages[e.message]||'تعذّر تحميل الحساب حالياً.');}
+ finally{NATIVE_BUSY=false;nativeLock();}if(body)await nativeSend(body);}
+
 function updateSummary(){const m=Number($('marginInp').value)||0;$('notional').textContent=fmt(m*lev,2)+' USDT';const feeEl=$('estimatedOpenFee');if(feeEl)feeEl.textContent=fmt(m*lev*FEE_RATE,8)+' USDT';if($('liqPx')){$('liqPx').textContent=mark>0?'Long '+fmt(mark*(1-1/lev)/(1-0.0055),pdec(mark))+' / Short '+fmt(mark*(1+1/lev)/(1+0.0055),pdec(mark)):'--';}updateBalanceDisplay();}
 function updateBalanceDisplay(){if($('fbal'))$('fbal').textContent=walletReady?fmt(NATIVE_STATE.walletBalance,2):'--';if($('availBal'))$('availBal').textContent=walletReady?fmt(NATIVE_STATE.cash,8):'--';if($('lockBal'))$('lockBal').textContent=walletReady?fmt(NATIVE_STATE.lockedMargin,8):'--';if($('reservedBal'))$('reservedBal').textContent=walletReady?fmt(NATIVE_STATE.reservedMargin,8):'--';if($('feeTotal'))$('feeTotal').textContent=walletReady?fmt(NATIVE_STATE.fees,8)+' USDT':'--';if($('nativeSpotBal'))$('nativeSpotBal').textContent=walletReady?fmt(NATIVE_STATE.spot,8)+' USDT':'--';}
 function setPct(p){if(!walletReady)return;const margin=NATIVE_STATE.cash*p/(1+lev*FEE_RATE);$('marginInp').value=(Math.floor(margin*1e8)/1e8).toFixed(8);updateSummary();}
-function openPos(side){if(!walletReady)return;const margin=$('marginInp').value.trim();if(!/^\d{1,12}(\.\d{1,8})?$/.test(margin)||Number(margin)<=0)return nativeError('أدخل مبلغاً صالحاً حتى 8 منازل عشرية.');nativeWrite({action:'open',sym:cur.s,side,lev,margin,type:orderType,...(orderType==='limit'?{limit:$('limitInp').value}:{})});}
+function openPos(side){const margin=$('marginInp').value.trim();if(!/^\d{1,12}(\.\d{1,8})?$/.test(margin)||Number(margin)<=0)return nativeError('أدخل مبلغاً صالحاً حتى 8 منازل عشرية.');nativeWrite({action:'open',sym:cur.s,side,lev,margin,type:orderType,...(orderType==='limit'?{limit:$('limitInp').value}:{})});}
 function closePos(id){nativeWrite({action:'close',id,bps:10000});}
 function partialClose(id,frac){nativeWrite({action:'close',id,bps:Math.round(frac*10000)});}
 function closeAll(){if(positions.length)nativeWrite({action:'close_all'});}
@@ -95,8 +100,8 @@ function setClosePct(v){_closePct=Math.max(1,Math.min(100,Math.round(Number(v)))
 function setOrderType(t){orderType=t;$('otMarket').classList.toggle('on',t==='market');$('otLimit').classList.toggle('on',t==='limit');$('limitFld').style.display=t==='limit'?'':'none';}
 function switchPane(id,b){document.querySelectorAll('.ppane').forEach(p=>p.style.display='none');$(id).style.display='';document.querySelectorAll('.ptabs .ptab,.ptabs .ptab-ic').forEach(p=>p.classList.remove('on'));b?.classList.add('on');}
 function nativeCell(label,value){const c=nativeNode('div',undefined,'c');c.append(nativeNode('div',label,'k'),nativeNode('div',value,'val'));return c;}
-async function renderPositions(){const box=$('posList');if(!box)return;box.replaceChildren();$('posCount').textContent=positions.length;const summary=$('posSummary');summary?.replaceChildren();if(summary&&positions.length){const wrap=nativeNode('div',undefined,'possum');wrap.append(nativeNode('b','PnL غير المحقق '+(uPnL===null?'--':fmt(uPnL,8))+' USDT',uPnL===null?'':uPnL>=0?'up':'dn'),nativeButton('إغلاق الكل',closeAll));summary.append(wrap);}if(!positions.length){box.append(nativeNode('div',walletReady?'لا توجد صفقات مفتوحة':'جارٍ تحميل الحساب…','empty'));updateBalanceDisplay();return;}
- for(const p of positions){const card=nativeNode('div',undefined,'pos');const top=nativeNode('div',undefined,'top');top.append(nativeNode('b',p.sym+' · '+(p.side==='long'?'Long':'Short')+' · '+p.lev+'x'),nativeNode('b',(p.pnl===null?'--':fmt(p.pnl,8))+' USDT',p.pnl===null?'':p.pnl>=0?'up':'dn'));const grid=nativeNode('div',undefined,'grid');for(const [k,v] of [['الدخول',fmt(p.entry,pdec(p.entry))],['سعر المارك',p.mark===null?'--':fmt(p.mark,pdec(p.mark))],['التصفية التقديرية',fmt(p.liq,pdec(p.entry))],['الهامش',fmt(p.margin,8)],['الكمية',fmt(p.qty,8)],['القيمة الاسمية',fmt(p.notional,8)],['حد الربح',p.tp===null?'--':fmt(p.tp,pdec(p.entry))],['حد الخسارة',p.sl===null?'--':fmt(p.sl,pdec(p.entry))]])grid.append(nativeCell(k,v));const actions=nativeNode('div',undefined,'pactions');actions.append(nativeButton('الرافعة',()=>openLevSheet(p.id)),nativeButton('ربح/خسارة',()=>openTpSlSheet(p.id)),nativeButton('إغلاق',()=>openCloseSheet(p.id)));card.append(top,grid,actions);box.append(card);}updateBalanceDisplay();nativeLock();}
+async function renderPositions(){syncEntryLines();const box=$('posList');if(!box)return;box.replaceChildren();$('posCount').textContent=positions.length;const summary=$('posSummary');summary?.replaceChildren();if(summary&&positions.length){const wrap=nativeNode('div',undefined,'possum');wrap.append(nativeNode('b','PnL غير المحقق '+(uPnL===null?'--':fmt(uPnL,8))+' USDT',uPnL===null?'':uPnL>=0?'up':'dn'),nativeButton('إغلاق الكل',closeAll));summary.append(wrap);}if(!positions.length){box.append(nativeNode('div',walletReady?'لا توجد صفقات مفتوحة':'جارٍ تحميل الحساب…','empty'));updateBalanceDisplay();return;}
+ for(const p of positions){const card=nativeNode('div',undefined,'pos');const top=nativeNode('div',undefined,'top');top.append(nativeNode('b',p.sym+' · '+(p.side==='long'?'Long':'Short')+' · '+p.lev+'x'),nativeNode('b',(p.pnl===null?'--':fmt(p.pnl,8))+' USDT',p.pnl===null?'':p.pnl>=0?'up':'dn'));const grid=nativeNode('div',undefined,'grid');for(const [k,v] of [['الدخول',fmt(p.entry,pdec(p.entry))],['السعر المرجعي',p.mark===null?'--':fmt(p.mark,pdec(p.mark))],['التصفية التقديرية',fmt(p.liq,pdec(p.entry))],['الهامش',fmt(p.margin,8)],['الكمية',fmt(p.qty,8)],['القيمة الاسمية',fmt(p.notional,8)],['حد الربح',p.tp===null?'--':fmt(p.tp,pdec(p.entry))],['حد الخسارة',p.sl===null?'--':fmt(p.sl,pdec(p.entry))]])grid.append(nativeCell(k,v));const actions=nativeNode('div',undefined,'pactions');actions.append(nativeButton('الرافعة',()=>openLevSheet(p.id)),nativeButton('ربح/خسارة',()=>openTpSlSheet(p.id)),nativeButton('إغلاق',()=>openCloseSheet(p.id)));card.append(top,grid,actions);box.append(card);}updateBalanceDisplay();nativeLock();}
 function renderOrders(){const box=$('ordList');if(!box)return;box.replaceChildren();$('ordCount').textContent=pending.length;for(const o of pending){const card=nativeNode('div',undefined,'pos');card.append(nativeNode('b',o.sym+' · '+o.side+' · '+o.lev+'x'),nativeNode('p','Limit '+fmt(o.limit,pdec(o.limit))+' · المحجوز '+fmt(o.reserve,8)+' USDT'),nativeButton('إلغاء الأمر',()=>cancelOrder(o.id)));box.append(card);}if(!pending.length)box.append(nativeNode('div','لا توجد أوامر معلقة','empty'));nativeLock();}
 function renderHistory(){const box=$('histList');if(!box)return;box.replaceChildren();const labels={open:'فتح',close:'إغلاق',liquidation:'تصفية',take_profit:'جني الربح',stop_loss:'وقف الخسارة',leverage:'تعديل الرافعة',tpsl:'تعديل الحدود',limit:'أمر Limit',cancel:'إلغاء',transfer:'تحويل داخلي'};for(const h of history.slice(0,100)){const row=nativeNode('div',undefined,'hitem');row.append(nativeNode('div',(labels[h.type]||h.type)+' · '+(h.sym||'')+' · '+new Date(h.t).toLocaleString()),nativeNode('div',h.pnl!==undefined?'PnL '+fmt(h.pnl,8)+' · رسم '+fmt(h.fee,8):h.price!==undefined?'السعر '+fmt(h.price,pdec(h.price)):'',h.pnl>=0?'up':'dn'));box.append(row);}if(!history.length)box.append(nativeNode('div','لا يوجد سجل بعد','empty'));}
 var XFERS=[];function renderXfers(){const box=$('xferList');if(!box)return;box.replaceChildren();const rows=history.filter(h=>h.type==='transfer');if($('xferCount'))$('xferCount').textContent=rows.length;for(const h of rows){const c=nativeNode('div',undefined,'xitem');c.append(nativeNode('b',h.direction==='to_futures'?'إلى العقود':'إلى الفوري'),nativeNode('div',fmt(h.credit,8)+' USDT'),nativeNode('small',new Date(h.t).toLocaleString()));box.append(c);}if(!rows.length)box.append(nativeNode('div','لا توجد تحويلات بعد','empty'));}
@@ -200,7 +205,11 @@ async function loadTicker(){const tickerSymbol=cur.s;
 let lwChart=null,candleSeries=null,lastCandle=null;
 let dayHi=0,dayLo=0,pxCache={};
 let ma7=null,ma25=null,ma99=null,volChart=null,volSeries=null;
+const ENTRY_LINES=new Map();
+function syncEntryLines(){if(!candleSeries)return;const active=new Set();for(const p of positions){if(p.sym!==cur.s||!(Number(p.entry)>0))continue;const id=String(p.id);active.add(id);const color=p.side==='long'?'#0ecb81':'#f6465d';const opts={price:Number(p.entry),color,lineWidth:2,lineStyle:0,axisLabelVisible:true,title:p.side==='long'?'شراء':'بيع'};const old=ENTRY_LINES.get(id);if(old&&old.series===candleSeries)old.line.applyOptions(opts);else{if(old)try{old.series.removePriceLine(old.line);}catch(_){}ENTRY_LINES.set(id,{series:candleSeries,line:candleSeries.createPriceLine(opts)});}}for(const [id,v]of ENTRY_LINES){if(!active.has(id)){try{v.series.removePriceLine(v.line);}catch(_){}ENTRY_LINES.delete(id);}}}
+
 function initChart(){
+  for(const v of ENTRY_LINES.values())try{v.series.removePriceLine(v.line);}catch(_){}ENTRY_LINES.clear();if(lwChart)lwChart.remove();if(volChart)volChart.remove();
   const el=$('chart');el.replaceChildren();
   if(typeof LightweightCharts==='undefined'){$('chartLd').textContent='تعذّر تحميل مكتبة الرسم (/lib/lightweight-charts.js)';return;}
   lwChart=LightweightCharts.createChart(el,{
@@ -227,7 +236,7 @@ function initChart(){
     lwChart.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(r&&volChart)volChart.timeScale().setVisibleLogicalRange(r);});
   }
   new ResizeObserver(()=>{if(lwChart&&el)lwChart.applyOptions({width:el.clientWidth||300,height:el.clientHeight||300});if(volChart&&vp)volChart.applyOptions({width:vp.clientWidth});}).observe(el);
-  try{apxChartTheme();}catch(e){}
+  syncEntryLines();try{apxChartTheme();}catch(e){}
 }
 function apxIsLight(){try{return (window.APEX_I18N&&APEX_I18N.theme?APEX_I18N.theme():(document.documentElement.getAttribute('data-theme')||'dark'))==='light';}catch(e){return false;}}
 function apxC(n){var l=apxIsLight();
@@ -254,15 +263,15 @@ function apxChartTheme(mode){
   apxRecolorLegend();
 }
 window.addEventListener('apextheme',function(ev){ try{ apxChartTheme(ev&&ev.detail&&ev.detail.mode); }catch(e){} });
-function toggleChartMax(btn){
-  var w=btn.closest('.chartwrap');var on=w.classList.toggle('max');
-  document.body.style.overflow=on?'hidden':'';
-  setTimeout(function(){
-    var el=$('chart');if(lwChart&&el)lwChart.applyOptions({width:el.clientWidth,height:(el.clientHeight||300)});
-    var vp=$('volpane');if(volChart&&vp)volChart.applyOptions({width:vp.clientWidth});
-    /* Fullscreen keeps the user's zoom instead of fitting all history. */
-  },260);
-}
+let CHART_PORTAL=null,CHART_PREV_OVERFLOW='';
+function resizeNativeCharts(){const el=$('chart'),vp=$('volpane');if(lwChart&&el)lwChart.resize(el.clientWidth,el.clientHeight);if(volChart&&vp)volChart.resize(vp.clientWidth,vp.clientHeight||90);}
+function toggleChartMax(btn){const w=btn?.closest('.chartwrap')||document.querySelector('.chartwrap.max');if(!w)return;const on=!w.classList.contains('max');
+ if(on){CHART_PORTAL=document.createComment('chart-position');w.before(CHART_PORTAL);CHART_PREV_OVERFLOW=document.body.style.overflow;document.body.append(w);w.classList.add('max');document.body.style.overflow='hidden';}
+ else{w.classList.remove('max');if(CHART_PORTAL?.parentNode){CHART_PORTAL.replaceWith(w);CHART_PORTAL=null;}document.body.style.overflow=CHART_PREV_OVERFLOW;}
+ const control=w.querySelector('.chartmax');control?.setAttribute('aria-expanded',String(on));control?.setAttribute('aria-label',on?'تصغير الشارت':'تكبير الشارت');requestAnimationFrame(()=>{resizeNativeCharts();syncEntryLines();});}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.chartwrap.max'))toggleChartMax();});
+window.addEventListener('resize',resizeNativeCharts);
+window.visualViewport?.addEventListener('resize',resizeNativeCharts);
 window.toggleChartMax=toggleChartMax;
 function sma(arr,p){const o=[];for(let i=0;i<arr.length;i++){if(i<p-1)continue;let s=0;for(let j=i-p+1;j<=i;j++)s+=arr[j].close;o.push({time:arr[i].time,value:s/p});}return o;}
 async function loadKlines(){
@@ -285,7 +294,7 @@ async function loadKlines(){
     try{if(!chartFit&&lwChart)_savedRange=lwChart.timeScale().getVisibleLogicalRange();}catch(e){}
     const precision=pdec(data[data.length-1].close);candleSeries.applyOptions({priceFormat:{type:'price',precision,minMove:Math.pow(10,-precision)}});
     for(const ma of [ma7,ma25,ma99])ma.applyOptions({priceFormat:{type:'price',precision,minMove:Math.pow(10,-precision)}});
-    candleSeries.setData(data);lastCandle=data[data.length-1];
+    candleSeries.setData(data);syncEntryLines();lastCandle=data[data.length-1];
     ma7.setData(sma(data,7));ma25.setData(sma(data,25));ma99.setData(sma(data,99));
     window.lastKRaw=raw;
     if(volSeries)volSeries.setData(raw.map(k=>({time:Math.floor(k[0]/1000),value:+k[5],color:apxVol(+k[4]>=+k[1])})));
