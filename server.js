@@ -1,3 +1,4 @@
+import {createWalletReadModel,isAdministrativeRecord,isAdministrativeNotice,userNotifications} from './lib/wallet-read-model.js';
 import { simulatedApxDepth } from './lib/apx-simulated-depth.js';
 import { ApxSettlement } from './lib/apx-settlement.js';
 import {adminInbox, pruneExpiredAdminNotifications, deleteAdminNotification, ADMIN_NOTIFICATION_TTL} from './lib/admin-notifications-policy.js';
@@ -3965,6 +3966,7 @@ setInterval(() => {
 
 // Read-only canonical valuation: one snapshot for Home and Wallet.
 // No browser balances, URL user IDs or local futures positions are trusted.
+const walletReadModel=createWalletReadModel({seedPath:join(__dirname,'data','trading-catalog-seed.json'),proxy:bproxy});
 const walletSummaryInflight = new Map();
 const walletSummaryCache = new Map();
 function summaryBalances(raw) {
@@ -3976,8 +3978,10 @@ function summaryBalances(raw) {
   }
   return out;
 }
-async function readWalletSummary(user) {
-  const nativeFutures=await futuresService.state(user.id);
+async function readWalletSummary(user,attempt=0) {
+  let nativeFutures,futuresReadError=null;
+  try{nativeFutures=await futuresService.state(user.id);}catch(e){futuresReadError=e.message;nativeFutures={walletBalance:null,cash:null,lockedMargin:null,reservedMargin:null,unrealizedPnl:null,equity:null,revision:null};}
+  // Spot remains readable; inability to read futures never permits a financial write.
   const balances = summaryBalances(store.findUserById(user.id)?.balances||user.balances);
   const futures = {USDT:nativeFutures.walletBalance};
   // Settled APX and USDT share the canonical server wallet; never override with a legacy holding.
@@ -3997,7 +4001,7 @@ async function readWalletSummary(user) {
       if (typeof markets.refreshSymbols === 'function') await markets.refreshSymbols(symbols);
       else refreshFailed = true;
     } catch (_) { refreshFailed = true; }
-    const quotes = {}, missing = [], staleSymbols = [];
+    let quotes = {}; const missing = [], staleSymbols = [];
     for (const c of coins) {
       let px = null, pct = 0;
       if (STABLES.has(c)) px = 1;
@@ -4011,7 +4015,17 @@ async function readWalletSummary(user) {
         if (!at || Date.now()-at > 30000) staleSymbols.push(sym);
       }
       if (!(Number.isFinite(px) && px > 0)) { px = null; missing.push(c); }
-      quotes[c] = { price: px, pct };
+      quotes[c] = {price:px,pct,source:STABLES.has(c)?'usd_stable_assumption':c==='APX'?'apx_internal':'platform_spot',status:staleSymbols.includes(c+'USDT')?'stale':px===null?'unavailable':'ok',asOf:STABLES.has(c)||c==='APX'?Date.now():Number(markets.freshAt?.get(c+'USDT'))||null};
+    }
+    quotes=await walletReadModel.resolve(coins,quotes);
+    missing.length=0;for(const c of coins)if(quotes[c].price===null&&Number(balances[c])!==0)missing.push(c);
+    const coinMetadata=Object.fromEntries(coins.map(c=>[c,{name:quotes[c].name,source:quotes[c].source}]));
+    // Quotes are awaited; reject a mixed account revision after an intervening transfer.
+    const currentBalances=summaryBalances(store.findUserById(user.id)?.balances||user.balances);
+    let currentNative=null;try{currentNative=await futuresService.state(user.id);}catch(_){}
+    if(JSON.stringify(currentBalances)!==JSON.stringify(balances)||(currentNative&&Number(currentNative.revision)!==Number(nativeFutures.revision))){
+      if(attempt>=2)throw Error('wallet_snapshot_changed');
+      return readWalletSummary(user,attempt+1);
     }
     function value(b) {
       let n = 0;
@@ -4025,15 +4039,15 @@ async function readWalletSummary(user) {
     const futuresWalletUsd=nativeFutures.walletBalance;
     const totalUsd = spotUsd === null || futuresUsd === null ? null : spotUsd + futuresUsd;
     const pricedSpotUsd=Object.entries(balances).reduce((sum,[c,amount])=>sum+(quotes[c]?.price===null?0:amount*quotes[c].price),0);
-    const displayTotalUsd=totalUsd!==null?totalUsd:spotUsd!==null?spotUsd+nativeFutures.walletBalance:null;
-    const displayBasis=totalUsd!==null?'marked_equity':spotUsd!==null?'spot_plus_futures_wallet':'unavailable';
+    const displayTotalUsd=totalUsd!==null?totalUsd:pricedSpotUsd+(Number.isFinite(futuresUsd)?futuresUsd:Number.isFinite(nativeFutures.walletBalance)?nativeFutures.walletBalance:0);
+    const displayBasis=totalUsd!==null?'marked_equity':'priced_assets_only';
     const status = missing.length || nativeFutures.equity===null ? 'incomplete' : (refreshFailed || staleSymbols.length ? 'stale' : 'ok');
     const data = { ok: true, version: 'wallet-summary-1', status, asOf: Date.now(),
-      balances, futures, futuresState:nativeFutures, prices: quotes, spotUsd, futuresUsd, totalUsd, displayTotalUsd, displayBasis, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
+      balances, locked:lockedBalances(user.id), futures, futuresState:futuresReadError?null:nativeFutures, futuresStatus:futuresReadError?'unavailable':'ok', coinMetadata, pricedSpotUsd, prices: quotes, spotUsd, futuresUsd, totalUsd, displayTotalUsd, displayBasis, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
       missingPrices: missing, staleSymbols,
       scope: 'server_spot_plus_futures_balances_plus_apx',
       localFuturesPositionsIncluded: false,
-      futuresSettlementEnabled: true, futuresReconciliationRequired: false,
+      futuresSettlementEnabled: !futuresReadError, futuresReconciliationRequired: !!futuresReadError,
       valuationBasis: 'server_spot_plus_database_futures_equity' };
     walletSummaryCache.set(key, { at: Date.now(), signature, data });
     // Bounded cache; no account data is ever shared across IDs.
@@ -4066,7 +4080,7 @@ app.get('/api/futures/reconciliation', requireUser, async (req, res) => {
       recordedFuturesBalances:summaryBalances(futuresBalances(req.user.id)),
       legacyState:{trusted:false,positions:row?parse(row.positions):[],pending:row?parse(row.pending):[],
         history:row?parse(row.history):[],updatedAt:row?Number(row.updated_at)||0:null},
-      transactions:store.getTransactions(req.user.id)||[],
+      transactions:(store.getTransactions(req.user.id)||[]).filter(x=>!isAdministrativeRecord(x)),
       warning:'Browser-authored positions are evidence only. Do not credit profits or re-debit margin from this response.'});
   } catch(e) {
     console.error('[futures-reconciliation]',e.message);
@@ -4083,7 +4097,7 @@ app.get('/api/wallet/me', requireUser, (req, res) => {
   res.json({
     ok: true,
     depositAddress: req.user.depositAddress || '',
-    deposits: store.getDeposits(req.user.id),
+    deposits: (store.getDeposits(req.user.id)||[]).filter(x=>!isAdministrativeRecord(x)),
     balances: req.user.balances || {},
     locked: lockedBalances(req.user.id),
   });
@@ -4242,7 +4256,8 @@ app.post('/api/wallet/futures/apply', requireUser, (req, res) => {
 app.get('/api/wallet/transactions', requireUser, (req, res) => {
   let rows = [];
   try { rows = store.getTransactions(req.user.id) || []; } catch (e) { rows = []; }
-  res.json({ ok: true, transactions: rows });
+  res.setHeader('Cache-Control','no-store');
+  res.json({ok:true,transactions:rows.filter(x=>!isAdministrativeRecord(x))});
 });
 
 // ============================================================
@@ -4500,7 +4515,7 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
 
   const used = new Set();
   const out = [];
-  for (const t of trs.slice(0, limit)) {
+  for (const t of trs) {
     const cur = String(t.currency || '').toUpperCase();
     if (!cur) continue;
     const tamt = Math.abs(Number(t.amount) || 0);
@@ -4515,6 +4530,7 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
       mi = i; break;
     }
     if (mi >= 0) used.add(mi);
+    if(isAdministrativeRecord(t))continue;
     out.push({
       id: 'T' + (t.id != null ? t.id : ts + cur),
       type: String(t.type || 'other'),
@@ -4544,7 +4560,8 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
     });
   }
   out.sort((a, b) => b.time - a.time);
-  res.json({ ok: true, activity: out.slice(0, limit), limit });
+  res.setHeader('Cache-Control','no-store');
+  res.json({ok:true,activity:out.filter(x=>!isAdministrativeRecord(x)).slice(0,limit),limit});
 });
 
 // ---- Convert one currency to another (server-computed, money-safe) ----
@@ -4664,7 +4681,7 @@ setTimeout(cleanupAdminNotifications,1500).unref();
 app.get('/api/notifications', requireUser, (req,res)=>{
   res.setHeader('Cache-Control','no-store');
   try {
-    const now=Date.now(),list=adminInbox(store.getNotifications(req.user.id)||[],now);
+    const now=Date.now(),list=userNotifications(store.getNotifications(req.user.id)||[],now);
     res.json({ok:true,notifications:list,unread:list.filter(n=>!n.read).length,serverTime:now,retentionDays:30});
     void cleanupAdminNotifications();
   } catch (e) {
@@ -4674,9 +4691,9 @@ app.get('/api/notifications', requireUser, (req,res)=>{
 });
 app.post('/api/notifications/read', requireUser, (req,res)=>{
   const id=(req.body||{}).id?String(req.body.id):'';
-  const list=adminInbox(store.getNotifications(req.user.id)||[]);
+  const list=userNotifications(store.getNotifications(req.user.id)||[]);
   if(id&&!list.some(n=>String(n.id)===id))return res.status(404).json({ok:false,error:'notification_not_found'});
-  // Never mark financial/social/copy notifications read as a side effect.
+  // Only visible notifications of this authenticated user may be marked read.
   for(const n of list)if(n.id!=null&&(!id||String(n.id)===id))store.markNotifRead(req.user.id,String(n.id));
   res.setHeader('Cache-Control','no-store');res.json({ok:true});
 });
@@ -5804,7 +5821,8 @@ app.get('/api/wallet/ledger', requireUser, async (req, res) => {
   try {
     await ledger.ensure();
     const items = await ledger.historyOf(req.user.id, Math.min(Number(req.query.limit) || 50, 200));
-    res.json({ ok: true, items });
+    res.setHeader('Cache-Control','no-store');
+    res.json({ok:true,items:items.filter(x=>!isAdministrativeRecord(x))});
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 

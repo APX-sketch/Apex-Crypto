@@ -46,10 +46,16 @@ window.WalletOperationView={create,decimal};
 
 /* WALLET_PRO_UI: currency URL, chart, server-backed operations and withdrawal modal. */
 (function(){'use strict';
-const coin=String(new URLSearchParams(location.search).get('coin')||'').toUpperCase(),valid=x=>/^[A-Z0-9]{2,12}$/.test(x);
-function start(){
- document.addEventListener('click',e=>{const row=e.target.closest?.('#ovList .row[data-c],#balList .row[data-c]');if(!row)return;const c=String(row.dataset.c||'').toUpperCase();if(!valid(c))return;e.preventDefault();e.stopPropagation();location.assign('wallet.html?coin='+encodeURIComponent(c));},true);
- document.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){const row=e.target.closest?.('#ovList .row[data-c],#balList .row[data-c]');if(row){e.preventDefault();row.click();}}});
+let coin=String(new URLSearchParams(location.search).get('coin')||'').toUpperCase(),valid=x=>/^[A-Z0-9]{2,12}$/.test(x);
+let detailTimer=null,canLeave=()=>true;
+function closeDetail(){if(!canLeave()){toast('تحقق من العملية الجارية قبل تبديل العملة.');return false;}if(detailTimer)clearInterval(detailTimer);detailTimer=null;document.getElementById('walletCurrencyPage')?.remove();document.body.classList.remove('wp-currency-open');document.body.style.overflow='';return true;}
+function navigate(c,push=true){if(!valid(c)||!closeDetail())return;coin=c;if(push)history.pushState({coin:c},'', 'wallet.html?coin='+encodeURIComponent(c));start();}
+window.openWalletCurrency=navigate;
+document.addEventListener('click',e=>{const row=e.target.closest?.('#ovList .row[data-c],#balList .row[data-c]');if(!row)return;const c=String(row.dataset.c||'').toUpperCase();if(!valid(c))return;e.preventDefault();e.stopPropagation();navigate(c);},true);
+document.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){const row=e.target.closest?.('#ovList .row[data-c],#balList .row[data-c]');if(row){e.preventDefault();row.click();}}});
+window.addEventListener('popstate',()=>{const c=String(new URLSearchParams(location.search).get('coin')||'').toUpperCase();if(valid(c))navigate(c,false);else closeDetail();});
+function start(){startCoin(coin);}
+function startCoin(coin){
  if(!valid(coin))return;
  let session={};try{session=JSON.parse(localStorage.getItem('skygo_session')||'{}')||{};}catch(_){}const token=session.token||localStorage.getItem('apex_token')||'';
  const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -58,8 +64,8 @@ function start(){
  function icon(path,cls=''){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');if(cls)s.setAttribute('class',cls);const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d',path);s.append(p);return s;}
  function btn(text,cls='wp-button'){const b=node('button',text,cls);b.type='button';return b;}
  const root=node('main',undefined,'wp-page');root.id='walletCurrencyPage';document.body.classList.add('wp-currency-open');document.body.append(root);
- const header=node('header',undefined,'wp-header'),back=node('a',undefined,'wp-back');back.href='wallet.html';back.setAttribute('aria-label','العودة للمحفظة');back.append(icon('M15 6l-6 6 6 6'));const heading=node('div',undefined,'wp-heading');heading.append(node('small','APEX / المحفظة'),node('b','تفاصيل العملة'));header.append(back,heading);const refresh=btn('', 'wp-refresh');refresh.setAttribute('aria-label','تحديث');refresh.append(icon('M20 7v5h-5M20 12a8 8 0 1 0-2.4 5.7'));header.append(refresh);root.append(header);
- const identity=node('div',undefined,'wp-identity'),badge=node('span',coin.slice(0,1),'wp-logo');badge.setAttribute('aria-hidden','true');if(window.APXICO?.into){try{APXICO.into(badge,coin,44);}catch(_){}}const identityText=node('div');identityText.append(node('h1',names[coin]||coin),node('span',coin,'wp-symbol'));identity.append(badge,identityText);root.append(identity);
+ const header=node('header',undefined,'wp-header'),back=node('a',undefined,'wp-back');back.href='wallet.html';back.addEventListener('click',e=>{e.preventDefault();if(closeDetail())history.pushState({},'','wallet.html');});back.setAttribute('aria-label','العودة للمحفظة');back.append(icon('M15 6l-6 6 6 6'));const heading=node('div',undefined,'wp-heading');heading.append(node('small','APEX / المحفظة'),node('b','تفاصيل العملة'));header.append(back,heading);const refresh=btn('', 'wp-refresh');refresh.setAttribute('aria-label','تحديث');refresh.append(icon('M20 7v5h-5M20 12a8 8 0 1 0-2.4 5.7'));header.append(refresh);const switcher=node('select',undefined,'wp-switch');switcher.setAttribute('aria-label','تبديل العملة');for(const c of [...new Set([coin,...Object.keys(wallet||{}).filter(c=>Number(wallet[c])>0)])]){const o=node('option',c+' — '+coinName(c));o.value=c;switcher.append(o);}switcher.value=coin;switcher.addEventListener('change',()=>navigate(switcher.value));header.append(switcher);root.append(header);
+ const identity=node('div',undefined,'wp-identity'),badge=node('span','','wp-logo');badge.setAttribute('aria-hidden','true');const logo=node('img');logo.src=coin==='APX'?'/icon.svg':'/api/coin-logo/'+encodeURIComponent(coin);logo.alt='';badge.append(logo);const identityText=node('div');identityText.append(node('h1',coinName(coin)),node('span',coin,'wp-symbol'));identity.append(badge,identityText);root.append(identity);
  const market=node('section',undefined,'wp-market'),price=node('b','—','wp-price'),change=node('span','—','wp-change');market.append(price,change);root.append(market);
  const chartWrap=node('div',undefined,'wp-chart-wrap'),chart=node('div',undefined,'wp-chart'),chartNotice=node('span','جارٍ التحميل…','wp-chart-notice');chartWrap.append(chart,chartNotice);root.append(chartWrap);
  const ranges=node('div',undefined,'wp-ranges');const rangeButtons=new Map();for(const [r,label] of [['1d','يوم'],['1w','أسبوع'],['1m','شهر']]){const b=btn(label,'wp-range'+(r==='1d'?' on':''));b.addEventListener('click',()=>loadChart(r));rangeButtons.set(r,b);ranges.append(b);}root.append(ranges);
@@ -70,16 +76,19 @@ function start(){
  const historyBox=node('section',undefined,'wp-history');root.append(historyBox);let historyController;
  const modal=node('div',undefined,'wp-modal');modal.hidden=true;const panel=node('section',undefined,'wp-modal-panel');panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','wpWithdrawalTitle');const modalHeader=node('div',undefined,'wp-modal-head'),modalTitle=node('h2','سحب '+coin);modalTitle.id='wpWithdrawalTitle';const close=btn('×','wp-close');close.setAttribute('aria-label','إغلاق');modalHeader.append(modalTitle,close);const modalBody=node('div');panel.append(modalHeader,modalStatus,modalBody);modal.append(panel);root.append(modal);
  let balances={},locked={},ready=false,policy=null,busy=false,pending=null,range='1d',lastPrice=0,chartVersion=0,quoteVersion=0,quote=null,withdrawBody=null,operations=[];
+ canLeave=()=>!busy&&!pending;
  const say=(message,error=false)=>{status.textContent=message;status.classList.toggle('error',error);modalStatus.textContent=message;modalStatus.classList.toggle('error',error);};
  const errors={wallet_storage_unavailable:'الخدمة غير متاحة مؤقتاً. حاول لاحقاً.',withdraw_database_unavailable:'السحب غير متاح مؤقتاً.',insufficient_balance:'الرصيد المتاح غير كافٍ.',unsupported_currency:'هذه العملة غير متاحة للعملية المختارة.',unsupported_network:'اختر شبكة مدعومة.',bad_address:'تحقّق من عنوان المستلم والشبكة.',invalid_recipient:'عنوان المستلم غير صالح للتحويل الداخلي.',recipient_restricted:'التحويل لهذا الحساب غير متاح.',account_restricted:'العملية غير متاحة لحسابك.',account_not_approved:'أكمل توثيق حسابك أولاً.',otp_invalid:'رمز التأكيد غير صحيح.',otp_expired:'انتهت صلاحية الرمز. اطلب رمزاً جديداً.',otp_attempts_exceeded:'تجاوزت محاولات الرمز. اطلب رمزاً جديداً.',otp_cooldown:'انتظر دقيقة قبل طلب رمز جديد.',mail_unavailable:'تعذّر إرسال الرمز. حاول لاحقاً.',price_unavailable:'السعر غير متاح الآن.',amount_too_small:'المبلغ أقل من الحد الأدنى.',invalid_amount:'أدخل مبلغاً صحيحاً حتى 8 منازل عشرية.',idempotency_conflict:'تفاصيل العملية تغيّرت. راجع سجل العمليات.',idempotency_key_required:'حدّث الصفحة قبل المحاولة.',too_many_requests:'انتظر قليلاً قبل المحاولة.',balance_frozen:'الرصيد مجمّد.',session_revoked:'انتهت الجلسة. سجّل الدخول مجدداً.'};
  function currentToken(){try{const s=JSON.parse(localStorage.getItem('skygo_session')||'{}')||{};return s.token||localStorage.getItem('apex_token')||'';}catch(_){return '';}}
  async function api(path,body){if(!token||currentToken()!==token)throw Error('انتهت الجلسة. سجّل الدخول مجدداً.');const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),12000);try{const r=await fetch(path,{method:body?'POST':'GET',cache:'no-store',headers:{Accept:'application/json',Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},signal:ctl.signal,...(body?{body:JSON.stringify(body)}:{})});let data;try{data=await r.json();}catch(_){throw Object.assign(Error('تعذّر تأكيد نتيجة العملية.'),{uncertain:true});}if(!r.ok||data.ok!==true){throw Object.assign(Error(errors[data.error]||(data.error==='wallet_operation_in_progress'?'هناك عملية قيد التنفيذ. انتظر قليلاً ثم حدّث الصفحة.':data.error==='unauthorized'?'انتهت الجلسة. سجّل الدخول مجدداً.':'تعذّر إتمام العملية.')),{uncertain:r.status>=500,status:r.status,code:data.error});}return data;}catch(e){if(e.name==='AbortError'||e instanceof TypeError)e.uncertain=true;throw e;}finally{clearTimeout(timer);}}
  const spendable=()=>Math.max(0,Number(balances[coin]||0)-Number(locked[coin]||0));
  function setBusy(value){busy=value;root.querySelectorAll('.wp-convert button,.wp-convert input,.wp-convert select,.wp-modal button,.wp-modal input,.wp-modal select').forEach(e=>e.disabled=value);convert.disabled=value||!!pending;withdraw.disabled=value||!!pending;refresh.disabled=value;retry.disabled=value;retry.hidden=!pending;close.disabled=value;}
- async function loadBalance(){ready=false;const d=await api('/api/wallet/me');balances=d.balances||{};locked=d.locked||{};ready=true;hold.textContent=money(balances[coin])+' '+coin;free.textContent=money(spendable())+' '+coin;reserved.textContent=money(locked[coin])+' '+coin;usd.textContent=lastPrice>0?'≈ '+money(Number(balances[coin]||0)*lastPrice,2)+' USDT':'—';}
+ function paintBalance(d){if(!d?.balances)return;balances=d.balances;locked=d.locked||{};ready=true;hold.textContent=mask(money(balances[coin])+' '+coin);free.textContent=mask(money(spendable())+' '+coin);reserved.textContent=mask(money(locked[coin])+' '+coin);const q=d.prices?.[coin],p=q?.price;if(p!==null&&Number.isFinite(Number(p))&&Number(p)>0){lastPrice=Number(p);price.textContent=money(lastPrice,Math.max(2,Math.min(8,lastPrice<1?8:4)))+' USDT';const pc=Number(q.pct)||0;change.textContent=(pc>=0?'+':'')+money(pc,2)+'%';change.classList.toggle('negative',pc<0);usd.textContent='≈ '+mask(money(Number(balances[coin]||0)*lastPrice,2)+' USDT')+(q.status==='reference'?' · تقييم مرجعي':'');}else usd.textContent='السعر غير متاح؛ الرصيد محفوظ';identityText.querySelector('h1').textContent=coinName(coin);}
+ async function loadBalance(){if(WALLET_SUMMARY)paintBalance(WALLET_SUMMARY);const d=await refreshWalletSummary();if(d)paintBalance(d);else if(!ready)throw Error('تعذّر تحميل الرصيد من الخادم.');}
+ if(WALLET_SUMMARY)paintBalance(WALLET_SUMMARY);
  function draw(points){chart.replaceChildren();if(points.length<2){chartNotice.hidden=false;chartNotice.textContent='الرسم غير متاح حالياً';return;}const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 420 180');svg.setAttribute('role','img');svg.setAttribute('aria-label','حركة سعر '+coin);const min=Math.min(...points.map(x=>x.price)),max=Math.max(...points.map(x=>x.price)),spread=max-min||Math.max(min*.01,.00000001);const coords=points.map((p,i)=>[8+i*404/(points.length-1),12+(max-p.price)*146/spread]);const path=coords.map(([x,y],i)=>(i?'L':'M')+x.toFixed(2)+' '+y.toFixed(2)).join(' ');const defs=document.createElementNS(ns,'defs'),gradient=document.createElementNS(ns,'linearGradient');gradient.id='wpChartFill';gradient.setAttribute('x1','0');gradient.setAttribute('y1','0');gradient.setAttribute('x2','0');gradient.setAttribute('y2','1');for(const [offset,opacity] of [['0%','.20'],['100%','0']]){const stop=document.createElementNS(ns,'stop');stop.setAttribute('offset',offset);stop.setAttribute('stop-color','#f0b90b');stop.setAttribute('stop-opacity',opacity);gradient.append(stop);}defs.append(gradient);svg.append(defs);
  for(const y of [40,95,150]){const line=document.createElementNS(ns,'path');line.setAttribute('d',`M8 ${y}H412`);line.setAttribute('class','wp-grid');svg.append(line);}const area=document.createElementNS(ns,'path');area.setAttribute('d',path+'L412 174L8 174Z');area.setAttribute('fill','url(#wpChartFill)');svg.append(area);const line=document.createElementNS(ns,'path');line.setAttribute('d',path);line.setAttribute('class','wp-line');svg.append(line);const dot=document.createElementNS(ns,'circle');const last=coords[coords.length-1];dot.setAttribute('cx',last[0]);dot.setAttribute('cy',last[1]);dot.setAttribute('r','3');dot.setAttribute('fill','#f0b90b');svg.append(dot);chart.append(svg);chartNotice.hidden=true;}
- async function loadChart(nextRange=range){range=nextRange;for(const [r,b] of rangeButtons)b.classList.toggle('on',r===range);const version=++chartVersion;chartNotice.hidden=false;chartNotice.textContent='جارٍ التحميل…';try{const d=await api('/api/wallet/coin-chart?coin='+encodeURIComponent(coin)+'&range='+range);if(version!==chartVersion)return;const points=d.points.filter(p=>Number.isFinite(Number(p.price))&&Number(p.price)>0).map(p=>({price:Number(p.price),time:Number(p.time)}));draw(points);if(points.length){lastPrice=points.at(-1).price;price.textContent=money(lastPrice,Math.max(2,Math.min(8,lastPrice<1?8:4)))+' USDT';const first=points[0].price,pct=(lastPrice-first)/first*100;change.textContent=(pct>=0?'+':'')+money(pct,2)+'%';change.classList.toggle('negative',pct<0);usd.textContent='≈ '+money(Number(balances[coin]||0)*lastPrice,2)+' USDT';}}catch(_){if(version===chartVersion){chartNotice.hidden=false;chartNotice.textContent='الرسم غير متاح حالياً';}}}
+ async function loadChart(nextRange=range){range=nextRange;for(const [r,b] of rangeButtons)b.classList.toggle('on',r===range);const version=++chartVersion;chartNotice.hidden=false;chartNotice.textContent='جارٍ التحميل…';try{const d=await api('/api/wallet/coin-chart?coin='+encodeURIComponent(coin)+'&range='+range);if(version!==chartVersion)return;const points=d.points.filter(p=>Number.isFinite(Number(p.price))&&Number(p.price)>0).map(p=>({price:Number(p.price),time:Number(p.time)}));draw(points);}catch(_){if(version===chartVersion){chartNotice.hidden=false;chartNotice.textContent='الرسم غير متاح حالياً';}}}
  function pair(label,value,parent){const row=node('div',undefined,'wp-pair');row.append(node('span',label),node('b',value));parent.append(row);return row.lastChild;}
  function field(label,parent,inputType='text'){const wrap=node('label',undefined,'wp-field');wrap.append(node('span',label));const input=node('input');input.type=inputType;wrap.append(input);parent.append(wrap);return input;}
  function amountField(parent){const input=field('المبلغ',parent);input.inputMode='decimal';input.autocomplete='off';const max=btn('الحد الأقصى','wp-max');input.parentElement.append(max);max.addEventListener('click',()=>{if(ready){input.value=(Math.floor(spendable()*1e8)/1e8).toFixed(8);input.dispatchEvent(new Event('input'));}});return input;}
@@ -112,9 +121,9 @@ function start(){
  close.addEventListener('click',()=>{if(!busy)closeModal();});modal.addEventListener('click',e=>{if(e.target===modal&&!busy)closeModal();});document.addEventListener('keydown',e=>{if(modal.hidden)return;if(e.key==='Escape'&&!busy){e.preventDefault();closeModal();}if(e.key==='Tab'){const list=[...panel.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled])')].filter(n=>!n.hidden);const i=list.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();list.at(-1)?.focus();}else if(!e.shiftKey&&(i===list.length-1||i<0)){e.preventDefault();list[0]?.focus();}}});
  convert.addEventListener('click',showConvert);withdraw.addEventListener('click',()=>openWithdrawal());retry.addEventListener('click',resolvePending);refresh.addEventListener('click',()=>refreshAll());
  async function refreshAll(){if(!pending)say('');await Promise.allSettled([loadChart(),updateHistory(),loadBalance().catch(e=>say(e.message,true)),(async()=>{if(!policy)try{policy=await api('/api/wallet/fee-policy');}catch(_){say('تعذّر تحميل شبكات السحب. يمكنك إعادة التحديث.',true);}})()]);}
- refreshAll();setInterval(()=>{if(!document.hidden&&!busy){loadChart();loadBalance().catch(()=>{});}},60000);
+ refreshAll();detailTimer=setInterval(()=>{if(root.isConnected&&!document.hidden&&!busy){loadChart();loadBalance().catch(()=>{});}},60000);
 }
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else setTimeout(start,0);
 })();
 
 
@@ -126,34 +135,39 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 ;
 
 /* Native, server-settled wallet operations. No browser balance writes. */
-var WALLET_SUMMARY=null,walletSummaryFlight=null,walletNativeBusy=false,walletNativePoll=null,walletPendingTransfer=null;
+var WALLET_READY=false,WALLET_ERROR=false,WALLET_META={},WALLET_SUMMARY=null,walletSummaryFlight=null,walletNativeBusy=false,walletNativePoll=null,walletPendingTransfer=null;
 function nativeWalletSession(){try{var s=JSON.parse(localStorage.getItem('skygo_session')||'{}');return s.token||localStorage.getItem('apex_token')||'';}catch(_){return '';}}
 function walletTransferStatus(text){var el=document.getElementById('walletTransferStatus');if(!el){el=document.createElement('p');el.id='walletTransferStatus';el.setAttribute('role','status');document.getElementById('xGo').after(el);}el.textContent=text;}
 function rememberWalletTransfer(body){walletPendingTransfer=body;if(body)sessionStorage.setItem('apex_wallet_pending_transfer',JSON.stringify({token:TOK,body:body}));else{sessionStorage.removeItem('apex_wallet_pending_transfer');sessionStorage.removeItem('apex_wallet_transfer_pending');}}
-async function walletNativeApi(path,body){if(nativeWalletSession()!==TOK)throw Object.assign(Error('session_changed'),{definitive:true});var ctrl=new AbortController(),timer=setTimeout(function(){ctrl.abort();},18000);try{var r=await fetch(path,{method:body?'POST':'GET',cache:'no-store',signal:ctrl.signal,headers:Object.assign({Authorization:'Bearer '+TOK},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined});var d=await r.json();if(!r.ok||d.ok!==true){var e=Error(d.error||'server_error');e.definitive=r.status===409&&new Set(['state_conflict','idempotency_conflict','insufficient_balance','spot_reserved','bad_amount','bad_direction','invalid_number','bad_request','bad_action','position_not_found','position_already_settled','bad_order','position_limit','size_too_small','bad_margin','bad_limit','order_not_found','bad_close_fraction','bad_leverage','unsafe_leverage','bad_take_profit','bad_stop_loss','unsupported_symbol']).has(d.error);throw e;}return d;}finally{clearTimeout(timer);}}
+async function walletNativeApi(path,body){if(nativeWalletSession()!==TOK)throw Object.assign(Error('session_changed'),{definitive:true});var ctrl=new AbortController(),timer=setTimeout(function(){ctrl.abort();},18000);try{var r=await fetch(path,{method:body?'POST':'GET',cache:'no-store',signal:ctrl.signal,headers:Object.assign({Authorization:'Bearer '+TOK},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined});var d=await r.json();if(nativeWalletSession()!==TOK)throw Error('session_changed');if(!r.ok||d.ok!==true){var e=Error(d.error||'server_error');e.definitive=r.status===409&&new Set(['state_conflict','idempotency_conflict','insufficient_balance','spot_reserved','bad_amount','bad_direction','invalid_number','bad_request','bad_action','position_not_found','position_already_settled','bad_order','position_limit','size_too_small','bad_margin','bad_limit','order_not_found','bad_close_fraction','bad_leverage','unsafe_leverage','bad_take_profit','bad_stop_loss','unsupported_symbol']).has(d.error);throw e;}return d;}finally{clearTimeout(timer);}}
 function applyNativeWallet(d){if(!d||d.mode!=='platform'||!Number.isFinite(Number(d.revision))||!Number.isFinite(Number(d.cash)))throw Error('invalid_state');if(FUT.state&&Number(d.revision)<Number(FUT.state.revision))return;FUT.state=d;FUT.equity=d.equity===null?null:Number(d.equity);FUT.bal={USDT:Number(d.cash)};renderOverview();renderFutures();updateXferAvail();}
 async function refreshNativeWallet(){if(!TOK||walletNativeBusy)return;return refreshWalletSummary();}
-async function refreshWalletSummary(){if(!TOK)return;if(walletSummaryFlight)return walletSummaryFlight;walletSummaryFlight=(async function(){try{var d=await walletNativeApi('/api/wallet/summary');if(WALLET_SUMMARY&&d.asOf<WALLET_SUMMARY.asOf)return;WALLET_SUMMARY=d;wallet={...d.balances};for(var c of Object.keys(d.prices||{})){var q=d.prices[c];PRICES[c+'USDT']={price:q.price,pct:q.pct};}if(d.futuresState)applyNativeWallet(d.futuresState);renderBalances();renderOverview();renderFutures();window.dispatchEvent(new CustomEvent('apex:wallet-summary',{detail:d}));}catch(e){console.warn('[wallet-refresh]',e.message);}finally{walletSummaryFlight=null;}})();return walletSummaryFlight;}
+function walletSkeleton(id){var n=$(id);if(!n||n.dataset.walletLoading==='1')return;n.dataset.walletLoading='1';n.setAttribute('aria-busy','true');n.innerHTML='<div class="wallet-skeleton" aria-label="جارٍ تحميل الأرصدة">'+Array.from({length:4},()=>'<div class="wallet-skeleton-row" aria-hidden="true"><i></i><div><span></span><span></span></div><b></b></div>').join('')+'</div>';}
+function coinName(c){return WALLET_META[c]?.name||WALLET_SUMMARY?.prices?.[c]?.name||WALLET_NAMES[c]||'الاسم الكامل غير متاح';}
+function coinHeading(c){return '<b class="wallet-symbol">'+esc(c)+'</b><span class="wallet-name">'+esc(coinName(c))+'</span>';}
+function walletReadStatus(error){var n=$('walletReadStatus');if(!n){n=document.createElement('div');n.id='walletReadStatus';n.setAttribute('role','status');document.querySelector('.accnav').after(n);}n.replaceChildren();if(error){var t=document.createElement('span');t.textContent=WALLET_READY?'تعذّر التحديث؛ المعروض هو آخر رصيد وصل من الخادم.':'تعذّر تحميل المحفظة. لم تُعرض أرصدة افتراضية.';var retry=document.createElement('button');retry.type='button';retry.textContent='إعادة المحاولة';retry.addEventListener('click',()=>refreshWalletSummary());n.append(t,retry);}}
+async function refreshWalletSummary(){if(!TOK){walletReadStatus(true);return;}if(walletSummaryFlight)return walletSummaryFlight;if(!WALLET_READY){walletSkeleton('balList');walletSkeleton('ovList');walletSkeleton('futList');}walletSummaryFlight=(async function(){try{var d=await walletNativeApi('/api/wallet/summary');if(!d.balances||!d.prices||!Array.isArray(d.missingPrices))throw Error('invalid_summary');if(WALLET_SUMMARY&&d.asOf<WALLET_SUMMARY.asOf)return;WALLET_SUMMARY=d;WALLET_META=d.coinMetadata||{};wallet={...d.balances};WALLET_READY=true;WALLET_ERROR=false;walletReadStatus(false);for(var id of ['balList','ovList','futList']){var n=$(id);if(n){if(n.dataset.walletLoading==='1')n.dataset.sig='';delete n.dataset.walletLoading;n.removeAttribute('aria-busy');}}for(var c of Object.keys(d.prices)){var q=d.prices[c];PRICES[c+'USDT']={price:q.price,pct:q.pct};}if(d.futuresState)applyNativeWallet(d.futuresState);else{FUT.state=null;FUT.bal={};}renderBalances();renderOverview();renderFutures();window.dispatchEvent(new CustomEvent('apex:wallet-summary',{detail:d}));return d;}catch(e){WALLET_ERROR=true;walletReadStatus(true);if(!WALLET_READY)for(var id of ['balList','ovList','futList']){var n=$(id);if(n){delete n.dataset.walletLoading;n.setAttribute('aria-busy','false');n.textContent='الأرصدة غير متاحة حالياً';}}return null;}finally{walletSummaryFlight=null;}})();return walletSummaryFlight;}
 async function refreshHeldPrices(){var coins=Object.keys(wallet).filter(function(c){return Number(wallet[c])>0&&!['USDT','USDC','BUSD','FDUSD','TUSD','DAI','APX'].includes(c);});for(var i=0;i<coins.length;i+=50){var symbols=coins.slice(i,i+50).map(function(c){return c+'USDT';});try{var r=await fetch(API_BASE+'/api/markets?symbols='+encodeURIComponent(symbols.join(',')),{cache:'no-store',headers:{Accept:'application/json'}});if(!r.ok)continue;var raw=await r.json();var rows=Array.isArray(raw)?raw:raw.data||[];rows.forEach(function(d){var sym=d.symbol||d.s,p=Number(d.lastPrice!==undefined?d.lastPrice:d.c!==undefined?d.c:d.price);if(Number.isFinite(p)&&p>0)PRICES[sym]={price:p,pct:Number(d.priceChangePercent!==undefined?d.priceChangePercent:d.P)||0};});}catch(_){}}}
-var walletTransferMessages={state_conflict:'الحساب تغيّر. راجع المتاح ثم أعد الطلب.',insufficient_balance:'الرصيد المتاح لا يكفي.',spot_reserved:'جزء من الرصيد الفوري محجوز بأوامر تداول.',account_frozen:'الحساب مجمّد.',balance_frozen:'الحساب مجمّد.',account_not_approved:'الحساب يحتاج اعتماداً قبل التحويل.',session_changed:'الجلسة تغيّرت؛ أعد تحميل الصفحة.',futures_storage_unavailable:'تعذّر تأكيد قاعدة البيانات.',too_many_operations:'طلبات كثيرة؛ انتظر قليلاً.'};
-async function sendNativeTransfer(){if(walletNativeBusy)return;if(frozenGuard())return;if(!TOK)return toast('يرجى تسجيل الدخول');var go=document.getElementById('xGo');walletNativeBusy=true;go.disabled=true;try{var body=walletPendingTransfer;if(!body){var d=await walletNativeApi('/api/futures-v2/state');applyNativeWallet(d);if(document.getElementById('xCur').value!=='USDT')return toast('التحويل إلى العقود يدعم USDT فقط؛ حوّل العملة أولاً.');var text=document.getElementById('xAmt').value.trim(),amount=Number(text);if(!/^\d{1,12}(\.\d{1,8})?$/.test(text)||!Number.isFinite(amount)||amount<=0)return toast('أدخل مبلغاً صالحاً حتى 8 منازل عشرية');var avail=Number(FUT.dir==='spot2fut'?d.spotAvailable:d.cash);if(amount>avail)return toast('المبلغ أكبر من المتاح');body={action:'transfer',direction:FUT.dir==='spot2fut'?'to_futures':'to_spot',amount:text,key:crypto.randomUUID(),revision:d.revision};rememberWalletTransfer(body);}walletTransferStatus('جارٍ التحقق من العملية على السيرفر…');var state=await walletNativeApi('/api/futures-v2/operation',body);applyNativeWallet(state);rememberWalletTransfer(null);document.getElementById('xAmt').value='';walletTransferStatus('تم تأكيد التحويل وحفظه على السيرفر.');await pullWallet();await refreshHeldPrices();renderBalances();renderOverview();renderFutures();openXfer();if(typeof loadRecords==='function')loadRecords();toast('تم التحويل بنجاح');}catch(e){if(e.definitive){try{rememberWalletTransfer(null);}catch(_){}walletTransferStatus(walletTransferMessages[e.message]||'رفض السيرفر العملية: '+e.message);}else walletTransferStatus('نتيجة العملية غير مؤكدة. اضغط «تحقق من نفس الطلب»؛ لن يُنشأ تحويل جديد.');}finally{walletNativeBusy=false;go.disabled=false;go.textContent=walletPendingTransfer?'تحقق من نفس الطلب':'تأكيد التحويل';if(!walletPendingTransfer)await refreshNativeWallet();}}
-try{var pendingWallet=JSON.parse(sessionStorage.getItem('apex_wallet_pending_transfer')||sessionStorage.getItem('apex_wallet_transfer_pending')||'null');if(pendingWallet&&pendingWallet.token===TOK){walletPendingTransfer=pendingWallet.body;document.getElementById('xGo').textContent='تحقق من نفس الطلب';walletTransferStatus('يوجد تحويل سابق بانتظار التحقق؛ سنعيد نفس الطلب دون تكرار الخصم.');}}catch(_){}
+var walletTransferMessages={futures_reconciliation_required:'حساب العقود يحتاج مراجعة مالية على الخادم. لم يتم التحويل.',futures_state_unavailable:'تعذّر قراءة حساب العقود؛ لم يُرسل التحويل.',futures_storage_unavailable:'تعذّر تأكيد التخزين المالي. لم يُنشأ تحويل جديد.',wallet_operation_in_progress:'توجد عملية مالية قيد التنفيذ. انتظر ثم حاول مجدداً.',unsupported_currency:'التحويل إلى العقود يدعم USDT فقط.',bad_amount:'أدخل مبلغاً صالحاً حتى 8 منازل عشرية.',secure_connection_required:'افتح المنصة باتصال آمن قبل التحويل.',unauthorized:'انتهت الجلسة؛ سجّل الدخول مجدداً.',state_conflict:'الحساب تغيّر. راجع المتاح ثم أعد الطلب.',insufficient_balance:'الرصيد المتاح لا يكفي.',spot_reserved:'جزء من الرصيد الفوري محجوز بأوامر تداول.',account_frozen:'الحساب مجمّد.',balance_frozen:'الحساب مجمّد.',account_not_approved:'الحساب يحتاج اعتماداً قبل التحويل.',session_changed:'الجلسة تغيّرت؛ أعد تحميل الصفحة.',too_many_operations:'طلبات كثيرة؛ انتظر قليلاً.'};
+async function sendNativeTransfer(){if(walletNativeBusy)return;if(frozenGuard())return;if(!TOK)return toast('يرجى تسجيل الدخول');var go=$('xGo'),submitted=false,confirmed=false;walletNativeBusy=true;go.disabled=true;document.querySelectorAll('#view-funding input,#view-funding select,#view-funding .swap,#view-funding .mx').forEach(n=>n.disabled=true);try{var body=walletPendingTransfer;if(!body){walletTransferStatus('جارٍ التحقق من الرصيد المتاح…');var d=await walletNativeApi('/api/futures-v2/state');applyNativeWallet(d);if($('xCur').value!=='USDT')throw Object.assign(Error('unsupported_currency'),{definitive:true});var text=$('xAmt').value.trim(),amount=Number(text);if(!/^\d{1,12}(\.\d{1,8})?$/.test(text)||!Number.isFinite(amount)||amount<=0)throw Object.assign(Error('bad_amount'),{definitive:true});var avail=Number(FUT.dir==='spot2fut'?d.spotAvailable:d.cash);if(!Number.isFinite(avail)||amount>avail)throw Object.assign(Error('insufficient_balance'),{definitive:true});if(!crypto.randomUUID)throw Object.assign(Error('secure_connection_required'),{definitive:true});body={action:'transfer',direction:FUT.dir==='spot2fut'?'to_futures':'to_spot',amount:text,key:crypto.randomUUID(),revision:d.revision};rememberWalletTransfer(body);}walletTransferStatus('جارٍ تأكيد التحويل على الخادم…');submitted=true;var state=await walletNativeApi('/api/futures-v2/operation',body);applyNativeWallet(state);confirmed=true;rememberWalletTransfer(null);$('xAmt').value='';walletTransferStatus('تم تأكيد التحويل وحفظه على الخادم.');toast('تم التحويل بنجاح');if(walletSummaryFlight)await walletSummaryFlight;await refreshWalletSummary();openXfer();if(typeof loadRecords==='function')void loadRecords();}catch(e){if(confirmed){walletTransferStatus('تم التحويل؛ تعذّر تحديث العرض. اضغط تحديث دون إعادة التحويل.');}else if(!submitted||e.definitive){if(submitted&&e.definitive)rememberWalletTransfer(null);walletTransferStatus(walletTransferMessages[e.message]||'تعذّر التحقق من الحساب. لم يُرسل تحويل جديد؛ حدّث الصفحة وحاول لاحقاً.');}else{walletTransferStatus('النتيجة غير مؤكدة. اضغط «تحقق من نفس الطلب»؛ سيُرسل نفس المفتاح دون إنشاء خصم جديد.');}}finally{walletNativeBusy=false;go.disabled=false;go.textContent=walletPendingTransfer?'تحقق من نفس الطلب':'تأكيد التحويل';document.querySelectorAll('#view-funding input,#view-funding select,#view-funding .swap,#view-funding .mx').forEach(n=>n.disabled=!!walletPendingTransfer);}}
+setTimeout(function(){try{var saved=JSON.parse(sessionStorage.getItem('apex_wallet_pending_transfer')||sessionStorage.getItem('apex_wallet_transfer_pending')||'null');if(saved&&saved.token===TOK&&saved.body?.action==='transfer'&&typeof saved.body.key==='string'){walletPendingTransfer=saved.body;$('xGo').textContent='تحقق من نفس الطلب';walletTransferStatus('يوجد تحويل بانتظار التأكيد؛ سيعاد نفس الطلب دون خصم جديد.');document.querySelectorAll('#view-funding input,#view-funding select,#view-funding .swap,#view-funding .mx').forEach(n=>n.disabled=true);}}catch(_){}},0);
 // Run after all legacy definitions exist; no guessed or local futures equity.
-setTimeout(function(){refreshNativeWallet();refreshHeldPrices().then(function(){renderBalances();renderOverview();});},0);
+setTimeout(function(){refreshNativeWallet();},0);
 
 ;
+const WALLET_NAMES={APX:'Apex',BTC:'Bitcoin',ETH:'Ethereum',USDT:'Tether',USDC:'USD Coin',BNB:'BNB',SOL:'Solana',XRP:'XRP',ADA:'Cardano',DOGE:'Dogecoin',TRX:'TRON',TON:'Toncoin',LTC:'Litecoin',BCH:'Bitcoin Cash',DOT:'Polkadot',AVAX:'Avalanche',LINK:'Chainlink',SHIB:'Shiba Inu',TWT:'Trust Wallet Token',JST:'JUST',WBTC:'Wrapped Bitcoin',BONK:'Bonk',PEPE:'Pepe',UNI:'Uniswap',ATOM:'Cosmos',ETC:'Ethereum Classic',FIL:'Filecoin',NEAR:'NEAR Protocol',APT:'Aptos',ARB:'Arbitrum',OP:'Optimism',SUI:'Sui',DAI:'Dai',FDUSD:'First Digital USD',BUSD:'Binance USD',TUSD:'TrueUSD',XLM:'Stellar',ALGO:'Algorand',VET:'VeChain',AAVE:'Aave',ICP:'Internet Computer',INJ:'Injective',MKR:'Maker',WIF:'dogwifhat',FLOKI:'Floki',GALA:'Gala',SAND:'The Sandbox',MANA:'Decentraland',AXS:'Axie Infinity',EOS:'EOS',XTZ:'Tezos',USDE:'Ethena USDe',POL:'Polygon',MATIC:'Polygon',FET:'Artificial Superintelligence Alliance',RUNE:'THORChain',CRV:'Curve DAO Token',KAS:'Kaspa',HBAR:'Hedera',TAO:'Bittensor',RENDER:'Render',RNDR:'Render',FTM:'Fantom',LDO:'Lido DAO',QNT:'Quant',EGLD:'MultiversX'};
 const API_BASE='';const MARKETS_PATH='/api/markets';
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>{n=+n;if(!isFinite(n))return'0';return n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});};
 function pdec(p){p=Math.abs(+p);if(!isFinite(p)||p===0)return 2;if(p>=1)return 2;if(p>=0.1)return 4;if(p>=0.01)return 5;if(p>=0.001)return 6;if(p>=0.0001)return 7;return 8;}
-function icoUrl(b){return '/api/coin-icon/'+encodeURIComponent(String(b).toUpperCase());}
+function icoUrl(b){return '/api/coin-logo/'+encodeURIComponent(String(b).toUpperCase());}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 const QUOTES=['USDT','USDC','FDUSD','BUSD','TUSD','BTC','ETH','BNB'];
 function splitSym(sym){for(const q of QUOTES){if(sym.endsWith(q)&&sym.length>q.length)return{base:sym.slice(0,-q.length),quote:q};}return{base:sym,quote:'USDT'};}
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t.setAttribute('role','status');t._t=setTimeout(()=>{t.classList.remove('show');setTimeout(()=>{if(!t.classList.contains('show'))t.textContent='';},350);},2600);}
 function T(k){return (window.APEX_I18N&&APEX_I18N.t)?APEX_I18N.t(k):k;}
 /* ===== الهوية والتخزين لكل مستخدم ===== */
-const SESS=JSON.parse(localStorage.getItem('skygo_session')||'{}');
+const SESS=(()=>{try{return JSON.parse(localStorage.getItem('skygo_session')||'{}')||{};}catch(_){return {};}})();
 function _uid(e){var h=0;e=(e||'').toLowerCase();for(var i=0;i<e.length;i++){h=(h*31+e.charCodeAt(i))>>>0;}return(100000000+(h%900000000));}
 const UID=_uid(SESS.email);
 const WKEY='skygo_wallet_'+UID,FAVKEY='apex_favs_'+UID,ALKEY='apex_alerts_'+UID;
@@ -170,18 +184,18 @@ function beep(){try{const a=new (window.AudioContext||window.webkitAudioContext)
 function askPerm(){if('Notification' in window){Notification.requestPermission().then(()=>{$('permbar').style.display=(Notification.permission==='default')?'flex':'none';});}}
 function notify(title,body){if('Notification' in window&&Notification.permission==='granted'){try{new Notification(title,{body:body});}catch(e){}}toast(title+' — '+body);beep();}
 function actMsg(k){toast(T(k)+' — '+(APEX_I18N.current()==='en'?'coming soon':APEX_I18N.current()==='ar'?'قريباً':'...'));}
-function toggleEye(){HIDE=!HIDE;localStorage.setItem('apex_hidebal',HIDE?'1':'0');renderBalances();}
+function toggleEye(){HIDE=!HIDE;localStorage.setItem('apex_hidebal',HIDE?'1':'0');renderBalances();renderOverview();renderFutures();}
 function pickTab(btn){document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('on'));btn.classList.add('on');
   const t=btn.dataset.tab;document.querySelectorAll('.pane').forEach(p=>p.classList.remove('on'));$('pane-'+t).classList.add('on');}
 window.actMsg=actMsg;window.toggleEye=toggleEye;window.pickTab=pickTab;window.askPerm=askPerm;
 
 ;
 
-function priceOf(coin){if(WALLET_SUMMARY&&WALLET_SUMMARY.prices&&WALLET_SUMMARY.prices[coin]){var q=WALLET_SUMMARY.prices[coin].price;return q===null?null:Number(q);}if(['USDT','USDC','BUSD','FDUSD','TUSD','DAI'].includes(coin))return 1;if(window.APX&&coin===APX.BASE)return APX.live();const p=PRICES[coin+'USDT'];return p&&Number.isFinite(p.price)&&p.price>0?p.price:null;}
+function priceOf(coin){if(WALLET_SUMMARY&&WALLET_SUMMARY.prices&&WALLET_SUMMARY.prices[coin]){var q=WALLET_SUMMARY.prices[coin].price;return q===null||!Number.isFinite(Number(q))||Number(q)<=0?null:Number(q);}if(['USDT','USDC','BUSD','FDUSD','TUSD','DAI'].includes(coin))return 1;if(window.APX&&coin===APX.BASE){var ap=Number(APX.live());return Number.isFinite(ap)&&ap>0?ap:null;}const p=PRICES[coin+'USDT'];return p&&Number.isFinite(p.price)&&p.price>0?p.price:null;}
 /* أيقونة العملة: شعار A الذهبي لـAPX */
 /* أيقونة العملة: الحلّ المشترك الثابت — دائرة ملونة بالحرف وتحتها الصورة،
    فلا يوجد أي لحظة فراغ حتى لو فشل تحميل الصورة أو انقطع الإنترنت. */
-function coinIcon(c,size){return (window.APX&&c===APX.BASE)?'<span class="apxlogo">A</span>':((window.APXICO)?APXICO.html(c,size||30):'<span style="width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#2a3441;color:#fff;font-weight:900">'+esc(String(c||'?').slice(0,1))+'</span>');}
+function coinIcon(c,size){return '<img class="wallet-coin-image" src="'+(c==='APX'?'/icon.svg':'/api/coin-logo/'+encodeURIComponent(String(c)))+'" alt="'+esc(c)+'" width="'+(size||30)+'" height="'+(size||30)+'" loading="lazy" decoding="async">';}
 /* حقن عملة APX ضمن المحفظة (الرصيد محفوظ لكل حساب) + سعرها الحيّ */
 function injectApx(){
   if(!window.APX)return;
@@ -194,6 +208,7 @@ function mask(s){return HIDE?'∗∗∗∗∗∗':s;}
 function walletValue(coin,amount){var p=priceOf(coin);return p===null?null:amount*p;}
 function valuationText(v){return v===null||!Number.isFinite(v)?'السعر غير متاح':fmt(v,2)+' USDT';}
 function renderBalances(){
+  if(!WALLET_READY){if(!WALLET_ERROR)walletSkeleton("balList");return;}
   const hideSmall=$('hideSmall')&&$('hideSmall').checked;
   let rows=Object.keys(wallet).map(c=>({c:c,amt:+wallet[c]||0})).filter(r=>r.amt>0);
   rows.forEach(r=>{r.val=walletValue(r.c,r.amt);});
@@ -202,9 +217,10 @@ function renderBalances(){
   let total=0,pnlUsd=0;
   Object.keys(wallet).forEach(c=>{const amt=+wallet[c]||0;if(amt<=0)return;const v=walletValue(c,amt);if(v===null){return;}total+=v;const pm=PRICES[c+'USDT'];const pct=pm?pm.pct:0;if(pct)pnlUsd+=v-(v/(1+pct/100));});
   const base=total-pnlUsd;const pnlPct=base>0?(pnlUsd/base*100):0;const up=pnlUsd>=0;
-  $('heroBig').textContent=mask('$'+fmt(total,2));
+  var missing=rows.filter(r=>r.val===null).length;
+  $('heroBig').textContent=mask('$'+fmt(total,2)+(missing?' · تقييم جزئي':''));
   const hp=$('heroPnl');hp.className='pnl '+(up?'up':'dn');
-  $('pnlVal').textContent=Number.isFinite(total)?(up?'+':'')+fmt(pnlUsd,2)+' ('+(up?'+':'')+pnlPct.toFixed(2)+'%)':'التقييم غير مكتمل';
+  $('pnlVal').textContent='—';
   // إن وصلت أرقام «أرباح اليوم» الحقيقية من السيرفر فهي المرجع (تستثني الإيداع/السحب)
   if(window.TODAY_PNL&&typeof window.paintTodayPnl==='function')window.paintTodayPnl();
   const body=$('balList');
@@ -221,11 +237,11 @@ function renderBalances(){
   }
   body.dataset.sig=sig;
   body.innerHTML=rows.map(r=>{
-    const pm=PRICES[r.c+'USDT'];const price=pm?pm.price:(r.c==='USDT'?1:null);const pct=pm?pm.pct:null;const u=pct>=0;
+    const pm=PRICES[r.c+'USDT'];const price=priceOf(r.c);const pct=pm?pm.pct:null;const u=pct>=0;
     const pxLine='$'+(price!=null?fmt(price,pdec(price)):'--')+(pct!=null?'<span class="pc '+(u?'up':'dn')+'">'+(u?'+':'')+pct.toFixed(2)+'%</span>':'');
     return '<div class="row" role="button" tabindex="0" title="فتح خيارات العملة" data-c="'+esc(r.c)+'">'+
      coinIcon(r.c)+
-     '<div class="nm"><b>'+esc(r.c)+'</b><span class="px">'+pxLine+'</span></div>'+
+     '<div class="nm">'+coinHeading(r.c)+'<span class="px">'+pxLine+'</span></div>'+
      '<div class="rt"><div class="qty">'+mask(fmt(r.amt,r.c==='USDT'?2:6))+'</div><div class="val">≈ '+mask(valuationText(r.val))+'</div></div>'+
     '</div>';
   }).join('');
@@ -237,7 +253,8 @@ function updateBalanceRows(body,rows){
     const r=rows[i];
     const el=body.querySelector('.row[data-c="'+r.c+'"]');
     if(!el)continue;
-    const pm=PRICES[r.c+'USDT'], price=pm?pm.price:(r.c==='USDT'?1:null), pct=pm?pm.pct:null;
+    const pm=PRICES[r.c+'USDT'], price=priceOf(r.c), pct=pm?pm.pct:null;
+    const name=el.querySelector('.wallet-name');if(name)name.textContent=coinName(r.c);
     const pxEl=el.querySelector('.px');
     if(pxEl){
       const html='$'+(price!=null?fmt(price,pdec(price)):'--')+(pct!=null?'<span class="pc '+((pct>=0)?'up':'dn')+'">'+((pct>=0)?'+':'')+pct.toFixed(2)+'%</span>':'');
@@ -322,7 +339,7 @@ function checkAlerts(){
   });
 }
 async function poll(){try{const r=await fetch(API_BASE+MARKETS_PATH,{headers:{'Accept':'application/json'}});if(!r.ok)throw 0;const raw=await r.json();const arr=Array.isArray(raw)?raw:(Array.isArray(raw.data)?raw.data:Object.values(raw));
-  const map=Object.assign({},PRICES);arr.forEach(d=>{const sym=d.symbol||d.s;if(!sym)return;const last=d.lastPrice!=null?d.lastPrice:(d.c!=null?d.c:(d.price!=null?d.price:d.p));const pct=d.priceChangePercent!=null?d.priceChangePercent:(d.P!=null?d.P:0);map[sym]={price:parseFloat(last),pct:parseFloat(pct)||0};});PRICES=map;await refreshHeldPrices();injectApx();
+  const map=Object.assign({},PRICES);arr.forEach(d=>{const sym=d.symbol||d.s;if(!sym)return;const last=d.lastPrice!=null?d.lastPrice:(d.c!=null?d.c:(d.price!=null?d.price:d.p));const pct=d.priceChangePercent!=null?d.priceChangePercent:(d.P!=null?d.P:0);map[sym]={price:parseFloat(last),pct:parseFloat(pct)||0};});PRICES=map;injectApx();
   checkAlerts();renderBalances();renderFavs();
 }catch(e){}}
 if('Notification' in window&&Notification.permission==='default')$('permbar').style.display='flex';
@@ -360,7 +377,7 @@ window.notifFilter=notifFilter;
 async function pullNotif(){
   if(!TOK)return;
   try{var r=await fetch('/api/notifications',{headers:{'Authorization':'Bearer '+TOK}});if(!r.ok)return;
-    var d=await r.json();NOTIFS=d.notifications||[];var unread=d.unread||0;
+    var d=await r.json();NOTIFS=(d.notifications||[]).filter(n=>n.kind!=='admin'&&n.userVisible!==false&&!/^admin(?:_|$)/i.test(String(n.type||'')));var unread=NOTIFS.filter(n=>!n.read).length;
     var b=document.getElementById('notifBadge');
     if(b){if(unread>0){b.textContent=unread>99?'99+':String(unread);b.style.display='flex';}else{b.style.display='none';}}
     /* تنبيه صوتي + toast عند وصول إشعار جديد (لا يعمل عند أول تحميل) */
@@ -528,9 +545,10 @@ function renderSpark(){
   p.setAttribute('d',d);p.setAttribute('stroke',up?'#0ecb81':'#f6465d');
 }
 function renderOverview(){
+  if(!WALLET_READY){if(!WALLET_ERROR)walletSkeleton('ovList');return;}
   if(typeof renderFrozen==='function')renderFrozen();
-  var s=spotTotal(),f=futTotal(),futOk=Number.isFinite(f);var total=s+(futOk?f:0);var _miss=MISSING_VALUATION.slice();if(!futOk)_miss.push('العقود');var _note=null;document.getElementById('valNote')?.remove();
-  if(WALLET_SUMMARY){s=WALLET_SUMMARY.spotUsd;f=WALLET_SUMMARY.futuresUsd;total=Object.prototype.hasOwnProperty.call(WALLET_SUMMARY,'displayTotalUsd')?WALLET_SUMMARY.displayTotalUsd:WALLET_SUMMARY.totalUsd??(Number.isFinite(WALLET_SUMMARY.spotUsd)?WALLET_SUMMARY.spotUsd+Number(WALLET_SUMMARY.futuresWalletUsd||0):null);_miss=WALLET_SUMMARY.missingPrices.slice();if(f===null)_miss.push('سعر المارك للعقود');if(_note){_note.style.display=_miss.length?'block':'none';_note.textContent='';_note.hidden=true;_note.style.display='none';}}else{total=null;}
+  var s=spotTotal(),f=futTotal(),futOk=Number.isFinite(f);var total=s+(futOk?f:0);var _miss=MISSING_VALUATION.slice();if(!futOk)_miss.push('العقود');var _note=$('valNote');if(!_note){_note=document.createElement('p');_note.id='valNote';_note.setAttribute('role','status');$('ovBig').closest('.hero').after(_note);}
+  if(WALLET_SUMMARY){s=WALLET_SUMMARY.spotUsd;f=WALLET_SUMMARY.futuresUsd;total=WALLET_SUMMARY.displayTotalUsd??WALLET_SUMMARY.totalUsd;_miss=WALLET_SUMMARY.missingPrices.slice();if(f===null)_miss.push('العقود');var ref=Object.keys(WALLET_SUMMARY.prices).filter(c=>WALLET_SUMMARY.prices[c].status==='reference');_note.textContent=(WALLET_SUMMARY.displayBasis==='priced_assets_only'?'تقييم جزئي للأصول المسعّرة فقط. ':'')+(_miss.length?'لم يكتمل تقييم: '+_miss.join('، ')+'. ':'')+(ref.length?'تقييم مرجعي بالدولار: '+ref.join('، ')+'؛ ليس سعراً لتنفيذ التداول. ':'')+(WALLET_SUMMARY.status==='stale'?'بعض الأسعار من آخر تحديث متاح.':'');_note.hidden=!_note.textContent;}else total=null;
   if($('ovBig'))$('ovBig').innerHTML=mask(total===null?'—':'$'+fmt(total,2))+' <small>USDT</small>';
   if($('ovLoc'))$('ovLoc').textContent=mask(total!==null&&Number.isFinite(total)?'≈ '+fmt(total,2)+' USDT':'—');
   if($('ovSpot'))$('ovSpot').textContent=mask(s===null?'—':'$'+fmt(s,2));
@@ -539,14 +557,7 @@ function renderOverview(){
   // الإيداع/السحب. لو تعذّر الاتصال نرجع لحساب تغيّر 24 ساعة كتقدير مؤقت.
   var rows=combinedHoldings();
   if(window.TODAY_PNL&&typeof window.paintTodayPnl==='function'){window.paintTodayPnl();}
-  else{
-    var pnlUsd=0;
-    rows.forEach(function(r){var pm=PRICES[r.c+'USDT'];var pct=pm?pm.pct:0;if(pct&&r.val!==null)pnlUsd+=r.val-(r.val/(1+pct/100));});
-    var base=total-pnlUsd,pnlPct=base>0?(pnlUsd/base*100):0,up=pnlUsd>=0;
-    var box=$('ovPnlBox');if(box)box.className='tl '+(up?'up':'dn');
-    if($('ovPnlAmt'))$('ovPnlAmt').textContent=mask((up?'+':'')+fmt(pnlUsd,2)+' USDT');
-    if($('ovPnlPct'))$('ovPnlPct').textContent=(up?'+':'')+pnlPct.toFixed(2)+'%';
-  }
+  else{if($('ovPnlAmt'))$('ovPnlAmt').textContent='—';if($('ovPnlPct'))$('ovPnlPct').textContent='—';}
   // mini chart history (session rolling, builds up as the page runs)
   if(Number.isFinite(total)&&(total>0||OV_HIST.length)){OV_HIST.push(total);if(OV_HIST.length>60)OV_HIST.shift();}
   renderSpark();
@@ -555,11 +566,12 @@ function renderOverview(){
   if(bar&&leg){
     if(!rows.length||!Number.isFinite(total)||total<=0){bar.innerHTML='<span style="width:100%;background:var(--panel2)"></span>';leg.innerHTML='';}
     else{
-      var top=rows.slice(0,7),others=rows.slice(7).reduce(function(a,r){return a+r.val;},0);
+      var priced=rows.filter(r=>r.val!==null&&Number.isFinite(r.val)&&r.val>0),distTotal=priced.reduce((a,r)=>a+r.val,0);
+      var top=priced.slice(0,7),others=priced.slice(7).reduce(function(a,r){return a+r.val;},0);
       var segs=top.map(function(r,i){return{c:r.c,val:r.val,col:DIST_COLORS[i%DIST_COLORS.length]};});
       if(others>0)segs.push({c:'أخرى',val:others,col:DIST_COLORS[7]});
-      bar.innerHTML=segs.map(function(x){var w=(x.val/total*100);return '<span style="width:'+w.toFixed(2)+'%;background:'+x.col+'"></span>';}).join('');
-      leg.innerHTML=segs.map(function(x){return '<span class="lg"><i style="background:'+x.col+'"></i>'+esc(x.c)+' '+(x.val/total*100).toFixed(1)+'%</span>';}).join('');
+      bar.innerHTML=segs.map(function(x){var w=(x.val/distTotal*100);return '<span style="width:'+w.toFixed(2)+'%;background:'+x.col+'"></span>';}).join('');
+      leg.innerHTML=segs.map(function(x){return '<span class="lg"><i style="background:'+x.col+'"></i>'+esc(x.c)+' '+(x.val/distTotal*100).toFixed(1)+'%</span>';}).join('');
     }
   }
   // combined asset list — يُبنى مرة ثم تُحدَّث أرقامه فقط (بلا وميض أيقونات)
@@ -574,19 +586,20 @@ function renderOverview(){
     }
     else{body.dataset.sig=_osig;
     body.innerHTML=rows.map(function(r){
-      var pm=PRICES[r.c+'USDT'];var price=pm?pm.price:(r.c==='USDT'?1:null);var pct=pm?pm.pct:null;var u=pct>=0;
+      var pm=PRICES[r.c+'USDT'];var price=priceOf(r.c);var pct=pm?pm.pct:null;var u=pct>=0;
       var pxLine='$'+(price!=null?fmt(price,pdec(price)):'--')+(pct!=null?'<span class="pc '+(u?'up':'dn')+'">'+(u?'+':'')+pct.toFixed(2)+'%</span>':'');
       return '<div class="row" role="button" tabindex="0" title="فتح خيارات العملة" data-c="'+esc(r.c)+'">'+coinIcon(r.c)+
-       '<div class="nm"><b>'+esc(r.c)+'</b><span class="px">'+pxLine+'</span></div>'+
+       '<div class="nm">'+coinHeading(r.c)+'<span class="px">'+pxLine+'</span></div>'+
        '<div class="rt"><div class="qty">'+mask(fmt(r.amt,r.c==='USDT'?2:6))+'</div><div class="val">≈ '+mask(valuationText(r.val))+'</div></div>'+'</div>';
     }).join('');}
   }
 }
 function renderFutures(){
+ if(!WALLET_READY){if(!WALLET_ERROR)walletSkeleton("futList");return;}
  var d=FUT.state;if($('futBig'))$('futBig').textContent=mask(d?'$'+fmt(d.walletBalance,2):'—');
  var brk=$('futBrk');if(brk)brk.textContent=d?'المتاح للتحويل: '+mask(fmt(d.cash,2)+' USDT')+' · المحجوز بالصفقات: '+mask(fmt(d.lockedMargin,2)+' USDT')+' · محجوز بالأوامر: '+mask(fmt(d.reservedMargin,2)+' USDT')+' · غير محقق: '+mask(d.unrealizedPnl===null?'سعر المارك غير متاح':fmt(d.unrealizedPnl,2)+' USDT')+' · صافي الحساب: '+mask(d.equity===null?'التقييم غير مكتمل':fmt(d.equity,2)+' USDT'):'جارٍ تحديث الحساب…';
  var body=$('futList');if(!body)return;
- if(!d){body.textContent='جارٍ تحميل حساب العقود من السيرفر…';return;}
+ if(!d){body.textContent='تعذّر تأكيد حساب العقود. التحويل متوقف حتى يؤكد الخادم حالته.';return;}
  if(d.walletBalance===0){body.textContent='لا يوجد رصيد في محفظة العقود — حوّل من الفوري';return;}
  var row=document.createElement('div');row.className='row';var icon=document.createElement('span');icon.innerHTML=coinIcon('USDT');var nm=document.createElement('div');nm.className='nm';var name=document.createElement('b');name.textContent='USDT';var note=document.createElement('span');note.className='px';note.textContent='رصيد المحفظة النقدي + الهامش المحجوز';nm.append(name,note);var rt=document.createElement('div');rt.className='rt';var qty=document.createElement('div');qty.className='qty';qty.textContent=mask(fmt(d.walletBalance,2));var val=document.createElement('div');val.className='val';val.textContent=d.equity===null?'قيمة السوق بانتظار سعر المارك':'صافي الحساب ≈ '+mask(fmt(d.equity,2)+' USDT');rt.append(qty,val);row.append(icon,nm,rt);body.replaceChildren(row);
 }
@@ -601,18 +614,18 @@ function openXfer(){
   if(prev&&curs.indexOf(prev)>=0)sel.value=prev;
   updateXferAvail();
 }
-function updateXferAvail(){var sel=$('xCur');var c=sel.value||'USDT';var a=+srcBal()[c]||0;$('xAvail').textContent='المتاح: '+fmt(a,c==='USDT'?2:8)+' '+esc(c);}
+function updateXferAvail(){if(!FUT.state){$('xAvail').textContent='المتاح: — (بانتظار تأكيد الخادم)';return;}var sel=$('xCur');var c=sel.value||'USDT';var a=+srcBal()[c]||0;$('xAvail').textContent='المتاح: '+fmt(a,c==='USDT'?2:8)+' '+esc(c);}
 window.updateXferAvail=updateXferAvail;
 function xferSwap(){FUT.dir=FUT.dir==='spot2fut'?'fut2spot':'spot2fut';$('xAmt').value='';openXfer();}
 window.xferSwap=xferSwap;
-function xferMax(){var c=$('xCur').value||'USDT';$('xAmt').value=(+srcBal()[c]||0);}
+function xferMax(){if(!FUT.state)return toast('حدّث الحساب لتأكيد الرصيد المتاح');var c=$('xCur').value||'USDT';$('xAmt').value=(+srcBal()[c]||0);}
 window.xferMax=xferMax;
 async function doTransfer(){return sendNativeTransfer();}
 window.doTransfer=doTransfer;
 /* دمج إخفاء الرصيد مع العروض الجديدة */
 var _origToggleEye=toggleEye;
 window.toggleEye=toggleEye=function(){_origToggleEye();renderOverview();renderFutures();};
-if(TOK){setTimeout(fetchFutures,0);setInterval(function(){if(!document.hidden)fetchFutures();},3000);}
+if(TOK){setTimeout(fetchFutures,0);setInterval(function(){if(!document.hidden)fetchFutures();},15000);}
 if(TOK){loadFrozen();setInterval(function(){if(!document.hidden)loadFrozen();},45000);}
 /* رسم الواجهة محلي 100% (بلا شبكة) — أبطأ قليلاً لتوفير المعالج */
 setInterval(function(){if(document.hidden)return;renderOverview();if($('view-futures').classList.contains('on'))renderFutures();},15000);
@@ -675,12 +688,20 @@ async function fetchServerRecords(){
   }
   return [];
 }
+function walletIsAdmin(r){
+ if(!r||r.userVisible===false||r.visibility==='internal')return true;
+ const types=[r.type,r.kind,r.category,r.action,r.rawKind,r.rawType].filter(Boolean).join(' ').toLowerCase();
+ if(/(^|[\s_])admin([\s_]|$)|^adm_[cd]$|balance_adjust|wallet_correct|setbalances|applydeltas|manual_adjust|^adjust$|^adj$/.test(types))return true;
+ const origin=[r.counterparty,r.fromName,r.from,r.source,r.note,r.memo].filter(Boolean).join(' ');
+ return /الإدارة|من الإدارة|تعديل رصيد يدوي|تصحيح محفظة من الإدارة|شحن رصيد من الإدارة|\bADMIN\b|\bCOMMISSION\b/i.test(origin);
+}
+
 function normRecord(x){
   var type=normType(x.type||x.kind||x.category||x.action);
   var cur=String(x.currency||x.coin||x.asset||x.symbol||'USDT').toUpperCase();
   var raw=Number(x.amount!=null?x.amount:(x.value!=null?x.value:x.qty))||0;
-  var amt=recSign(type,raw);
-  var ts=x.time||x.timestamp||x.createdAt||x.date||x.ts||Date.now();
+  var amt=recSign(x.type||type,raw);
+  var ts=x.time||x.at||x.timestamp||x.createdAt||x.date||x.ts||Date.now();
   if(typeof ts==='string'&&/^\d+$/.test(ts))ts=+ts;
   var tnum=(typeof ts==='number')?(ts<1e12?ts*1000:ts):(Date.parse(ts)||Date.now());
   var status=String(x.status||x.state||'').toLowerCase();
@@ -695,7 +716,7 @@ function normRecord(x){
 async function loadRecords(){
   var body=$('recBody');if(body&&!body.querySelector('.recrow'))body.innerHTML='<div class="recempty">… جارِ التحميل</div>';
   var srv=await fetchServerRecords();
-  var rows=srv.map(normRecord);
+  var rows=srv.filter(x=>!walletIsAdmin(x)).map(normRecord);
   var merged=rows;
   var seen={};merged=merged.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;});
   merged.sort(function(a,b){return b.ts-a.ts;});
@@ -728,8 +749,8 @@ function recMatch(r){
 }
 function recCls(r){if(Math.abs(r.amt)<1e-12)return 'xf';return r.amt>0?'dep':'wd';}
 function recAmtStr(r,dp){
-  var neg=r.amt<0;
-  return (neg?'-':'+')+fmt(Math.abs(r.amt),dp)+' '+esc(r.cur);
+  var value=Math.abs(r.amt);var precision=value>0&&value<Math.pow(10,-dp)?8:dp;var rounded=Number(value.toFixed(precision));
+  return (rounded===0?'':r.amt<0?'-':'+')+fmt(value,precision)+' '+esc(r.cur);
 }
 function fmtTime(ts){try{return new Date(ts).toLocaleString('en-GB',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}catch(e){return '';}}
 function statusTxt(s){if(/done|success|complete|ok|approved|confirm/.test(s))return {t:'مكتمل',c:'ok'};if(/pend|wait|review|process/.test(s))return {t:'قيد المعالجة',c:'pend'};if(/reject|fail|cancel|decline/.test(s))return {t:'مرفوض',c:''};return {t:'',c:''};}
