@@ -2243,7 +2243,7 @@ app.use((req, res, next) => {
   return smallJson(req, res, next);
 });
 const securityOrigins = new Set(ALLOWED_ORIGINS.filter((x) => x !== '*'));
-securityOrigins.add('https://apex-crypto-1.onrender.com');
+securityOrigins.add('https://apex-crypto-5wqj.onrender.com');
 for (const origin of String(process.env.WEBAUTHN_ORIGIN || '').split(',').map(x => x.trim()).filter(Boolean)) {
   const url = new URL(origin);
   if (url.origin !== origin) throw new Error('WEBAUTHN_ORIGIN must be an origin without a path or trailing slash.');
@@ -2859,7 +2859,7 @@ app.get('/api/auth/check-email', strictLimiter, async (req, res) => {
 const OAUTH_PKCE = new Map();       // state → { verifier, provider, next, exp }
 const OAUTH_STATE_TTL = 10 * 60 * 1000;
 function oauthBase() {
-  return String(process.env.PUBLIC_BASE_URL || process.env.APP_BASE_URL || 'https://apex-crypto-1.onrender.com').replace(/\/+$/, '');
+  return String(process.env.PUBLIC_BASE_URL || process.env.APP_BASE_URL || 'https://apex-crypto-5wqj.onrender.com').replace(/\/+$/, '');
 }
 function oauthRedirect(provider) { return oauthBase() + '/api/auth/oauth/' + provider + '/callback'; }
 function oauthCfg(provider) {
