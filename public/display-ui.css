@@ -1,0 +1,9 @@
+/* Names stay next to logos; prices share the middle column in both languages. */
+html[lang^="en"] .cmp-tbl .coin{direction:ltr!important;justify-content:flex-start!important;text-align:left!important;gap:7px!important}
+html[lang^="en"] .cmp-tbl .coin>div{flex:0 1 auto!important;min-width:0;text-align:left!important}
+.cmp-tbl{table-layout:fixed!important;width:100%!important}.cmp-tbl th:first-child,.cmp-tbl td:first-child{width:48%!important}.cmp-tbl th:nth-child(2),.cmp-tbl td:nth-child(2){width:30%!important;text-align:center!important}.cmp-tbl th:nth-child(3),.cmp-tbl td:nth-child(3){width:22%!important;text-align:center!important}
+.cmp-tbl th,.cmp-tbl td{padding-inline:8px!important}.cmp-tbl .coin{min-width:0!important}.cmp-tbl .coin b{font-size:12px!important}.cmp-tbl .coin>div{min-width:0}.cmp-tbl .coin span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+html[lang^="en"] .mrow>.nm{align-items:flex-start!important}html[lang^="en"] .mrow>.nm>b,html[lang^="en"] .mrow>.nm>.coin-volume,html[lang^="en"] .mrow>.nm>span{text-align:left!important;direction:ltr!important}
+.mrow{grid-template-columns:30px minmax(0,1fr) minmax(94px,28%) 68px!important;column-gap:7px!important}.mrow>.mpx{width:auto!important;text-align:center!important;justify-self:stretch!important}.sortbar>.sort-price{justify-self:center!important}
+@media(max-width:360px){.mrow{grid-template-columns:26px minmax(0,1fr) 94px 60px!important;column-gap:6px!important}}
+.wallet-name:empty{display:none!important}

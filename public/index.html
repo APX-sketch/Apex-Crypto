@@ -4,7 +4,6 @@
 <head>
 <style id="apx-account-guard">html:not([data-apx-account="confirmed"]) #kBanner,html:not([data-apx-account="confirmed"]) #vfBadge,html:not([data-apx-account="confirmed"]) #pfKycBadge,html:not([data-apx-account="confirmed"]) #kycTitle,html:not([data-apx-account="confirmed"]) #kycDesc,html:not([data-apx-account="confirmed"]) #kycStatusVal,html.guest-mode #kBanner{display:none!important}</style><script src="index-account-state.js?v=inbox-4"></script>
 <script src="index-ui-start.js?v=professional-3"></script>
-
 <meta charset="utf-8"/>
 <script src="api-config.js"></script>
 <meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" name="viewport"/>
@@ -410,10 +409,10 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 <script defer="" src="alerts-core.js"></script>
 <script src="apx-coin.js"></script>
 <script src="i18n.js"></script>
-<link href="notification-toast.css?v=inbox-4" rel="stylesheet"/><link rel="stylesheet" href="platform-elegant.css?v=elegant-8">
-<script src="account-theme.js?v=final-20261211-3" defer></script><style>#balStat,#valNote,#marketSourceNote{display:none!important}</style><link rel="stylesheet" href="platform-experience.css?v=experience-12">
+<link href="notification-toast.css?v=inbox-4" rel="stylesheet"/><link href="platform-elegant.css?v=elegant-8" rel="stylesheet"/>
+<script defer="" src="account-theme.js?v=final-20261211-3"></script><style>#balStat,#valNote,#marketSourceNote{display:none!important}</style><link href="platform-experience.css?v=experience-12" rel="stylesheet"/>
 <script src="platform-experience.js?v=experience-12"></script>
-</head>
+<link href="display-ui.css?v=20261212-1" rel="stylesheet"/><script src="display-ui.js?v=20261212-1"></script></head>
 <body>
 <!-- ===== HEADER ===== -->
 <div class="hdr">
@@ -451,7 +450,7 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 </div>
 <div class="amt" id="balAmt">--</div>
 <div class="sub" id="balSub">≈ <span id="balUsd">--</span> USD</div>
-<div id="balStat" hidden></div>
+<div hidden="" id="balStat"></div>
 <div id="balFrozen" style="display:none;margin-top:10px;background:rgba(246,70,93,.14);border:1px solid rgba(246,70,93,.5);color:#f6465d;font-weight:900;font-size:13px;padding:8px 12px;border-radius:12px">⛔ الرصيد مجمّد</div>
 </div>
 <!-- ===== GUEST BANNER (يظهر للزائر فقط) ===== -->
@@ -489,11 +488,11 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 </div>
 <div class="cmp"><table class="cmp-tbl">
 <thead><tr>
-<th style="text-align:start"><div class="market-sort-group"><button type="button" class="market-sort" data-market-sort="name">الاسم ↕</button><button type="button" class="market-sort" data-market-sort="volume">الحجم ↕</button></div></th>
+<th style="text-align:start"><div class="market-sort-group"><button class="market-sort" data-market-sort="name" type="button">الاسم ↕</button><button class="market-sort" data-market-sort="volume" type="button">الحجم ↕</button></div></th>
 <th style="text-align:end">السعر</th>
 <th style="text-align:end">التغير 24س</th>
 </tr></thead>
-<tbody id="cmpBody" aria-busy="true"><tr class="apex-skeleton" aria-hidden="true"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr class="apex-skeleton" aria-hidden="true"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr class="apex-skeleton" aria-hidden="true"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr class="apex-skeleton" aria-hidden="true"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr class="apex-skeleton" aria-hidden="true"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr class="apex-skeleton" aria-hidden="true"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr class="apex-skeleton" aria-hidden="true"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr></tbody>
+<tbody aria-busy="true" id="cmpBody"><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr></tbody>
 </table></div>
 <!-- ===== BOTTOM NAV ===== -->
 <nav class="bnav">
@@ -544,11 +543,7 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 a.feedfab{text-decoration:none;color:var(--txt)}
 html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}
 </style>
-<a aria-label="فتح الساحة" class="feedfab" href="square.html" id="feedFab">
-<span class="fi"><svg viewbox="0 0 24 24"><path d="M4 19V9M9 19V5M14 19v-7M19 19v-4"></path></svg></span>
-<span class="ft"><b>الساحة</b><small>اسحب للأعلى أو اضغط</small></span>
-<svg class="fu" viewbox="0 0 24 24"><path d="M6 15l6-6 6 6"></path></svg>
-</a>
+<a aria-hidden="true" aria-label="" class="feedfab" hidden="" href="square.html" id="feedFab" inert="" style="display:none!important" tabindex="-1"></a>
 <!-- ===== PROFILE DRAWER ===== -->
 <div class="scrim" data-pro-event-click="p3-21" id="scrim"></div>
 <div class="drawer" id="drawer">
@@ -788,7 +783,7 @@ html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity 
 .sup-in button{border:0;border-radius:50%;width:44px;height:44px;background:linear-gradient(135deg,var(--gold1),var(--gold2));cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center}
 .sup-in button svg{width:20px;height:20px;stroke:#231a02;fill:none;stroke-width:2}
 </style>
-<button class="sup-fab" data-pro-event-click="p3-83" id="supFab" title="الدعم الفني"><svg viewbox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"></path></svg><span class="dot" id="supDot"></span></button>
+<button aria-label="الأخبار" class="sup-fab" data-display-ar-aria-label="الأخبار" data-display-ar-title="الأخبار" data-pro-event-click="p3-83" id="supFab" title="الأخبار"><svg viewbox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"></path></svg><span class="dot" id="supDot"></span></button>
 <div class="sup-panel" id="supPanel">
 <div class="sup-head">
 <button class="bk" data-pro-event-click="p3-84">›</button>
@@ -805,8 +800,6 @@ html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity 
 <div id="mxBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:98;background:linear-gradient(90deg,#1b3a2b,#12251b);color:var(--txt);border-bottom:1px solid var(--green);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;font-size:13px;font-weight:700;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.5)"></div>
 <script src="index-ui-main.js?v=experience-12"></script>
 <!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
-
-
 <script src="index-ui-events.js?v=professional-3"></script><script src="passkeys-client.js?v=elegant-8"></script><script src="notification-toast.js?v=experience-12"></script><script src="home-market-layout.js?v=experience-12"></script>
 <script src="account-balance-client.js?v=final-20261211-3"></script></body>
 </html>

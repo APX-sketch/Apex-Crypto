@@ -1,196 +1,88 @@
-// marketCache.js
-// كاش بيانات السوق على السيرفر — مصمّم لتقليل الباندويث مع بقاء الأسعار حيّة.
-//
-// ثلاث طبقات:
-//   1) لقطة كاملة لكل الأزواج  — كل fullMs (افتراضي 10 دقائق) → تغطّي البحث.
-//   2) شريحة «ساخنة» دوّارة     — كل hotMs (افتراضي 45 ثانية) → تغيّر 24 ساعة.
-//   3) أسعار العملات المطلوبة فعلياً من المتصفحات (demand) — كل watchMs
-//      (افتراضي 6 ثوانٍ) عبر /api/v3/ticker/price وهو أصغر رد في Binance
-//      (سعر فقط، بلا تفاصيل) → الحركة الحيّة لما يشاهده المستخدم فقط.
-//
-// الحقول مختصرة: s=الرمز، c=السعر، P=تغيّر24س، q=حجم التداول، h=أعلى، l=أدنى.
-
-import { binanceFetch } from './binanceHosts.js';
-
-function slim(t) {
-  return {
-    s: t.symbol,
-    c: t.lastPrice,
-    P: t.priceChangePercent,
-    q: t.quoteVolume,
-    h: t.highPrice,
-    l: t.lowPrice,
-  };
-}
-
-function volumeOf(o) {
-  const v = parseFloat(o.q);
-  return isFinite(v) ? v : 0;
-}
-
-function qsSymbols(list) {
-  return 'symbols=' + encodeURIComponent(JSON.stringify(list));
-}
-
+// Shared market cache: batched price-only requests, slow metadata, bounded retries.
+import {binanceFetch} from './binanceHosts.js';
+const duration=(v,d,min,max)=>Math.max(min,Math.min(max,Number(v)||d));
+const symbol=s=>/^[A-Z0-9]{4,20}$/.test(s||'');
+const slim=t=>({s:t.symbol,c:t.lastPrice,P:t.priceChangePercent,q:t.quoteVolume,h:t.highPrice,l:t.lowPrice,v:t.volume});
+const qs=list=>'symbols='+encodeURIComponent(JSON.stringify(list));
 export class MarketCache {
-  constructor({ refreshMs, fullMs, hotCount, watchMs, watchLimit } = {}) {
-    this.hotMs = Math.max(5000, Number(refreshMs) || 45000);
-    this.fullMs = Math.max(3600000, Number(fullMs) || 24 * 60 * 60 * 1000);
-    this.hotCount = Math.max(20, Math.min(1000, Number(hotCount) || 150));
-    this.watchMs = 10000;
-    this.watchLimit = Math.max(1, Math.min(300, Number(watchLimit) || 80));
-
-    this.map = new Map();   // symbol -> { s, c, P, q, h, l }
-    this.hot = [];          // أعلى hotPool زوجاً نشاطاً (لتغيّر 24 ساعة)
-    this.hotPool = 600;
-    this.fixedN = 75;       // أول 75 زوجاً دائماً ضمن الشريحة الساخنة
-    this._cur = 0;
-    this._watchCur = 0;
-
-    this.freshAt = new Map();
-    this.pending = new Map();
-    this.required = new Set();
-    this.demand = new Map(); // symbol -> آخر وقت طُلب فيه من متصفح
-    this.updatedAt = 0;
-
-    this._t1 = null; this._t2 = null; this._t3 = null;
-    this._fullBusy = false;
-    this._watchBusy = false;
-    this._hotBusy = false;
+ constructor({refreshMs,fullMs,hotCount,watchMs,watchLimit,metadataMs}={}){
+  this.hotMs=duration(refreshMs,300000,30000,3600000);
+  this.fullMs=duration(fullMs,172800000,86400000,604800000);
+  this.watchMs=duration(watchMs,30000,30000,300000);
+  this.metadataMs=duration(metadataMs,300000,300000,3600000);
+  this.watchLimit=duration(watchLimit,80,1,300);this.hotCount=hotCount||150;
+  this.map=new Map();this.hot=[];this.freshAt=new Map();this.metadataAt=new Map();
+  this.pending=new Map();this.required=new Set();this.demand=new Map();this.retryAt=new Map();
+  this.updatedAt=0;this._t1=null;this._t2=null;this._t3=null;this._fullFlight=null;
+  this._fullRetryAt=0;this._fullFailures=0;this._watchBusy=false;this._watchCur=0;
+  this._stats={fullRequests:0,priceRequests:0,metadataRequests:0,errors:0,upstreamJsonBytes:0};
+ }
+ stats(){return {...this._stats,cachedSymbols:this.map.size,activeSymbols:this.demandActive(),requiredSymbols:this.required.size,priceTtlMs:this.watchMs,metadataTtlMs:this.metadataMs,fullTtlMs:this.fullMs};}
+ start(){if(this._t2||this._t3)return;this.ensureReady().catch(e=>console.warn('[marketCache]',e.message));
+  this._t2=setInterval(()=>this.refreshFull().catch(()=>{}),this.fullMs);
+  this._t3=setInterval(()=>this.refreshWatch().catch(()=>{}),this.watchMs);
+  this._t2.unref?.();this._t3.unref?.();
+ }
+ stop(){for(const k of ['_t1','_t2','_t3']){if(this[k])clearInterval(this[k]);this[k]=null;}}
+ async ensureReady(){if(this.map.size)return;if(this._fullFlight)return this._fullFlight;return this.refreshFull();}
+ async refreshFull(){
+  if(this._fullFlight)return this._fullFlight;
+  if(this.updatedAt&&Date.now()-this.updatedAt<this.fullMs)return;
+  if(Date.now()<this._fullRetryAt){if(this.map.size)return;throw Error('market_retry_later');}
+  const work=Promise.resolve().then(async()=>{this._stats.fullRequests++;
+   const arr=await binanceFetch('/api/v3/ticker/24hr');
+   if(!Array.isArray(arr)||!arr.length)throw Error('invalid_market_response');
+   this._stats.upstreamJsonBytes+=Buffer.byteLength(JSON.stringify(arr));
+   const now=Date.now(),next=new Map();
+   for(const t of arr){if(!symbol(t?.symbol)||!Number.isFinite(Number(t.lastPrice))||Number(t.lastPrice)<=0)continue;
+    next.set(t.symbol,slim(t));
+    if(now-(this.freshAt.get(t.symbol)||0)<this.watchMs&&this.map.has(t.symbol))next.set(t.symbol,{...slim(t),c:this.map.get(t.symbol).c});
+    else this.freshAt.set(t.symbol,now);
+    this.metadataAt.set(t.symbol,now);
+   }
+   if(!next.size)throw Error('invalid_market_response');
+   this.map=next;this.hot=this.getAll().slice(0,600).map(t=>t.s);this.updatedAt=now;this._fullFailures=0;
+  }).catch(e=>{this._stats.errors++;this._fullRetryAt=Date.now()+Math.min(1800000,60000*2**Math.min(this._fullFailures++,5));throw e;})
+   .finally(()=>{this._fullFlight=null;});this._fullFlight=work;return work;
+ }
+ setRequiredSymbols(list){this.required=new Set((list||[]).filter(s=>this.map.has(s)));}
+ touch(list){const now=Date.now();this.demandActive();for(const raw of Array.isArray(list)?list.slice(0,this.watchLimit):[]){const s=String(raw||'').trim().toUpperCase();if(symbol(s)&&this.map.has(s)&&(this.demand.has(s)||this.demand.size<1200))this.demand.set(s,now);}}
+ demandActive(){const now=Date.now();for(const [s,t]of this.demand)if(now-t>Math.max(60000,this.watchMs*2))this.demand.delete(s);return this.demand.size;}
+ async refreshSymbols(list,{maxAgeMs=this.watchMs,metadata=true}={}){
+  const syms=[...new Set(list||[])].filter(s=>this.map.has(s));
+  const due=[],joins=[];const now=Date.now();maxAgeMs=duration(maxAgeMs,this.watchMs,500,300000);
+  for(const s of syms){if(this.pending.has(s)){joins.push(this.pending.get(s));continue;}
+   if(now-(this.freshAt.get(s)||0)>=maxAgeMs||(metadata&&now-(this.metadataAt.get(s)||0)>=this.metadataMs)){
+    if(now<(this.retryAt.get(s)||0)){if(maxAgeMs<5000)throw Error('market_retry_later');continue;}due.push(s);
+   }
   }
-
-  start() {
-    if (this._t1 || this._t2 || this._t3) return;
-    if (!this.updatedAt || Date.now() - this.updatedAt >= this.fullMs)
-      this.refreshFull().catch((e) => console.warn('[marketCache]', e.message));
-    this._t2 = setInterval(
-      () => this.refreshFull().catch((e) => console.warn('[marketCache]', e.message)),
-      this.fullMs,
-    );
-    // No rotating hot pool: invisible symbols are not periodically refreshed.
-    this._t1 = null;
-    this._t3 = setInterval(() => this.refreshWatch().catch(() => {}), this.watchMs);
-    for (const t of [this._t1, this._t2, this._t3]) if (t && t.unref) t.unref();
-  }
-
-  stop() {
-    for (const k of ['_t1', '_t2', '_t3']) {
-      if (this[k]) clearInterval(this[k]);
-      this[k] = null;
+  for(let i=0;i<due.length;i+=100){const batch=due.slice(i,i+100);
+   const work=Promise.resolve().then(async()=>{
+    const needsMeta=metadata&&batch.some(s=>Date.now()-(this.metadataAt.get(s)||0)>=this.metadataMs);
+    this._stats[needsMeta?'metadataRequests':'priceRequests']++;
+    const arr=await binanceFetch(needsMeta?'/api/v3/ticker/24hr':'/api/v3/ticker/price',qs(batch));
+    if(!Array.isArray(arr))throw Error('invalid_market_response');
+    this._stats.upstreamJsonBytes+=Buffer.byteLength(JSON.stringify(arr));const received=Date.now();
+    for(const t of arr){const p=Number(needsMeta?t.lastPrice:t.price);if(!batch.includes(t.symbol)||!Number.isFinite(p)||p<=0)continue;
+     this.map.set(t.symbol,needsMeta?slim(t):{...this.map.get(t.symbol),c:String(t.price)});
+     this.freshAt.set(t.symbol,received);if(needsMeta)this.metadataAt.set(t.symbol,received);this.retryAt.delete(t.symbol);
     }
+    // Missing entries must not receive a fabricated fresh timestamp.
+    for(const s of batch)if((this.freshAt.get(s)||0)<received)this.retryAt.set(s,received+30000);
+   }).catch(e=>{this._stats.errors++;for(const s of batch)this.retryAt.set(s,Date.now()+30000);throw e;})
+    .finally(()=>{for(const s of batch)this.pending.delete(s);});
+   for(const s of batch)this.pending.set(s,work);joins.push(work);
   }
-
-  // ---- 1) اللقطة الكاملة -------------------------------------------------
-  async refreshFull() {
-    if (this._fullBusy) return;
-    this._fullBusy = true;
-    try {
-      const arr = await binanceFetch('/api/v3/ticker/24hr');
-      if (!Array.isArray(arr) || !arr.length) return;
-      const next = new Map();
-      for (const t of arr) {
-        if (!t || !/^[A-Z0-9]{5,20}$/.test(t.symbol || '') || !Number.isFinite(Number(t.lastPrice)) || Number(t.lastPrice) <= 0) continue;
-        next.set(t.symbol, slim(t));
-      }
-      for (const [symbol, at] of this.freshAt) {
-        if (Date.now() - at <= 30000 && this.map.has(symbol) && next.has(symbol))
-          next.set(symbol, this.map.get(symbol));
-      }
-      this.map = next;
-      this.hot = [...next.values()]
-        .filter((o) => volumeOf(o) > 0)
-        .sort((a, b) => volumeOf(b) - volumeOf(a))
-        .slice(0, Math.max(this.hotPool, this.hotCount))
-        .map((o) => o.s);
-      this.updatedAt = Date.now();
-    } finally {
-      this._fullBusy = false;
-    }
-  }
-
-  // ---- 2) الشريحة الساخنة (تغيّر 24 ساعة والحجم) -------------------------
-  async refreshHot() { return this.refreshWatch(); }
-
-  setRequiredSymbols(list) {
-    this.required = new Set((list || []).filter(s => this.map.has(s)));
-  }
-
-  async refreshSymbols(list) {
-    const syms = [...new Set(list || [])].filter(s => this.map.has(s));
-    const joins = [];
-    const due = [];
-    for (const s of syms) {
-      if (this.pending.has(s)) joins.push(this.pending.get(s));
-      else if (!this.freshAt.has(s) || Date.now() - this.freshAt.get(s) >= 10000) due.push(s);
-    }
-    for (let i=0; i<due.length; i+=100) {
-      const batch = due.slice(i,i+100);
-      const p = (async () => {
-        const arr = await binanceFetch('/api/v3/ticker/24hr', qsSymbols(batch));
-        if (!Array.isArray(arr)) throw new Error('invalid_market_response');
-        for (const t of arr) {
-          if (batch.includes(t.symbol) && Number(t.lastPrice)>0) {
-            this.map.set(t.symbol, slim(t)); this.freshAt.set(t.symbol, Date.now());
-          }
-        }
-      })().finally(() => { for(const s of batch) this.pending.delete(s); });
-      for (const s of batch) this.pending.set(s,p);
-      joins.push(p);
-    }
-    await Promise.all(joins);
-  }
-
-  // ---- 3) العملات المطلوبة فعلياً (أصغر رد ممكن) -------------------------
-  // المتصفح يخبرنا أي عملات ظاهرة على الشاشة، ونسحب لها السعر فقط.
-  touch(list) {
-    const now = Date.now();
-    for (const raw of (Array.isArray(list) ? list.slice(0, 300) : [])) {
-      const s = String(raw || '').trim().toUpperCase();
-      if (/^[A-Z0-9]{5,20}$/.test(s) && this.map.has(s)) this.demand.set(s, now);
-    }
-    // تنظيف الطلبات القديمة (ما في متصفح يطلبها من 3 دقائق)
-    if (this.demand.size > 400) {
-      for (const [k, v] of this.demand) if (now - v > 15000) this.demand.delete(k);
-    }
-  }
-
-  demandActive() {
-    const now = Date.now();
-    for (const [k, v] of this.demand) if (now - v > 15000) this.demand.delete(k);
-    return this.demand.size;
-  }
-
-  async refreshWatch() {
-    if (this._watchBusy) return;
-    this.demandActive();
-    const active = [...new Set([...this.demand.keys(), ...this.required])];
-    if (!active.length) return;
-    this._watchBusy = true;
-    try { await this.refreshSymbols(active); }
-    finally { this._watchBusy = false; }
-  }
-
-  // ---- قراءة -------------------------------------------------------------
-  getAll() {
-    return [...this.map.values()].sort((a, b) => volumeOf(b) - volumeOf(a));
-  }
-
-  get(symbol) {
-    return this.map.get(String(symbol || '').toUpperCase()) || null;
-  }
-
-  getMany(list) {
-    const out = [];
-    for (const raw of list || []) {
-      const e = this.get(raw);
-      if (e) out.push(e);
-    }
-    return out;
-  }
-
-  // توافق مع الكود القديم
-  async refresh() {
-    if (!this.map.size) return this.refreshFull();
-    return this.refreshHot();
-  }
+  await Promise.all(joins);
+ }
+ async refreshWatch(){if(this._watchBusy)return;this.demandActive();const all=[...this.demand.keys()];
+  let visible=all;if(all.length>this.watchLimit){const start=this._watchCur%all.length;visible=[...all,...all].slice(start,start+this.watchLimit);this._watchCur=(start+this.watchLimit)%all.length;}
+  const active=[...new Set([...this.required,...visible])];if(!active.length)return;
+  this._watchBusy=true;try{await this.refreshSymbols([...this.required],{maxAgeMs:1000,metadata:false});await this.refreshSymbols(visible,{maxAgeMs:this.watchMs});}finally{this._watchBusy=false;}
+ }
+ refreshHot(){return this.refreshWatch();}
+ async refresh(){if(!this.map.size)return this.ensureReady();return this.refreshWatch();}
+ getAll(){return [...this.map.values()].sort((a,b)=>(Number(b.q)||0)-(Number(a.q)||0));}
+ get(s){return this.map.get(String(s||'').toUpperCase())||null;}
+ getMany(list){return (list||[]).map(s=>this.get(s)).filter(Boolean);}
 }

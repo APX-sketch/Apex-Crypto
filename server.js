@@ -22,6 +22,7 @@ import { createHmac, createHash, createSign, randomBytes, randomInt, timingSafeE
 import zlib from 'node:zlib';
 
 import { PriceCache } from './lib/priceCache.js';
+import { createBandwidthTools, cachePublicResponses } from './lib/bandwidth-control.js';
 import { PortfolioStore } from './lib/portfolio.js';
 import { MarketCache } from './lib/marketCache.js';
 import { BinanceProxy } from './lib/binanceProxy.js';
@@ -96,16 +97,17 @@ const REFRESH_MS = Number(process.env.REFRESH_MS || 5000);
 // كانت خطة السحب: قائمة السوق الكاملة كل 5 ثوانٍ + BTC كل 3 ثوانٍ + شموع كل دقيقتين،
 // وهذا ما استهلك 4.5GB. صار: أسعار الصفحة الرئيسية كل 20ث، قائمة السوق الكاملة كل
 // 10 دقائق، وأكثر 150 زوجاً نشاطاً كل 45ث (هي اللي بيشوفها المستخدم فعلياً).
-const PRICE_REFRESH_MS = Number(process.env.PRICE_REFRESH_MS || 20000);
+const PRICE_REFRESH_MS = Math.max(30000, Math.min(300000, Number(process.env.PRICE_REFRESH_MS) || 30000));
 const MARKET_REFRESH_MS = Number(process.env.MARKET_REFRESH_MS || 45000);
-const MARKET_FULL_MS = Math.max(3600000, Number(process.env.MARKET_FULL_MS) || 86400000);
+const MARKET_FULL_MS = Math.max(86400000, Math.min(7*86400000, Number(process.env.MARKET_FULL_MS) || 2*86400000));
 const MARKET_HOT = Number(process.env.MARKET_HOT || 150);
 const MARKET_LIST_LIMIT = Number(process.env.MARKET_LIST_LIMIT || 500);
 // تحديث العملات الظاهرة على الشاشة فقط (الطلب الأصغر في Binance: سعر بلا تفاصيل).
-const WATCH_REFRESH_MS = 10000;
+const WATCH_REFRESH_MS = Math.max(30000, Math.min(300000, Number(process.env.WATCH_REFRESH_MS) || 30000));
+const MARKET_META_MS = Math.max(300000, Math.min(3600000, Number(process.env.MARKET_META_MS) || 300000));
 const WATCH_LIMIT = Number(process.env.WATCH_LIMIT || 80);
 // وتيرة الواجهة: أسعار الظاهر كل 6ث، وقائمة السوق الكاملة كل 90ث.
-const UI_PRICE_MS = 10000;
+const UI_PRICE_MS = Math.max(15000, Math.min(300000, Number(process.env.UI_PRICE_MS) || 30000));
 const UI_LIST_MS = 3600000;
 const ALERT_THRESHOLD = Number(process.env.ALERT_THRESHOLD || 5);
 const ALERT_SYMBOLS = (process.env.ALERT_SYMBOLS || 'BTCUSDT,ETHUSDT')
@@ -2049,6 +2051,14 @@ const prices = new PriceCache({
   refreshMs: PRICE_REFRESH_MS,
   alertThreshold: ALERT_THRESHOLD,
   alertSymbols: ALERT_SYMBOLS,
+  // One shared upstream price feed: no second polling stream for Home.
+  fetchData: async (list, options) => {
+    await markets.ensureReady();
+    await markets.refreshSymbols(list, options);
+    return markets.getMany(list).map(t => ({symbol:t.s,lastPrice:t.c,
+      priceChangePercent:t.P,highPrice:t.h,lowPrice:t.l,volume:t.v??0,
+      quoteVolume:t.q,updatedAt:markets.freshAt.get(t.s)||0}));
+  },
 });
 prices.on('alert', (a) => {
   const arrow = a.direction === 'up' ? '\u25B2' : '\u25BC';
@@ -2064,6 +2074,7 @@ const markets = new MarketCache({
   hotCount: MARKET_HOT,
   watchMs: WATCH_REFRESH_MS,
   watchLimit: WATCH_LIMIT,
+  metadataMs: MARKET_META_MS,
 });
 // Started only after a recent visitor request.
 
@@ -2082,7 +2093,7 @@ function noteFeedVisitor() {
   _feedResumedAt = Date.now();
   prices.start();
   markets.start();
-  _apxWarmBtcKl().catch(() => {});
+  // No eager 25,000-bar warm-up on every return from idle.
 }
 function reconcileVisitorFeeds() {
   if (_visitorFeedsRunning && !visitorFeedsActive()) {
@@ -2098,8 +2109,8 @@ setInterval(reconcileVisitorFeeds, 5000).unref();
 // us if the data feed stays dead. "Stale" = no fresh price for a while -> we
 // force an immediate refresh to self-heal. "Dead" = still nothing after the
 // hard limit -> exit(1) so PM2/systemd restarts us from a clean state.
-const WATCH_STALE_MS = Number(process.env.WATCH_STALE_MS || 45000);
-const WATCH_DEAD_MS = Number(process.env.WATCH_DEAD_MS || 180000);
+const WATCH_STALE_MS = Math.max(PRICE_REFRESH_MS * 3, Number(process.env.WATCH_STALE_MS) || 180000);
+const WATCH_DEAD_MS = Math.max(WATCH_STALE_MS * 4, Number(process.env.WATCH_DEAD_MS) || 900000);
 function _lastPriceTs() { let m = 0; for (const e of prices.getAll()) if (e && e.updatedAt > m) m = e.updatedAt; return m; }
 let _deadSince = 0;
 setInterval(() => {
@@ -2269,7 +2280,7 @@ function gzipMiddleware(req, res, next) {
   const qPart = gzip.slice(1).find(p => p.startsWith('q='));
   const q = qPart ? Number(qPart.slice(2)) : 1;
   if (!Number.isFinite(q) || q <= 0 || q > 1) return next();
-  const MAX_BUFFER = 2 * 1024 * 1024; // لا تضغط الردود الضخمة (توفير ذاكرة/معالج)
+  const MAX_BUFFER = 16 * 1024 * 1024; // لا تضغط الردود الضخمة (توفير ذاكرة/معالج)
   const _write = res.write.bind(res);
   const _end = res.end.bind(res);
   let chunks = [];
@@ -2307,20 +2318,23 @@ function gzipMiddleware(req, res, next) {
       chunks.push(b);
     }
     const buf = Buffer.concat(chunks);
-    if (buf.length < 1024) { return _end(buf); } // أصغر من أن يستحقّ الضغط
-    if (buf.length > MAX_BUFFER) { return _end(buf); } // أضخم من أن يستحقّ الضغط → خام
+    if (buf.length < 1024) { return _end(buf, typeof enc2 === 'function' ? enc2 : cb); } // أصغر من أن يستحقّ الضغط
+    if (buf.length > MAX_BUFFER) { return _end(buf, typeof enc2 === 'function' ? enc2 : cb); } // أضخم من أن يستحقّ الضغط → خام
     zlib.gzip(buf, { level: 6 }, (err, gz) => {
-      if (err) { return _end(buf); }
+      if (err) { return _end(buf, typeof enc2 === 'function' ? enc2 : cb); }
       res.setHeader('Content-Encoding', 'gzip');
       res.vary('Accept-Encoding');
       res.removeHeader('Content-Length');
       res.setHeader('Content-Length', gz.length);
-      _end(gz);
+      _end(gz, typeof enc2 === 'function' ? enc2 : cb);
     });
     return res;
   };
   next();
 }
+// Installed before compression: records bytes actually handed to Node after gzip.
+const bandwidthTools = createBandwidthTools();
+app.use(bandwidthTools.middleware);
 app.use(gzipMiddleware);
 
 
@@ -2352,14 +2366,22 @@ app.use('/api/', apiLimiter);
 app.use((req, res, next) => {
   if (!['GET', 'POST'].includes(req.method)) return next();
   const p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
-  if (/^\/api\/(?:prices|markets|alerts|ticker|depth|klines|exchangeinfo|binance|orders|wallet|admin|portfolio|apx|futures-v2|futures-market|futures-symbols)(?:\/|$)/.test(p))
+  if (req.method === 'GET' && /^\/api\/(?:prices(?:\/|$)|markets$|alerts$|ticker$|depth$|klines$|exchangeinfo$|coininfo$|futures-market\/|futures-symbols$)/.test(p))
     noteFeedVisitor();
+  // Wallet presence/auth/admin/health probes no longer keep all feeds awake.
+  // Financial quote callbacks and the open-order worker remain independent.
   next();
 });
 
+// Only public market representations; never balances, account history or mutations.
+app.use(cachePublicResponses());
+app.get('/api/admin/bandwidth', requireAdmin, (req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  res.json({ok:true,...bandwidthTools.snapshot(),market:markets.stats(),prices:prices.stats()});
+});
 // ---- Public price endpoints (served from OUR cache) ----
 app.get('/api/prices', (req, res) => {
-  res.json({ source: 'apex-server-cache', updatedAt: Date.now(), data: prices.getAll() });
+  res.json({ source: 'apex-server-cache', updatedAt: _lastPriceTs(), data: prices.getAll() });
 });
 
 app.get('/api/prices/:symbol', (req, res) => {
@@ -2389,6 +2411,7 @@ app.get('/api/client-config', (req, res) => {
 
 app.get('/api/markets', async (req, res) => {
   // ?symbols=BTCUSDT,ETHUSDT → أسعار العملات الظاهرة على الشاشة فقط (رد صغير جداً)
+  try { await markets.ensureReady(); } catch (_) { return res.status(503).json({error:'market_unavailable'}); }
   const symsRaw = String(req.query.symbols || '').trim();
   if (symsRaw) {
     const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{4,20}$/.test(x)).slice(0, Math.min(WATCH_LIMIT, 150));
@@ -2412,6 +2435,15 @@ app.get('/api/markets', async (req, res) => {
 // All served from OUR server via a TTL + request-coalescing cache, so the
 // trading page never talks to Binance directly.
 const bproxy = new BinanceProxy();
+const originalPublicProxyGet = bproxy.get.bind(bproxy);
+bproxy.get = (path, params={}, ttl=0) => {
+  let minimum=0;
+  if(path==='/api/v3/klines')minimum=Number(params.limit)<=2?5000:(params.endTime!=null?86400000:300000);
+  else if(path==='/api/v3/depth')minimum=5000;
+  else if(path==='/api/v3/ticker/24hr'||path==='/api/v3/ticker/price')minimum=30000;
+  else if(path==='/api/v3/exchangeInfo')minimum=6*3600000;
+  return originalPublicProxyGet(path,params,Math.max(Number(ttl)||0,minimum));
+};
 futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,marketProxy:bproxy,readOnly:PERSIST_RO,
  referenceMarket:process.env.FUTURES_REFERENCE_MARKET||'platform',
  platformQuote:async sym=>{
@@ -2420,8 +2452,8 @@ futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,mar
   const read=()=>{const m=markets.get(sym),mt=Number(markets.freshAt.get(sym)||0);if(m&&mt&&Date.now()-mt<=1500){const v=Number(m.c??m.lastPrice??m.price);if(v>0&&Number.isFinite(v))return {price:v.toFixed(8),at:mt,source:'platform_reference',ticker:{priceChangePercent:m.P??m.priceChangePercent,highPrice:m.h??m.highPrice,lowPrice:m.l??m.lowPrice,quoteVolume:m.q??m.quoteVolume}};}
    const p=prices.get(sym),pt=Number(p?.updatedAt||0);if(p&&pt&&Date.now()-pt<=1500){const v=Number(p.price);if(v>0&&Number.isFinite(v))return {price:v.toFixed(8),at:pt,source:'platform_reference'};}return null;};
   let q=read();if(q)return q;
-  if(markets.get(sym)){markets.touch([sym]);await markets.refreshSymbols([sym]);}
-  else if(SYMBOLS.includes(sym))await prices.refresh();
+  if(markets.get(sym)){markets.touch([sym]);await markets.refreshSymbols([sym], {maxAgeMs:1000,metadata:false});}
+  else if(SYMBOLS.includes(sym))await prices.refresh({maxAgeMs:1000,metadata:false});
   else throw Error('unsupported_symbol');
   q=read();if(!q)throw Error('market_unavailable');return q;
  },
@@ -2446,7 +2478,7 @@ app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requi
 // Pages upstream bars in 1000-row batches, validates and de-duplicates them,
 // and rejects mixed providers. MAX_KLINES defaults to 5000 (client asks for that).
 const MAX_DEEP = Math.max(1000, Math.min(20000, Number(process.env.MAX_KLINES) || 5000));
-const _history = createHistoryLoader(bproxy, { maxBars: 20000, ttlMs: 10 * 60 * 1000 });
+const _history = createHistoryLoader(bproxy, { maxBars: 20000, ttlMs: 30 * 60 * 1000 });
 async function deepKlines(symbol, interval, want, endTime) {
   return _history(symbol, interval, Math.min(MAX_DEEP, Math.max(1, want | 0)), endTime);
 }
@@ -2478,22 +2510,22 @@ setInterval(async () => {
 }, 1000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
 const _APX_IVS = ['1m', '5m', '15m', '1h', '4h'];
-let _apxWarmBusy = false;
+let _apxWarmBusy = false, _apxWarmAt = 0;
 async function _apxWarmBtcKl() {
-  if (!visitorFeedsActive() || _apxWarmBusy) return;
+  if (!visitorFeedsActive() || _apxWarmBusy || Date.now()-_apxWarmAt<3600000) return;
   _apxWarmBusy = true;
   try {
   for (const iv of _APX_IVS) {
     if (!visitorFeedsActive()) break;
     try {
-      const a = await deepKlines('BTCUSDT', iv, MAX_DEEP);
+      const a = await deepKlines('BTCUSDT', iv, Math.min(500,MAX_DEEP));
       if (Array.isArray(a) && a.length) _apxBtcKl[iv] = a;
     } catch (e) { /* تجاهل — يُستخدم بديل تركيبي */ }
   }
-  } finally { _apxWarmBusy = false; }
+  } finally { _apxWarmBusy = false; _apxWarmAt = Date.now(); }
 }
 // No eager external warm-up on process boot.
-setInterval(_apxWarmBtcKl, 20 * 60 * 1000).unref();
+setInterval(_apxWarmBtcKl, 60 * 60 * 1000).unref();
 const VALID_SYMBOL = /^[A-Z0-9]{4,20}$/;
 const VALID_INTERVAL = new Set([
   '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h',
@@ -2546,7 +2578,7 @@ app.get('/api/klines', async (req, res) => {
   if (endTime != null && (!Number.isSafeInteger(endTime) || endTime < 0)) return res.status(400).json({ error: 'bad_end_time' });
   try {
     if (limit > 1000) { return res.json(await deepKlines(symbol, interval, limit, endTime)); }
-    const ttl = limit <= 2 ? 1500 : 4000;
+    const ttl = limit <= 2 ? 5000 : (endTime!=null ? 86400000 : 300000);
     const params={symbol,interval,limit};if(endTime!=null)params.endTime=endTime;
     res.json(await bproxy.get('/api/v3/klines', params, ttl));
   } catch (e) {
@@ -2585,7 +2617,7 @@ app.get('/api/health', (req, res) => {
   const priceAgeMs = last ? now - last : null;
   const marketAgeMs = markets.updatedAt ? now - markets.updatedAt : null;
   const idle = !visitorFeedsActive();
-  const ok = idle || (priceAgeMs != null && priceAgeMs < 60000);
+  const ok = idle || (priceAgeMs != null && priceAgeMs < WATCH_STALE_MS);
   res.status(ok ? 200 : 503).json({
     ok,
     source: getActiveSource(),
@@ -5471,7 +5503,7 @@ async function requireFreshMarketSymbols(symbols) {
   const list = [...new Set(symbols)].filter(s => markets.get(s));
   if (!list.length) return;
   markets.touch(list);
-  await markets.refreshSymbols(list);
+  await markets.refreshSymbols(list,{maxAgeMs:1000,metadata:false});
 }
 function freshPriceOf(sym) {
   if(sym==='APXUSDT'){const c=apx.config();return c.enabled!==false&&c.asOf&&Date.now()-c.asOf<=30000?Number(c.price):null;}
@@ -5483,8 +5515,7 @@ function freshPriceOf(sym) {
 }
 function priceOf(sym) {
   if(sym==='APXUSDT')return Number(apx.config().price)||null;
-  const list = markets.getAll() || [];
-  const m = list.find((t) => (t.symbol || t.s) === sym);
+  const m = markets.get(sym);
   if (m) {
     const v = m.lastPrice != null ? m.lastPrice : (m.c != null ? m.c : m.price);
     const n = parseFloat(v);
@@ -7837,7 +7868,7 @@ app.use((req,res,next)=>{
       if(!html.includes('apx-ico.js'))html=html.replace(/<\/body\s*>/i,'<script src="apx-ico.js?v=market-6"></script></body>');
       if(!html.includes('apx-favorites.js'))html=html.replace(/<\/body\s*>/i,'<script src="apx-favorites.js?v=market-6"></script></body>');
     }
-    res.setHeader('Cache-Control','no-store');res.type('html').send(html);
+    res.setHeader('Cache-Control','private, no-cache');res.type('html').send(html);
   }catch(e){next();}
 });
 

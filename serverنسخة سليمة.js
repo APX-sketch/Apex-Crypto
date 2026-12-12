@@ -1,22 +1,33 @@
+import {createWalletReadModel,isAdministrativeRecord,isAdministrativeNotice,userNotifications} from './lib/wallet-read-model.js';
+import { simulatedApxDepth } from './lib/apx-simulated-depth.js';
+import { ApxSettlement } from './lib/apx-settlement.js';
+import {adminInbox, pruneExpiredAdminNotifications, deleteAdminNotification, ADMIN_NOTIFICATION_TTL} from './lib/admin-notifications-policy.js';
 // server.js
 // Express server: pulls prices from Binance on the server side, caches them,
 // and serves them to clients. Clients read from THIS server, not from Binance.
 // Hardened with rate limiting, security headers (helmet) and CORS.
 
 import express from 'express';
+import { installFutures } from './lib/futures-router.js';
+import { createTradingAiRouter } from './lib/trading-ai-router.js';
+import { installTradingCatalog } from './lib/trading-catalog-service.js';
+import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { createHmac, createHash, createSign, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
+import { createHmac, createHash, createSign, randomBytes, randomInt, timingSafeEqual, scryptSync } from 'node:crypto';
 import zlib from 'node:zlib';
 
 import { PriceCache } from './lib/priceCache.js';
 import { PortfolioStore } from './lib/portfolio.js';
 import { MarketCache } from './lib/marketCache.js';
 import { BinanceProxy } from './lib/binanceProxy.js';
+import { createHistoryLoader } from './market-history.js';
+import { createBinanceCoinInfo } from './coininfo-binance.js';
+import { installPasskeyRoutes } from './passkeys-server.js';
 import { getActiveSource } from './lib/binanceHosts.js';
 import { Store, publicUser } from './lib/store.js';
 import { ApxStore } from './lib/apxStore.js';
@@ -52,6 +63,30 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
   } catch (e) { /* ignore */ }
 })();
 
+// Explicit local-only development OTP transport. Never usable on a deployed host.
+const DEV_OTP_ENABLED = process.env.NODE_ENV === 'development' &&
+  process.env.DEV_OTP_IN_PAGE === 'true' && !process.env.RENDER &&
+  !process.env.RENDER_EXTERNAL_URL;
+if (process.env.DEV_OTP_IN_PAGE === 'true' && !DEV_OTP_ENABLED) {
+  throw new Error('DEV_OTP_IN_PAGE requires local NODE_ENV=development; never enable it on a deployment.');
+}
+function isLocalOtpDevelopment(req) {
+  if (!DEV_OTP_ENABLED) return false;
+  const ip = String(req.socket && req.socket.remoteAddress || '');
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip)) return false;
+  if (req.headers.forwarded || req.headers['x-forwarded-for'] || req.headers['x-forwarded-host']) return false;
+  try {
+    const localHost = (hostname) => ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+    const host = new URL('http://' + String(req.headers.host || ''));
+    if (!localHost(host.hostname)) return false;
+    if (req.headers.origin) {
+      const origin = new URL(req.headers.origin);
+      if (!localHost(origin.hostname) || origin.host !== host.host) return false;
+    }
+  } catch (_) { return false; }
+  return true;
+}
+
 // ---- Config (env with sensible defaults) ----
 const PORT = Number(process.env.PORT || 3000);
 const SYMBOLS = (process.env.SYMBOLS || 'BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT')
@@ -63,15 +98,15 @@ const REFRESH_MS = Number(process.env.REFRESH_MS || 5000);
 // 10 دقائق، وأكثر 150 زوجاً نشاطاً كل 45ث (هي اللي بيشوفها المستخدم فعلياً).
 const PRICE_REFRESH_MS = Number(process.env.PRICE_REFRESH_MS || 20000);
 const MARKET_REFRESH_MS = Number(process.env.MARKET_REFRESH_MS || 45000);
-const MARKET_FULL_MS = Number(process.env.MARKET_FULL_MS || 10 * 60 * 1000);
+const MARKET_FULL_MS = Math.max(3600000, Number(process.env.MARKET_FULL_MS) || 86400000);
 const MARKET_HOT = Number(process.env.MARKET_HOT || 150);
 const MARKET_LIST_LIMIT = Number(process.env.MARKET_LIST_LIMIT || 500);
 // تحديث العملات الظاهرة على الشاشة فقط (الطلب الأصغر في Binance: سعر بلا تفاصيل).
-const WATCH_REFRESH_MS = Number(process.env.WATCH_REFRESH_MS || 6000);
+const WATCH_REFRESH_MS = 10000;
 const WATCH_LIMIT = Number(process.env.WATCH_LIMIT || 80);
 // وتيرة الواجهة: أسعار الظاهر كل 6ث، وقائمة السوق الكاملة كل 90ث.
-const UI_PRICE_MS = Number(process.env.UI_PRICE_MS || 6000);
-const UI_LIST_MS = Number(process.env.UI_LIST_MS || 90000);
+const UI_PRICE_MS = 10000;
+const UI_LIST_MS = 3600000;
 const ALERT_THRESHOLD = Number(process.env.ALERT_THRESHOLD || 5);
 const ALERT_SYMBOLS = (process.env.ALERT_SYMBOLS || 'BTCUSDT,ETHUSDT')
   .split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
@@ -80,9 +115,19 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '*')
 
 // ---- Admin credentials (CHANGE THESE via env in production!) ----
 // DEMO defaults. Set ADMIN_USER / ADMIN_PASS env vars for anything real.
-const ADMIN_USER = process.env.ADMIN_USER || 'admin';
-const ADMIN_PASS = process.env.ADMIN_PASS || 'apex-admin-2024';
+const ADMIN_USER = String(process.env.ADMIN_USER || '').trim();
+const ADMIN_PASS = String(process.env.ADMIN_PASS || '');
+if (!ADMIN_USER || ADMIN_PASS.length < 16 || ADMIN_PASS === 'apex-admin-2024') {
+  throw new Error('Set ADMIN_USER and a unique ADMIN_PASS of at least 16 characters before starting.');
+}
+function adminCredentialEqual(value, expected) {
+  if (typeof value !== 'string' || value.length > 200) return false;
+  return timingSafeEqual(createHash('sha256').update(value).digest(), createHash('sha256').update(expected).digest());
+}
 // Whether newly registered users need admin approval before they can log in.
+if (String(process.env.LOGIN_OTP || 'true') === 'false') {
+  throw new Error('LOGIN_OTP=false is not permitted in this hardened build.');
+}
 const REQUIRE_APPROVAL = (process.env.REQUIRE_APPROVAL || 'true') !== 'false';
 
 // ---- Persistent demo store (users / sessions / support chat) ----
@@ -119,7 +164,7 @@ function _persistDbConfig() {
   return {
     host: process.env.DB_HOST, port: process.env.DB_PORT,
     user: process.env.DB_USER, password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME, ssl: { rejectUnauthorized: false },
+    database: process.env.DB_NAME, ssl: { rejectUnauthorized: true },
   };
 }
 const _lastSnapshotHash = {};
@@ -191,7 +236,7 @@ async function restoreDataFromDb() {
       const curIsEmpty = (!cur || cur.trim() === '');
       const dbWouldWipe = _snapshotWouldWipe(cur, incoming); // incoming أفقر من الملف → لا تستعد
       const fileIsPoorer = _snapshotWouldWipe(incoming, cur); // الملف أفقر من القاعدة → استعد
-      const shouldRestore = incoming && !dbWouldWipe && (curIsEmpty || fileIsPoorer);
+      const shouldRestore = incoming && (['apex-data.json','apex-apx.json'].includes(r.k) || (!dbWouldWipe && (curIsEmpty || fileIsPoorer)));
       if (shouldRestore) {
         try {
           writeFileSync(p, incoming); restored++;
@@ -202,7 +247,7 @@ async function restoreDataFromDb() {
     }
     console.log('[persist] استُعيد من قاعدة البيانات:', restored, 'ملف');
   } catch (e) {
-    console.warn('[persist] تعذّرت الاستعادة (متابعة بالملفات المحلية):', e.message);
+    throw new Error('wallet_database_restore_failed: '+e.message);
   } finally {
     if (conn) { try { await conn.end(); } catch (e) {} }
   }
@@ -211,6 +256,13 @@ async function restoreDataFromDb() {
 await restoreDataFromDb();
 
 const store = new Store(join(__dirname, 'data', 'apex-data.json'));
+let futuresService = null;
+const _walletLedgerWrites=new Set();
+async function persistPlatformSnapshot(){
+  const save=async()=>{if(futuresService?.failed)throw Error('futures_reconciliation_required');const c=JSON.stringify(store.db);await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',c,Date.now()]);_lastSnapshotHash['apex-data.json']=_persistHash(c);};
+  return futuresService?futuresService.snapshotWrite(save):save();
+}
+
 
 // ---- نظام التنبيهات البريدية (حوالات + OTP) + سجلّ مراقبة الإرسال ----
 initMailer({
@@ -225,6 +277,16 @@ const apx = new ApxStore(join(__dirname, 'data', 'apex-apx.json'), {
   bigOrder: Number(process.env.APX_BIG_ORDER || 5000),
   btcKlines: (iv) => _apxBtcKl[iv] || null,
 });
+let _apxPersistTail=Promise.resolve();
+function persistApxSnapshot(){
+ const task=_apxPersistTail.then(async()=>{
+  if(PERSIST_RO||_restoreInProgress)throw Error('apx_storage_unavailable');
+  const snapshot=JSON.stringify(apx.data),hash=_persistHash(snapshot);
+  if(_lastSnapshotHash['apex-apx.json']===hash)return;
+  await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-apx.json',snapshot,Date.now()]);
+  _lastSnapshotHash['apex-apx.json']=hash;
+ });_apxPersistTail=task.catch(()=>{});return task;
+}
 import mysql from 'mysql2/promise';
 import * as ledger from './lib/ledger.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -267,7 +329,7 @@ const pool = mysql.createPool({
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
-  ssl: { rejectUnauthorized: false }
+  ssl: { rejectUnauthorized: true }
   
 });
 
@@ -373,7 +435,8 @@ function queueWalletMirror(userId) {
   _walletTimer = setTimeout(flushWalletMirror, 400);
   if (_walletTimer && typeof _walletTimer.unref === 'function') _walletTimer.unref();
 }
-async function flushWalletMirror() {
+async function flushWalletMirror(){return futuresService?futuresService.snapshotWrite(flushWalletMirrorUnlocked):flushWalletMirrorUnlocked();}
+async function flushWalletMirrorUnlocked() {
   if (_walletTimer) { clearTimeout(_walletTimer); _walletTimer = null; }
   const ids = Array.from(_walletDirty);
   _walletDirty.clear();
@@ -410,14 +473,15 @@ async function flushWalletMirror() {
         // نكتب كل فرق رصيد كصفّ مستقل في MySQL فوراً. الصفوف الصغيرة
         // لا تُطمس بالكتابة فوقها، وتُستعاد الأرصدة منها كاملة عند الإقلاع.
         try {
-          const after = (r.balances && typeof r.balances === 'object') ? r.balances : {};
+          const ledgerUser = store.findUserById(String(args[0]));
+          const after = (ledgerUser && ledgerUser.balances && typeof ledgerUser.balances === 'object') ? ledgerUser.balances : {};
           const keys = new Set([].concat(Object.keys(before || {}), Object.keys(after)));
           for (const cur of keys) {
             const b = Number((before || {})[cur]) || 0;
             const a = Number(after[cur]) || 0;
             const d = a - b;
             if (Math.abs(d) > 1e-10) {
-              ledger.record(String(args[0]), cur, d, ledgerKind(d, m), null, null).catch(function () {});
+              const pending=ledger.record(String(args[0]),cur,d,ledgerKind(d,m),null,null);_walletLedgerWrites.add(pending);pending.finally(()=>_walletLedgerWrites.delete(pending)).catch(()=>{});
             }
           }
         } catch (e) {}
@@ -430,10 +494,7 @@ async function flushWalletMirror() {
             const pData = join(DATA_DIR, 'apex-data.json');
             const cData = readFileSync(pData, 'utf8');
             if (cData && cData.trim()) {
-              pool.query(
-                'INSERT INTO kv_store (k, v, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE v=VALUES(v), updated_at=VALUES(updated_at)',
-                ['apex-data.json', cData, Date.now()]
-              ).then(function () {
+              persistPlatformSnapshot().then(function () {
                 _lastSnapshotHash['apex-data.json'] = _persistHash(cData);
               }).catch(function () {});
             }
@@ -454,6 +515,7 @@ async function snapshotDataToDb(force) {
   if (PERSIST_RO) return;
   try {
     for (const f of PERSIST_FILES) {
+      if(f==='apex-apx.json'){await persistApxSnapshot();continue;}
       const p = join(DATA_DIR, f);
       if (!existsSync(p)) continue;
       let content = '';
@@ -477,6 +539,7 @@ async function snapshotDataToDb(force) {
           continue;
         }
       } catch (e) { /* إن فشلت القراءة نتابع بحذر */ }
+      if(f==='apex-data.json'){await persistPlatformSnapshot();continue;}
       await pool.query(
         'INSERT INTO kv_store (k, v, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE v=VALUES(v), updated_at=VALUES(updated_at)',
         [f, content, Date.now()]);
@@ -763,16 +826,12 @@ async function syncBalancesFromLedger(reason) {
   }
 }
 
+let _walletBootReady=Promise.resolve();
 // تسلسل الإقلاع: مزامنة الدفتر ← استعد من الحفظ ← سجّل فحص 'boot' ← حدّث الحفظ
 // جداول OTP/القفل تُنشأ عند الإقلاع (idempotent) حتى لا يعتمد الدخول على يد.
 if (!PERSIST_RO) {
   ensureOtpSchema(pool).catch(function () {});
-  syncBalancesFromLedger('boot')
-    .then(function () { return autoRecoverFromSafeguard(); })
-    .then(function () { return syncBalancesFromLedger('post-recover'); })
-    .then(function () { return recordBalanceCheck('boot'); })
-    .then(function () { return updateSafeguard(); })
-    .catch(function (e) { console.warn('[boot] تعذّر تسلسل الإقلاع:', e && e.message); });
+  _walletBootReady=recordBalanceCheck('boot').then(()=>updateSafeguard()).catch(e=>console.warn('[boot-check]',e.message));
 }
 
 // ============================================================
@@ -792,7 +851,7 @@ if (!PERSIST_RO) {
 // fresh deploy without the env var still keeps sessions stable across
 // restarts on the same disk.
 const SESSION_SECRET = (() => {
-  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production' || process.env.RENDER === 'true';
   const MIN_LEN = 32; // 256-bit minimum for an HMAC signing key
 
   // 1) Preferred: an explicit env var (survives restarts & redeploys).
@@ -930,7 +989,7 @@ function verifyUserToken(token) {
     const id = parts[0];
     const exp = parts[1];
     const sid = parts[2] || '';
-    if (!id || Number(exp) < Date.now()) return null;
+    if (!id || !Number.isFinite(Number(exp)) || Number(exp) <= Date.now() || parts.length !== 3 || !sid) return null;
     return { id: String(id), sid: String(sid) };
   } catch (e) { return null; }
 }
@@ -965,35 +1024,6 @@ function verifyDeviceToken(token, userId, deviceId) {
     if (Number(parts[3]) < Date.now()) return false;
     return true;
   } catch (e) { return false; }
-}
-
-// ---- دخول سريع بالبصمة/الوجه (Biometric quick-login) ----
-// التحقّق الحيوي (بصمة/وجه) يتم محلياً على جهاز المستخدم عبر WebAuthn
-// (navigator.credentials). بعد نجاحه يُرسل العميل رمزاً موقّعاً (bioToken)
-// مرتبطاً بمعرّف المستخدم خزّنه عند التفعيل؛ الخادم يتحقّق من توقيعه ثم يُصدر جلسة.
-// الرمز موقّع بـ SESSION_SECRET (HMAC) فلا يُزوّر ولا يصلح لحساب آخر.
-const BIO_TTL_MS = Number(process.env.BIO_TOKEN_TTL_MS || 180 * 24 * 60 * 60 * 1000); // 180 يوماً
-function signBioToken(userId) {
-  const payload = 'bio.' + String(userId) + '.' + (Date.now() + BIO_TTL_MS);
-  const sig = createHmac('sha256', SESSION_SECRET).update(payload).digest();
-  return b64url(payload) + '.' + b64url(sig);
-}
-function verifyBioToken(token) {
-  try {
-    const t = String(token || '');
-    const dot = t.lastIndexOf('.');
-    if (dot <= 0) return null;
-    const payloadB64 = t.slice(0, dot);
-    const sigB64 = t.slice(dot + 1);
-    const payload = Buffer.from(payloadB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
-    const expected = createHmac('sha256', SESSION_SECRET).update(payload).digest();
-    const got = Buffer.from(sigB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-    if (expected.length !== got.length || !timingSafeEqual(expected, got)) return null;
-    const parts = payload.split('.');
-    if (parts[0] !== 'bio') return null;
-    if (Number(parts[2]) < Date.now()) return null;
-    return { id: String(parts[1]) };
-  } catch (e) { return null; }
 }
 
 // Read a single user row (identity + status) by id / email.
@@ -2025,7 +2055,7 @@ prices.on('alert', (a) => {
   console.log(`[ALERT] ${a.symbol} ${arrow} ${a.changePct24h.toFixed(2)}% (>= ${a.threshold}%) @ ${a.price}`);
 });
 prices.on('error', (e) => console.warn('[priceCache]', e.message));
-prices.start();
+// Started only after a recent visitor request.
 
 // ---- Full market cache: the ONLY thing that pulls the full Binance list ----
 const markets = new MarketCache({
@@ -2035,7 +2065,34 @@ const markets = new MarketCache({
   watchMs: WATCH_REFRESH_MS,
   watchLimit: WATCH_LIMIT,
 });
-markets.start();
+// Started only after a recent visitor request.
+
+// ---- Demand-driven public feeds (open-order feed remains independent) ----
+const FEED_IDLE_MS = Math.max(15000, Number(process.env.FEED_IDLE_MS) || 60000);
+let _feedLastVisitorAt = 0;
+let _visitorFeedsRunning = false;
+let _feedResumedAt = 0;
+function visitorFeedsActive() {
+  return _visitorFeedsRunning && Date.now() - _feedLastVisitorAt < FEED_IDLE_MS;
+}
+function noteFeedVisitor() {
+  _feedLastVisitorAt = Date.now();
+  if (_visitorFeedsRunning) return;
+  _visitorFeedsRunning = true;
+  _feedResumedAt = Date.now();
+  prices.start();
+  markets.start();
+  _apxWarmBtcKl().catch(() => {});
+}
+function reconcileVisitorFeeds() {
+  if (_visitorFeedsRunning && !visitorFeedsActive()) {
+    _visitorFeedsRunning = false;
+    prices.stop();
+    markets.stop();
+    _deadSince = 0;
+  }
+}
+setInterval(reconcileVisitorFeeds, 5000).unref();
 
 // ---- Connection watchdog: auto-recover, and let the process manager restart
 // us if the data feed stays dead. "Stale" = no fresh price for a while -> we
@@ -2046,7 +2103,9 @@ const WATCH_DEAD_MS = Number(process.env.WATCH_DEAD_MS || 180000);
 function _lastPriceTs() { let m = 0; for (const e of prices.getAll()) if (e && e.updatedAt > m) m = e.updatedAt; return m; }
 let _deadSince = 0;
 setInterval(() => {
+  if (!visitorFeedsActive()) { _deadSince = 0; return; }
   const now = Date.now();
+  if (now - _feedResumedAt < WATCH_STALE_MS) return;
   const last = _lastPriceTs();
   const age = last ? now - last : Infinity;
   if (age > WATCH_STALE_MS) {
@@ -2070,24 +2129,124 @@ const portfolios = new PortfolioStore(prices);
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1); // needed for correct client IPs behind a proxy
-// NOTE: CSP is disabled here because the existing frontend pages use inline
-// <script> tags, which a strict Content-Security-Policy would block. All other
-// helmet protections (HSTS, noSniff, frameguard, etc.) stay ON.
-// SECURITY: the more secure long-term fix is to move inline scripts into
-// external .js files and re-enable a strict CSP (see README).
-app.use(helmet({ contentSecurityPolicy: false }));
+// CSP مفعّلة الآن. الصفحات تستخدم سكربتات inline، لذلك نسمح بـ 'unsafe-inline'
+// (وإلا تنكسر كل الصفحات) — لكن CSP حتى بهذا الشكل تمنع: <object>/<embed>،
+// تغيير <base>، إرسال الفورمات لموقع خارجي، التأطير من موقع آخر (clickjacking)،
+// وأي تحميل عبر http غير مشفّر. الخطوة الأقوى لاحقاً: نقل السكربتات لملفات
+// خارجية وحذف 'unsafe-inline'.
+app.use(helmet({
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https:'],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      fontSrc: ["'self'", 'data:', 'https:'],
+      mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      connectSrc: ["'self'", 'https:', 'wss:'],
+      frameSrc: ["'self'", 'https:'],
+      workerSrc: ["'self'", 'blob:'],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'self'"],
+      upgradeInsecureRequests: [],
+    },
+  },
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+}));
+app.get('/health', (req, res) => {
+  res.status(200).send('OK');
+});
+
+// SECURITY EMERGENCY CONTAINMENT: unsupported client-authoritative money paths.
+const securityBlockedWrites = new Set([
+  '/api/wallet/apply', '/api/wallet/futures/apply', '/api/wallet/fee',
+  '/api/futures/state',
+  '/api/copy/trade', '/api/copy/room/open', '/api/copy/room/close',
+  '/api/copy/settle', '/api/copy/start', '/api/copy/fund', '/api/copy/stop', '/api/copy/apply',
+  '/api/admin/commission/withdraw', '/api/apx/trade', '/api/apx/notify',
+]);
+const securityPreLimiter = rateLimit({ windowMs: 60000, max: Number(process.env.RATE_MAX || 600),
+  standardHeaders: true, legacyHeaders: false, message: { error: 'too_many_requests' } });
+app.use('/api', securityPreLimiter);
+// ---- Emergency containment: legacy browser-authoritative futures ----
+// Always on. No environment flag can silently reopen unverified settlement.
+function futuresContainment(req, res, next) {
+  let p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
+  try { p = decodeURIComponent(p); } catch (_) { return res.status(400).json({error:'bad_path'}); }
+  const method = String(req.method || '').toUpperCase();
+  // Serve the existing audited read-only page; financial mutation guards below remain active.
+  // Existing cached/mobile pages may still run: deny their mutation requests.
+  const direct = /^\/api\/futures(?:\/|$)/.test(p) && p !== '/api/futures/reconciliation';
+  const transfer = p === '/api/wallet/transfer-internal' && !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  const apply = p === '/api/wallet/futures/apply';
+  if (direct || transfer || apply) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(409).json({ok:false,error:'futures_reconciliation_required',
+      message:'هذه واجهة قديمة؛ افتح صفحة العقود المحدّثة لتنفيذ العملية على السيرفر.'});
+  }
+  next();
+}
+app.use(futuresContainment);
+// Isolated demonstration; no Apex credentials or financial operations.
+app.use('/demo-otp', otpDemoRouter);
+
+app.use((req, res, next) => {
+  const p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
+  if (p === '/__dev' || p.startsWith('/__dev/') || p === '/api/auth/reset-password/code')
+    return res.status(404).json({ error: 'not_found' });
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+      (securityBlockedWrites.has(p) || /^\/api\/wallet\/[^/]+\/buy$/.test(p)))
+    return res.status(409).json({ error: 'server_settlement_required',
+      message: 'هذه العملية موقوفة أمنياً حتى تُنفّذ وتسوى على السيرفر.' });
+  const otpIssuers = ['/api/auth/login', '/api/auth/login/resend-otp', '/api/auth/forgot-password',
+    '/api/auth/change-email', '/api/wallet/withdraw/request-otp'];
+  const localLoginOtp = ['/api/auth/login', '/api/auth/login/resend-otp'].includes(p) && isLocalOtpDevelopment(req);
+  if (req.method === 'POST' && otpIssuers.includes(p) && !isMailerConfigured() && !localLoginOtp)
+    return res.status(503).json({ error: 'mail_unavailable' });
+  if (p.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) &&
+      p !== '/api/auth/oauth/apple/callback') {
+    const origin = req.headers.origin;
+    if ((origin && !securityOrigins.has(origin)) || req.headers['sec-fetch-site'] === 'cross-site')
+      return res.status(403).json({ error: 'origin_forbidden' });
+  }
+  if (p.startsWith('/api/') && req.headers.authorization)
+    res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
 // Body parsing: most endpoints only exchange tiny JSON payloads (10kb is
 // plenty and limits abuse). Registration is the exception — it carries a
 // base64 identity-document image — so that ONE route gets a larger limit.
-const bigJson = express.json({ limit: '3mb' });
-const smallJson = express.json({ limit: '10kb' });
+const bigJson = express.json({ limit: '3mb', inflate: false });
+const smallJson = express.json({ limit: '10kb', inflate: false });
+const assistantJson = express.json({ limit: '40kb', inflate: false });
+const passkeyJson = express.json({ limit: '64kb', inflate: false });
 app.use((req, res, next) => {
+  if (req.path === '/api/assistant/chat') return assistantJson(req, res, next);
+  if (req.path.startsWith('/api/auth/passkeys/')) return passkeyJson(req, res, next);
   if (req.path === '/api/auth/register' || req.path === '/api/auth/reverify' || req.path.startsWith('/api/square/') || req.path.startsWith('/api/admin/square/') || req.path.startsWith('/api/futures/')) return bigJson(req, res, next);
   return smallJson(req, res, next);
 });
+const securityOrigins = new Set(ALLOWED_ORIGINS.filter((x) => x !== '*'));
+securityOrigins.add('https://apex-crypto-1.onrender.com');
+for (const origin of String(process.env.WEBAUTHN_ORIGIN || '').split(',').map(x => x.trim()).filter(Boolean)) {
+  const url = new URL(origin);
+  if (url.origin !== origin) throw new Error('WEBAUTHN_ORIGIN must be an origin without a path or trailing slash.');
+  securityOrigins.add(origin);
+}
+if (process.env.NODE_ENV === 'development') {
+  securityOrigins.add('http://localhost:' + PORT);
+  securityOrigins.add('http://127.0.0.1:' + PORT);
+}
+if (process.env.PUBLIC_BASE_URL) securityOrigins.add(new URL(process.env.PUBLIC_BASE_URL).origin);
 app.use(cors({
-  origin: ALLOWED_ORIGINS.includes('*') ? true : ALLOWED_ORIGINS,
+  origin: (origin, cb) => cb(null, !origin || securityOrigins.has(origin)),
 }));
+
 // نحفظ مسار كل طلب في سياق غير متزامن، فتعرف "هوك الرصيد" أي عملية أنتجت
 // الحركة (سحب/تحويل/تداول...) وتُسجّلها في السجل بالاسم الصحيح.
 app.use((req, res, next) => {
@@ -2100,8 +2259,16 @@ app.use((req, res, next) => {
 // من النقل — وهذا أكبر مستهلِك لأن صفحة التداول تستطلِع الأسعار باستمرار.
 // الصور (png/jpg) لا تُضغط (مضغوطة أصلاً) وتمرّ كما هي، ونعتمد على التخزين لها.
 function gzipMiddleware(req, res, next) {
+  // Vary on both raw and compressed responses, preserving CORS Vary: Origin.
+  res.vary('Accept-Encoding');
   if (req.method === 'HEAD') return next();
-  if (!/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return next();
+  const accept = String(req.headers['accept-encoding'] || '').toLowerCase();
+  const coding = accept.split(',').map(s => s.trim().split(';').map(t => t.trim()));
+  const gzip = coding.find(parts => parts[0] === 'gzip') || coding.find(parts => parts[0] === '*');
+  if (!gzip) return next();
+  const qPart = gzip.slice(1).find(p => p.startsWith('q='));
+  const q = qPart ? Number(qPart.slice(2)) : 1;
+  if (!Number.isFinite(q) || q <= 0 || q > 1) return next();
   const MAX_BUFFER = 2 * 1024 * 1024; // لا تضغط الردود الضخمة (توفير ذاكرة/معالج)
   const _write = res.write.bind(res);
   const _end = res.end.bind(res);
@@ -2145,7 +2312,7 @@ function gzipMiddleware(req, res, next) {
     zlib.gzip(buf, { level: 6 }, (err, gz) => {
       if (err) { return _end(buf); }
       res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
+      res.vary('Accept-Encoding');
       res.removeHeader('Content-Length');
       res.setHeader('Content-Length', gz.length);
       _end(gz);
@@ -2181,6 +2348,15 @@ const strictLimiter = rateLimit({
 });
 app.use('/api/', apiLimiter);
 
+// Health probes and unrelated assets never wake external data fetching.
+app.use((req, res, next) => {
+  if (!['GET', 'POST'].includes(req.method)) return next();
+  const p = String(req.path || '').replace(/\/+$/, '').toLowerCase();
+  if (/^\/api\/(?:prices|markets|alerts|ticker|depth|klines|exchangeinfo|binance|orders|wallet|admin|portfolio|apx|futures-v2|futures-market|futures-symbols)(?:\/|$)/.test(p))
+    noteFeedVisitor();
+  next();
+});
+
 // ---- Public price endpoints (served from OUR cache) ----
 app.get('/api/prices', (req, res) => {
   res.json({ source: 'apex-server-cache', updatedAt: Date.now(), data: prices.getAll() });
@@ -2211,18 +2387,19 @@ app.get('/api/client-config', (req, res) => {
   });
 });
 
-app.get('/api/markets', (req, res) => {
+app.get('/api/markets', async (req, res) => {
   // ?symbols=BTCUSDT,ETHUSDT → أسعار العملات الظاهرة على الشاشة فقط (رد صغير جداً)
   const symsRaw = String(req.query.symbols || '').trim();
   if (symsRaw) {
-    const list = symsRaw.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean).slice(0, 150);
+    const list = [...new Set(symsRaw.split(',').map((x) => x.trim().toUpperCase()))].filter((x) => /^[A-Z0-9]{4,20}$/.test(x)).slice(0, Math.min(WATCH_LIMIT, 150));
     markets.touch(list);
-    res.setHeader('Cache-Control', 'private, max-age=2');
+    try { await markets.refreshSymbols(list); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
+    res.setHeader('Cache-Control', 'private, max-age=0');
     return res.json(markets.getMany(list));
   }
   const q = String(req.query.q || '').trim().toUpperCase();
   let list = markets.getAll();
-  if (q) list = list.filter((t) => t.s.indexOf(q) >= 0);
+  if (q) list = list.filter((t) => t.s.indexOf(q) >= 0).slice(0,200);
   else {
     const lim = Math.min(3000, Math.max(1, Number(req.query.limit) || MARKET_LIST_LIMIT));
     if (list.length > lim) list = list.slice(0, lim);
@@ -2235,36 +2412,43 @@ app.get('/api/markets', (req, res) => {
 // All served from OUR server via a TTL + request-coalescing cache, so the
 // trading page never talks to Binance directly.
 const bproxy = new BinanceProxy();
+futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,marketProxy:bproxy,readOnly:PERSIST_RO,
+ referenceMarket:process.env.FUTURES_REFERENCE_MARKET||'platform',
+ platformQuote:async sym=>{
+  if(!/^[A-Z0-9]{2,16}USDT$/.test(sym))throw Error('unsupported_symbol');
+  noteFeedVisitor();
+  const read=()=>{const m=markets.get(sym),mt=Number(markets.freshAt.get(sym)||0);if(m&&mt&&Date.now()-mt<=1500){const v=Number(m.c??m.lastPrice??m.price);if(v>0&&Number.isFinite(v))return {price:v.toFixed(8),at:mt,source:'platform_reference',ticker:{priceChangePercent:m.P??m.priceChangePercent,highPrice:m.h??m.highPrice,lowPrice:m.l??m.lowPrice,quoteVolume:m.q??m.quoteVolume}};}
+   const p=prices.get(sym),pt=Number(p?.updatedAt||0);if(p&&pt&&Date.now()-pt<=1500){const v=Number(p.price);if(v>0&&Number.isFinite(v))return {price:v.toFixed(8),at:pt,source:'platform_reference'};}return null;};
+  let q=read();if(q)return q;
+  if(markets.get(sym)){markets.touch([sym]);await markets.refreshSymbols([sym]);}
+  else if(SYMBOLS.includes(sym))await prices.refresh();
+  else throw Error('unsupported_symbol');
+  q=read();if(!q)throw Error('market_unavailable');return q;
+ },
+ initialBalances:id=>futuresWallets[id]||{},
+ waitLegacy:async()=>{await _walletBootReady;while(_walletLedgerWrites.size)await Promise.allSettled([..._walletLedgerWrites]);},
+ spotAvailable:id=>availableBalance(id,'USDT'),
+ onCache:(id,snapshot)=>{futuresWallets[id]={USDT:snapshot.walletBalance};},
+ onInvalidate:()=>{try{walletSummaryCache.clear();}catch(_){}},
+});
+// Every platform spot mutator fails closed while an atomic spot/futures commit is active.
+for(const method of ['applyDeltas','debitBalance','setBalances','addDeposit']){
+ const original=store[method]?.bind(store);if(original)store[method]=function(...args){if(futuresService.locked&&!futuresService.mirroring)return null;return original(...args);};
+}
+// Failed database reconciliation must not be silently bypassed by other wallet writes.
+app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method)&&futuresService.locked&&req.path!=='/assistant/chat'&&!req.path.startsWith('/futures-v2/'))return res.status(409).json({error:'wallet_operation_in_progress'});next();});
+
+// Read-only assistant; existing authentication and financial safeguards stay unchanged.
+app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser,getApxBars:(interval,limit)=>apx.klines(interval,limit)}));
 
 // ---- محرّك APX المركزي: السيرفر وحده يحرّك السعر/الشموع → كل الحسابات تشوف نفس الحركة ----
-// ---- شموع عميقة: نتصفّح Binance إلى الخلف كي يعرض الشارت تاريخاً ممتداً
-// رجوعاً نحو بداية إدراج العملة ("من أول ما انخلقت"). محدودة بـ MAX_DEEP شمعة
-// ومخزّنة لمدّة قصيرة حتى لا نرهق المصدر. تنطبق على كل العملات بنفس الطريقة. ----
-const MAX_DEEP = 5000;
-const _deepCache = new Map(); // key -> { at, data }
-async function deepKlines(symbol, interval, want) {
-  want = Math.min(MAX_DEEP, Math.max(1, want | 0));
-  const key = symbol + '|' + interval + '|' + want;
-  const hit = _deepCache.get(key);
-  if (hit && (Date.now() - hit.at) < 10 * 60 * 1000) return hit.data;
-  const out = [];
-  const seen = new Set();
-  let endTime = null;
-  for (let guard = 0; guard < 12 && out.length < want; guard++) {
-    const params = { symbol, interval, limit: 1000 };
-    if (endTime != null) params.endTime = endTime;
-    let page;
-    try { page = await bproxy.get('/api/v3/klines', params, 60000); }
-    catch (e) { if (out.length) break; throw e; }
-    if (!Array.isArray(page) || !page.length) break;
-    for (const b of page) { const ot = b[0]; if (seen.has(ot)) continue; seen.add(ot); out.push(b); }
-    if (page.length < 1000) break;      // وصلنا لأول شمعة مُدرجة
-    endTime = page[0][0] - 1;            // الصفحة التالية تنتهي قبل أقدم ما لدينا
-  }
-  out.sort((a, b) => a[0] - b[0]);
-  const data = out.slice(-want);
-  _deepCache.set(key, { at: Date.now(), data });
-  return data;
+// ---- Deep public OHLCV history ----
+// Pages upstream bars in 1000-row batches, validates and de-duplicates them,
+// and rejects mixed providers. MAX_KLINES defaults to 5000 (client asks for that).
+const MAX_DEEP = Math.max(1000, Math.min(20000, Number(process.env.MAX_KLINES) || 5000));
+const _history = createHistoryLoader(bproxy, { maxBars: 20000, ttlMs: 10 * 60 * 1000 });
+async function deepKlines(symbol, interval, want, endTime) {
+  return _history(symbol, interval, Math.min(MAX_DEEP, Math.max(1, want | 0)), endTime);
 }
 
 let _apxBtcLast = null, _apxBtcStep = 0;
@@ -2273,7 +2457,7 @@ async function _apxSampleBtc() {
     // نقرأ BTC من كاش الأسعار الموجود أصلاً (صفر طلبات خارجية جديدة).
     const e = prices.get('BTCUSDT');
     const p = parseFloat(e && (e.price != null ? e.price : e.c));
-    if (p > 0) {
+    if (p > 0 && e?.updatedAt && Date.now()-Number(e.updatedAt)<=30000) {
       if (_apxBtcLast != null && _apxBtcLast > 0) {
         let d = p / _apxBtcLast - 1;
         if (d > 0.01) d = 0.01; if (d < -0.01) d = -0.01;
@@ -2286,23 +2470,29 @@ async function _apxSampleBtc() {
 _apxSampleBtc();
 setInterval(_apxSampleBtc, 5000).unref();
 // خطوة كل 3 ثوانٍ: نمرّر سعر BTC اللحظي → APX يتبع BTC تراكمياً بلا توقف (حركة هادئة مثل BTC)
-setInterval(() => {
+setInterval(async () => {
   try {
-    if (_apxBtcLast != null && _apxBtcLast > 0) apx.tick({ price: _apxBtcLast });
-    else apx.tick((Math.random() - 0.5) * 0.0006);
-  } catch (e) { /* ignore */ }
-}, 3000).unref();
+    const btc=prices.get('BTCUSDT');
+    if (_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {const btcPrice=Number(btc.price??btc.c);if(btcPrice>0){apx.tick({price:btcPrice});await persistApxSnapshot();}}
+  } catch (e) { console.error('[APX] market persistence failed:',e.message); }
+}, 1000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
 const _APX_IVS = ['1m', '5m', '15m', '1h', '4h'];
+let _apxWarmBusy = false;
 async function _apxWarmBtcKl() {
+  if (!visitorFeedsActive() || _apxWarmBusy) return;
+  _apxWarmBusy = true;
+  try {
   for (const iv of _APX_IVS) {
+    if (!visitorFeedsActive()) break;
     try {
-      const a = await deepKlines('BTCUSDT', iv, 1200);
+      const a = await deepKlines('BTCUSDT', iv, MAX_DEEP);
       if (Array.isArray(a) && a.length) _apxBtcKl[iv] = a;
     } catch (e) { /* تجاهل — يُستخدم بديل تركيبي */ }
   }
+  } finally { _apxWarmBusy = false; }
 }
-_apxWarmBtcKl();
+// No eager external warm-up on process boot.
 setInterval(_apxWarmBtcKl, 20 * 60 * 1000).unref();
 const VALID_SYMBOL = /^[A-Z0-9]{4,20}$/;
 const VALID_INTERVAL = new Set([
@@ -2315,9 +2505,12 @@ const VALID_INTERVAL = new Set([
 app.get('/api/ticker', async (req, res) => {
   const symbol = String(req.query.symbol || '').toUpperCase();
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
-  const c = markets.get ? markets.get(symbol) : null;
+  let c = markets.get ? markets.get(symbol) : null;
   if (c) {
-    res.setHeader('Cache-Control', 'private, max-age=3');
+    markets.touch([symbol]);
+    try { await markets.refreshSymbols([symbol]); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
+    c = markets.get(symbol);
+    res.setHeader('Cache-Control', 'private, max-age=0');
     return res.json({ symbol: c.s, lastPrice: c.c, priceChangePercent: c.P, quoteVolume: c.q, highPrice: c.h, lowPrice: c.l });
   }
   try {
@@ -2347,23 +2540,36 @@ app.get('/api/klines', async (req, res) => {
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
   const interval = String(req.query.interval || '1m');
   if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
-  let limit = Number(req.query.limit) || 300;
-  limit = Math.min(MAX_DEEP, Math.max(1, limit));
+  let limit = Number(req.query.limit) || 1000;
+  limit = Math.min(MAX_DEEP, Math.max(1, Math.floor(limit)));
+  const endTime = req.query.endTime == null ? undefined : Number(req.query.endTime);
+  if (endTime != null && (!Number.isSafeInteger(endTime) || endTime < 0)) return res.status(400).json({ error: 'bad_end_time' });
   try {
-    if (limit > 1000) { return res.json(await deepKlines(symbol, interval, limit)); }
+    if (limit > 1000) { return res.json(await deepKlines(symbol, interval, limit, endTime)); }
     const ttl = limit <= 2 ? 1500 : 4000;
-    res.json(await bproxy.get('/api/v3/klines', { symbol, interval, limit }, ttl));
+    const params={symbol,interval,limit};if(endTime!=null)params.endTime=endTime;
+    res.json(await bproxy.get('/api/v3/klines', params, ttl));
   } catch (e) {
     res.status(502).json({ error: 'upstream_unavailable' });
   }
 });
 
+// Canonical futures chart route is installed by lib/futures-router.js.
+
 // Symbol metadata (tick size / lot size). Rarely changes -> long TTL.
+const binanceCoinInfo = createBinanceCoinInfo();
+app.get('/api/coininfo', async (req,res) => {
+  const symbol=String(req.query.symbol||'').toUpperCase();
+  if(!VALID_SYMBOL.test(symbol))return res.status(400).json({error:'bad_symbol'});
+  try{const info=await binanceCoinInfo(symbol);res.setHeader('Cache-Control','private, max-age=30');return res.json(info);}
+  catch(e){return res.status(e.message==='unsupported_symbol'?404:502).json({error:e.message==='unsupported_symbol'?'unsupported_symbol':'binance_metadata_unavailable'});}
+});
+
 app.get('/api/exchangeInfo', async (req, res) => {
   const symbol = String(req.query.symbol || '').toUpperCase();
-  if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
+  if (symbol && !VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
   try {
-    res.json(await bproxy.get('/api/v3/exchangeInfo', { symbol }, 3600000));
+    res.json(await bproxy.get('/api/v3/exchangeInfo', symbol ? { symbol } : {}, 3600000));
   } catch (e) {
     res.status(502).json({ error: 'upstream_unavailable' });
   }
@@ -2378,11 +2584,14 @@ app.get('/api/health', (req, res) => {
   let last = 0; for (const e of prices.getAll()) if (e && e.updatedAt > last) last = e.updatedAt;
   const priceAgeMs = last ? now - last : null;
   const marketAgeMs = markets.updatedAt ? now - markets.updatedAt : null;
-  const ok = priceAgeMs != null && priceAgeMs < 60000;
+  const idle = !visitorFeedsActive();
+  const ok = idle || (priceAgeMs != null && priceAgeMs < 60000);
   res.status(ok ? 200 : 503).json({
     ok,
     source: getActiveSource(),
     symbols: SYMBOLS,
+    visitorFeeds: idle ? 'idle' : 'active',
+    feedIdleMs: FEED_IDLE_MS,
     cachedPrices: prices.getAll().length,
     cachedMarkets: markets.getAll().length,
     priceAgeMs,
@@ -2403,7 +2612,7 @@ app.get('/api/wallet/:userId', requireUser, (req, res, next) => {
   // 'me' / 'futures') and return an always-zero demo portfolio -- which is
   // exactly why the futures balance flashed after a transfer then reset to
   // zero (the money was safe on the server, but this route shadowed the read).
-  if (req.params.userId === 'me' || req.params.userId === 'futures') return next();
+  if (['me', 'futures', 'summary', 'transactions', 'activity', 'ledger'].includes(String(req.params.userId).toLowerCase())) return next();
   // SESSION ISOLATION (server-side): never trust a client-supplied userId. A
   // logged-in caller may only read THEIR OWN demo portfolio, derived from the
   // verified session token — so one account can never probe another's data.
@@ -2475,7 +2684,7 @@ async function requireUser(req, res, next) {
     // Grandfather: if no sid is stored yet for this user (fresh deploy /
     // legacy token), allow — the next login will set the active sid.
     const activeSid = getActiveSid(uid);
-    if (activeSid && tok.sid !== activeSid) {
+    if (!activeSid || !tok.sid || tok.sid !== activeSid) {
       return res.status(401).json({ error: 'session_revoked' });
     }
     const dbu = await dbGetUserById(uid);
@@ -2559,7 +2768,7 @@ async function softUser(req, res, next) {
   try {
     const tok = verifyUserToken(bearer(req));
     if (!tok) return next();
-    if (tok.id && getActiveSid(tok.id) && tok.sid !== getActiveSid(tok.id)) return next();
+    if (!tok.sid || !getActiveSid(tok.id) || tok.sid !== getActiveSid(tok.id)) return next();
     const dbu = await dbGetUserById(tok.id);
     if (!dbu || dbu.status === 'banned') return next();
     req.user = {
@@ -2744,7 +2953,7 @@ app.get('/api/auth/oauth/google/callback', async (req, res) => {
   } catch (e) { console.error('[oauth/google]', e.message); res.redirect(302, 'login.html?oauth_error=failed'); }
 });
 // Apple: callback POST (response_mode=form_post)
-app.post('/api/auth/oauth/apple/callback', express.urlencoded({ extended: false }), async (req, res) => {
+app.post('/api/auth/oauth/apple/callback', express.urlencoded({ extended: false, limit: '10kb', inflate: false }), async (req, res) => {
   try {
     const b = req.body || {};
     const st = OAUTH_PKCE.get(String(b.state || ''));
@@ -2792,7 +3001,7 @@ app.post('/api/auth/login', strictLimiter, async (req, res) => {
     // 4. خطوة OTP لتسجيل الدخول (تحقق ثنائي):
     //    بعد نجاح كلمة المرور نُرسِل رمزاً للبريد ولا نُصدِر التوكن
     //    إلا بعد التحقق من الرمز (/api/auth/login/verify-otp).
-    //    يُعطّل بضبط LOGIN_OTP=false.
+    //    رمز البريد إلزامي؛ لا يُسمح بتعطيله في هذا الإصدار.
     if (String(process.env.LOGIN_OTP || 'true') !== 'false') {
       // 4-أ. جهاز موثوق؟ إن أرسل العميل trustToken + deviceId صالحين
       //      لهذا المستخدم → نتجاوز OTP ونُصدِر التوكن مباشرة.
@@ -2803,17 +3012,19 @@ app.post('/api/auth/login', strictLimiter, async (req, res) => {
       if (!force2fa && deviceId && trustToken && DEVICE_ID_RE.test(deviceId) && verifyDeviceToken(trustToken, user.id, deviceId)) {
         try { await pool.query('UPDATE users SET last_seen = ? WHERE id = ?', [Date.now(), user.id]); } catch (e) {}
         const token = signUserToken(user.id);
-        return setSessionCookie(res, token); res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), trusted: true });
+        setSessionCookie(res, token); return res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), trusted: true });
       }
 
       const emailNorm = String(user.email || '').trim().toLowerCase();
       // مقفول بعد 3 رموز فاشلة؟ → 24 ساعة انتظار
       const _lk = await loginGuard.lockedFor(emailNorm);
       if (_lk > 0) return res.status(429).json({ error: 'locked_24h', retryAfterSec: _lk });
-      const { code, expiresInSec } = await loginOtps.issue(emailNorm, { uid: user.id });
-      await loginGuard.beginCode(emailNorm);
-      try { await sendOtp({ to: user.email, code, purpose: 'login' }); } catch (e) {}
-      const devMode = !isMailerConfigured() || process.env.OTP_DEBUG === 'true';
+      const issued = await loginOtps.issue(emailNorm, { uid: user.id });
+      if (issued.locked) return res.status(429).json({ error: 'locked_24h', retryAfterSec: issued.retryAfterSec });
+      const { code, expiresInSec } = issued;
+      const devMode = isLocalOtpDevelopment(req);
+      res.setHeader('Cache-Control', 'no-store');
+      if (!devMode) { try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(emailNorm); return res.status(503).json({ error: 'mail_unavailable' }); } }
       return res.json({ ok: true, otpRequired: true, email: user.email || '',
         expiresInSec, devCode: devMode ? code : undefined });
     }
@@ -2823,6 +3034,7 @@ app.post('/api/auth/login', strictLimiter, async (req, res) => {
     const token = signUserToken(user.id);
     setSessionCookie(res, token); res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user) });
   } catch (err) {
+    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
     console.error('Login Error:', err);
     res.status(500).json({ error: 'Login failed' });
   }
@@ -2847,7 +3059,7 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
         return res.status(400).json({ error: 'otp_expired', triesLeft: 3, needNewCode: true });
       }
       // رمز خاطئ → نحسبها على الحساب
-      const g = await loginGuard.fail(email);
+      const g = vr; // OTP consumption and account counters commit together.
       if (g.locked) {
         return res.status(429).json({ error: 'locked_24h', retryAfterSec: g.retryAfterSec, triesLeft: 0 });
       }
@@ -2858,10 +3070,10 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
         needNewCode: !!g.needNewCode
       });
     }
-    await loginGuard.success(email);
+    // Account counters were reset atomically with OTP consumption.
 
     const user = await dbGetUserByEmail(email);
-    if (!user) return res.status(401).json({ error: 'invalid_credentials' });
+    if (!user || String(vr.meta.uid) !== String(user.id)) return res.status(401).json({ error: 'invalid_credentials' });
     await maybeExpireTempBan(user);
     if (user.status === 'banned') return res.status(403).json({ error: 'banned' });
 
@@ -2879,6 +3091,7 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
     }
     res.json(resp);
   } catch (err) {
+    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
     console.error('Login OTP verify error:', err);
     res.status(500).json({ error: 'otp_verify_failed' });
   }
@@ -2888,8 +3101,8 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {
   try {
     const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
-    if (tok && tok.id) {
-      try { activeSessions[String(tok.id)] = ''; saveSessions(); } catch (e) {}
+    if (tok && tok.id && tok.sid && tok.sid === getActiveSid(tok.id)) {
+      try { setActiveSid(tok.id, b64url(randomBytes(24))); } catch (e) {}
     }
   } catch (e) {}
   clearSessionCookie(res);
@@ -2903,58 +3116,33 @@ app.post('/api/auth/login/resend-otp', strictLimiter, async (req, res) => {
     if (!email) return res.status(400).json({ error: 'invalid_credentials' });
     // لا نكشف هل البريد مسجّل أم لا (حماية من التعداد): نردّ ok دائماً
     const user = await dbGetUserByEmail(email);
-    const devMode = !isMailerConfigured() || process.env.OTP_DEBUG === 'true';
+    const devMode = isLocalOtpDevelopment(req);
+    res.setHeader('Cache-Control', 'no-store');
     if (user) await maybeExpireTempBan(user);
     if (!user || user.status === 'banned') {
       return res.json({ ok: true, sent: true });
     }
+    // Re-sending must not turn a password+OTP login into email-only login.
+    const password = (req.body || {}).password;
+    if (typeof password !== 'string' || !verifyPassword(password, user.password).ok)
+      return res.status(401).json({ error: 'password_required', message: 'أعد تسجيل الدخول بكلمة المرور لإرسال رمز جديد.' });
     const _lk = await loginGuard.lockedFor(email);
     if (_lk > 0) return res.status(429).json({ error: 'locked_24h', retryAfterSec: _lk });
-    const { code, expiresInSec } = await loginOtps.issue(email, { uid: user.id });
-    await loginGuard.beginCode(email);
-    try { await sendOtp({ to: user.email, code, purpose: 'login' }); } catch (e) {}
+    const issued = await loginOtps.issue(email, { uid: user.id });
+    if (issued.locked) return res.status(429).json({ error: 'locked_24h', retryAfterSec: issued.retryAfterSec });
+    const { code, expiresInSec } = issued;
+    if (!devMode) { try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(email); return res.status(503).json({ error: 'mail_unavailable' }); } }
     res.json({ ok: true, sent: true, expiresInSec, devCode: devMode ? code : undefined });
   } catch (err) {
+    if ((err.code || '') === 'OTP_STORAGE_UNAVAILABLE') return res.status(503).json({ error: 'otp_storage_unavailable' });
     console.error('Login OTP resend error:', err);
     res.status(500).json({ error: 'otp_resend_failed' });
   }
 });
 
-// ---- تسجيل البصمة/الوجه (Biometric enroll) ----
-// يُستدعى بعد أن ينجح المستخدم في تسجيل بصمته/وجهه محلياً (WebAuthn)
-// وهو مسجّل دخول بالفعل (requireUser). نُصدر bioToken موقّعاً مرتبطاً
-// بمعرّفه يخزّنه العميل محلياً لاستخدامه في الدخول السريع لاحقاً.
-app.post('/api/auth/biometric/enroll', strictLimiter, requireUser, async (req, res) => {
-  try {
-    const bioToken = signBioToken(req.user.id);
-    res.json({ ok: true, bioToken, email: req.user.email || '', ttlDays: Math.round(BIO_TTL_MS / 86400000) });
-  } catch (err) {
-    console.error('Biometric enroll error:', err);
-    res.status(500).json({ error: 'bio_enroll_failed' });
-  }
-});
-
-// ---- الدخول السريع بالبصمة/الوجه (Biometric login) ----
-// بعد نجاح التحقّق الحيوي محلياً على الجهاز، يُرسل العميل bioToken.
-// نتحقّق من توقيعه ثم نُصدر جلسة (نفس شكل رد الدخول). المحظور ممنوع.
-app.post('/api/auth/biometric/login', strictLimiter, async (req, res) => {
-  try {
-    const bioToken = String((req.body || {}).bioToken || '');
-    const v = verifyBioToken(bioToken);
-    if (!v) return res.status(401).json({ error: 'bio_invalid' });
-    const user = await dbGetUserById(v.id);
-    if (!user) return res.status(401).json({ error: 'bio_invalid' });
-    await maybeExpireTempBan(user);
-    await maybeExpireFrozen(user);
-    if (user.status === 'banned') return res.status(403).json({ error: 'banned' });
-    try { await pool.query('UPDATE users SET last_seen = ? WHERE id = ?', [Date.now(), user.id]); } catch (e) {}
-    const token = signUserToken(user.id);
-    setSessionCookie(res, token); res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), biometric: true });
-  } catch (err) {
-    console.error('Biometric login error:', err);
-    res.status(500).json({ error: 'bio_login_failed' });
-  }
-});
+// ---- Device passkeys: real WebAuthn registration and assertion verification ----
+installPasskeyRoutes(app, { pool, strictLimiter, requireUser, dbGetUserById,
+  maybeExpireTempBan, maybeExpireFrozen, signUserToken, setSessionCookie, dbPublicUser });
 
 // ---- Who am I: return the CURRENT identity + approval status from the DB ----
 // The client polls this to render the KYC badge. Without this route the front
@@ -3055,8 +3243,8 @@ app.post('/api/auth/change-email', strictLimiter, requireUser, async (req, res) 
 
     // 3) أصدِر رمزاً مرتبطاً بالمستخدم والبريد الجديد، وأرسِله للبريد الجديد
     const { code, expiresInSec } = emailChangeOtps.issue(req.user.id, { newEmail });
-    try { await sendEmailChangeOtp({ to: newEmail, code }); } catch (e) {}
-    const devMode = !isMailerConfigured() || process.env.OTP_DEBUG === 'true';
+    try { const sent = await sendEmailChangeOtp({ to: newEmail, code }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { emailChangeOtps.clear(req.user.id); return res.status(503).json({ error: 'mail_unavailable' }); }
+    const devMode = false; // Never return an OTP to an unauthenticated/browser client.
     res.json({ ok: true, otpRequired: true, newEmail, expiresInSec,
       devCode: devMode ? code : undefined });
   } catch (err) {
@@ -3168,6 +3356,7 @@ app.post('/api/account/delete', strictLimiter, requireUser, async (req, res) => 
 // the account as recently active so the admin "online" flag stays accurate
 // while the user is simply browsing. It returns the authoritative balances so
 // the client can mirror them.
+app.get('/api/wallet/presence',strictLimiter,requireUser,(req,res)=>{res.setHeader('Cache-Control','no-store');res.json({ok:true});});
 app.post('/api/wallet/sync', requireUser, (req, res) => {
   store.touchSeen(req.user.id);
   res.json({ ok: true, balances: req.user.balances || {} });
@@ -3246,6 +3435,10 @@ function referringPage(req) {
 function guardBalanceRequest(req, rawDeltas, opts) {
   const o = opts || {};
   const label = o.label || 'wallet';
+  // A client cannot prove a fill or settlement by sending balance deltas.
+  // Only the server-side order/convert engines may mutate these balances.
+  return { ok: false, status: 409, error: 'server_settlement_required' };
+
   const res = { ok: false, status: 400, error: 'bad_request' };
 
   const { out, bad } = sanitizeDeltas(rawDeltas);
@@ -3510,7 +3703,7 @@ function availableBalance(userId, ccy, locked) {
 // finally moved; on cancel the lock simply disappears. Nothing is ever
 // created from nothing. type='tpsl' is a conditional SELL watched by the
 // matching loop and triggered by tp (take-profit) / sl (stop-loss).
-app.post('/api/orders', requireUser, (req, res) => {
+app.post('/api/orders', requireUser, async (req, res) => {
   const b = req.body || {};
   const sym = String(b.sym || '').toUpperCase();
   const base = String(b.base || '').toUpperCase();
@@ -3524,11 +3717,17 @@ app.post('/api/orders', requireUser, (req, res) => {
   if (!VALID_SYMBOL.test(sym)) return res.status(400).json({ error: 'bad_symbol' });
   if (!CCY_RE.test(base) || !CCY_RE.test(quote)) return res.status(400).json({ error: 'bad_currency' });
   if (sym !== base + quote) return res.status(400).json({ error: 'symbol_mismatch' });
+  if(sym!=='APXUSDT'){
+    try{const meta=await bproxy.get('/api/v3/exchangeInfo',{symbol:sym},3600000);const pair=(meta.symbols||[]).find(x=>x.symbol===sym);
+      if(!pair||pair.status!=='TRADING'||pair.isSpotTradingAllowed===false||pair.baseAsset!==base||pair.quoteAsset!==quote)return res.status(400).json({error:'unsupported_pair'});
+    }catch(_){return res.status(503).json({error:'pair_validation_unavailable'});}
+  }
   if (!(qty > 0) || !isFinite(qty)) return res.status(400).json({ error: 'bad_qty' });
   if (type === 'tpsl') {
     side = 'sell'; // TP/SL always protects a held base position by selling
     if (!((tp > 0) || (sl > 0))) return res.status(400).json({ error: 'bad_trigger' });
-    const refPx = priceOf(sym) || 0;
+    try { await requireFreshMarketSymbols([sym]); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
+    const refPx = freshPriceOf(sym) || 0;
     if (refPx > 0 && refPx * qty > 1e12) return res.status(400).json({ error: 'too_large' });
   } else {
     if (!(price > 0) || !isFinite(price)) return res.status(400).json({ error: 'bad_price' });
@@ -3593,9 +3792,14 @@ app.post('/api/orders/:id/cancel', requireUser, (req, res) => {
 //     which REJECTS any balance going below zero (money can't be created).
 // The client sends only { sym, base, quote, side, qty }; it does NOT get to
 // pick the price or the fee. Returns the executed fill + authoritative balances.
-app.post('/api/orders/market', requireUser, (req, res) => {
+app.post('/api/orders/market', requireUser, async (req, res) => {
   const b = req.body || {};
   const sym = String(b.sym || '').toUpperCase();
+  if(sym==='APXUSDT'){
+    if(String(b.base||'').toUpperCase()!=='APX'||String(b.quote||'USDT').toUpperCase()!=='USDT')return res.status(400).json({ok:false,error:'symbol_mismatch'});
+    try{return res.json(await apxSettlement.execute(req.user,{side:b.side,qty:b.qty,requestKey:b.requestKey}));}
+    catch(e){return walletFinancialError(res,e);}
+  }
   const base = String(b.base || '').toUpperCase();
   const quote = String(b.quote || 'USDT').toUpperCase();
   const side = b.side === 'sell' ? 'sell' : 'buy';
@@ -3606,8 +3810,14 @@ app.post('/api/orders/market', requireUser, (req, res) => {
     logSecurity(req, { kind: 'symbol_mismatch', severity: 'warning', detail: 'طلب أمر سوق بزوج لا يطابق العملة الأساس/المقتبسة', meta: { sym, base, quote } });
     return res.status(400).json({ error: 'symbol_mismatch' });
   }
+  if(sym!=='APXUSDT'){
+    try{const meta=await bproxy.get('/api/v3/exchangeInfo',{symbol:sym},3600000);const pair=(meta.symbols||[]).find(x=>x.symbol===sym);
+      if(!pair||pair.status!=='TRADING'||pair.isSpotTradingAllowed===false||pair.baseAsset!==base||pair.quoteAsset!==quote)return res.status(400).json({error:'unsupported_pair'});
+    }catch(_){return res.status(503).json({error:'pair_validation_unavailable'});}
+  }
   if (!(qty > 0) || !isFinite(qty)) return res.status(400).json({ error: 'bad_qty' });
-  const px = priceOf(sym); // OUR price, not the client's
+  try { await requireFreshMarketSymbols([sym]); } catch (_) { return res.status(503).json({error:'price_unavailable'}); }
+  const px = freshPriceOf(sym); // OUR price, not the client's
   if (!(px > 0)) return res.status(503).json({ error: 'no_price' });
   const val = px * qty;
   if (val > 1e12) {
@@ -3654,11 +3864,15 @@ app.post('/api/orders/market', requireUser, (req, res) => {
 //  - funds were already HELD (reserved) at placement, so a fill only CREDITS
 //    the opposite leg; the held leg is consumed. Money can never be created
 //    because the hold itself went through store.applyDeltas.
-function matchOrders() {
+let matchingOrdersBusy=false;
+async function matchOrders() {
+  if(futuresService?.locked||matchingOrdersBusy)return;
+  matchingOrdersBusy=true;try{
+  markets.setRequiredSymbols(orders.filter(o=>o.status==='open').map(o=>o.sym));
   let changed = false;
   for (const o of orders) {
     if (o.status !== 'open') continue;
-    const px = priceOf(o.sym);
+    const px = freshPriceOf(o.sym);
     if (!(px > 0)) continue;
     let hit, execPx;
     if (o.type === 'tpsl') {
@@ -3671,6 +3885,13 @@ function matchOrders() {
       execPx = o.price; // limit price (client UX parity)
     }
     if (!hit) continue;
+    if(o.sym==='APXUSDT'){
+      const user=store.findUserById(o.userId);if(!user)continue;
+      try{const settled=await apxSettlement.execute(user,{side:o.side,qty:o.qty,requestKey:'apx-limit-'+createHash('sha256').update(o.id).digest('hex').slice(0,40),orderId:o.id},{limitPrice:o.type==='tpsl'?null:execPx});
+        o.status='filled';o.filledAt=Date.now();o.execPrice=settled.exec.price;changed=true;
+      }catch(e){if(['insufficient_balance','account_restricted','account_not_approved'].includes(e.message)){o.status='canceled';o.cancelReason=e.message;changed=true;}}
+      continue;
+    }
     const val = execPx * o.qty;
     const fee = val * SPOT_FEE_RATE; // fee computed server-side -> tamper-proof
     // Debit the real money now (the lock was virtual). Atomic + rejects
@@ -3735,18 +3956,148 @@ function matchOrders() {
     changed = true;
   }
   if (changed) saveOrders();
+  }finally{matchingOrdersBusy=false;}
 }
-setInterval(matchOrders, 2000);
+setInterval(()=>matchOrders().catch(e=>console.error('[spot-match]',e.message)), 2000);
+setInterval(() => {
+  markets.setRequiredSymbols(orders.filter(o => o.status === 'open').map(o => o.sym));
+  markets.refreshWatch().catch(e => console.warn('[order-price-feed]',e.message));
+}, 10000).unref();
+
+// Read-only canonical valuation: one snapshot for Home and Wallet.
+// No browser balances, URL user IDs or local futures positions are trusted.
+const walletReadModel=createWalletReadModel({seedPath:join(__dirname,'data','trading-catalog-seed.json'),proxy:bproxy});
+const walletSummaryInflight = new Map();
+const walletSummaryCache = new Map();
+function summaryBalances(raw) {
+  const out = {};
+  for (const [key, value] of Object.entries(raw || {})) {
+    const c = String(key).toUpperCase();
+    const n = Number(value);
+    if (/^[A-Z0-9]{1,20}$/.test(c) && Number.isFinite(n) && n !== 0) out[c] = n;
+  }
+  return out;
+}
+async function readWalletSummary(user,attempt=0) {
+  let nativeFutures,futuresReadError=null;
+  try{nativeFutures=await futuresService.state(user.id);}catch(e){futuresReadError=e.message;nativeFutures={walletBalance:null,cash:null,lockedMargin:null,reservedMargin:null,unrealizedPnl:null,equity:null,revision:null};}
+  // Spot remains readable; inability to read futures never permits a financial write.
+  const balances = summaryBalances(store.findUserById(user.id)?.balances||user.balances);
+  const futures = {USDT:nativeFutures.walletBalance};
+  // Settled APX and USDT share the canonical server wallet; never override with a legacy holding.
+  const apxPrice = Number(apx.config().price);
+  const signature = JSON.stringify([balances, futures, apxPrice,nativeFutures.revision,nativeFutures.equity]);
+  const key = String(user.id);
+  const cached = walletSummaryCache.get(key);
+  if (cached && cached.signature === signature && Date.now()-cached.at < 3000) return cached.data;
+  const flightKey = key + '|' + signature;
+  if (walletSummaryInflight.has(flightKey)) return walletSummaryInflight.get(flightKey);
+  const task = (async () => {
+    const coins = [...new Set(Object.keys(balances).concat(Object.keys(futures)))];
+    const symbols = coins.filter(c => c !== 'APX' && !STABLES.has(c) && ((balances[c] || 0) !== 0 || (futures[c] || 0) !== 0)).map(c => c+'USDT');
+    let refreshFailed = false;
+    try {
+      markets.touch(symbols);
+      if (typeof markets.refreshSymbols === 'function') await markets.refreshSymbols(symbols);
+      else refreshFailed = true;
+    } catch (_) { refreshFailed = true; }
+    let quotes = {}; const missing = [], staleSymbols = [];
+    for (const c of coins) {
+      let px = null, pct = 0;
+      if (STABLES.has(c)) px = 1;
+      else if (c === 'APX') px = apxPrice;
+      else {
+        const sym = c+'USDT';
+        px = priceOf(sym);
+        const ticker = markets.get(sym);
+        pct = Number(ticker && (ticker.P != null ? ticker.P : ticker.priceChangePercent)) || 0;
+        const at = markets.freshAt && markets.freshAt.get(sym);
+        if (!at || Date.now()-at > 30000) staleSymbols.push(sym);
+      }
+      if (!(Number.isFinite(px) && px > 0)) { px = null; missing.push(c); }
+      quotes[c] = {price:px,pct,source:STABLES.has(c)?'usd_stable_assumption':c==='APX'?'apx_internal':'platform_spot',status:staleSymbols.includes(c+'USDT')?'stale':px===null?'unavailable':'ok',asOf:STABLES.has(c)||c==='APX'?Date.now():Number(markets.freshAt?.get(c+'USDT'))||null};
+    }
+    quotes=await walletReadModel.resolve(coins,quotes);
+    missing.length=0;for(const c of coins)if(quotes[c].price===null&&Number(balances[c])!==0)missing.push(c);
+    const coinMetadata=Object.fromEntries(coins.map(c=>[c,{name:quotes[c].name,source:quotes[c].source}]));
+    // Quotes are awaited; reject a mixed account revision after an intervening transfer.
+    const currentBalances=summaryBalances(store.findUserById(user.id)?.balances||user.balances);
+    let currentNative=null;try{currentNative=await futuresService.state(user.id);}catch(_){}
+    if(JSON.stringify(currentBalances)!==JSON.stringify(balances)||(currentNative&&Number(currentNative.revision)!==Number(nativeFutures.revision))){
+      if(attempt>=2)throw Error('wallet_snapshot_changed');
+      return readWalletSummary(user,attempt+1);
+    }
+    function value(b) {
+      let n = 0;
+      for (const [c, amount] of Object.entries(b)) {
+        if (quotes[c].price === null) return null;
+        n += amount * quotes[c].price;
+      }
+      return Number.isFinite(n) ? n : null;
+    }
+    const spotUsd = value(balances), futuresUsd = nativeFutures.equity;
+    const futuresWalletUsd=nativeFutures.walletBalance;
+    const totalUsd = spotUsd === null || futuresUsd === null ? null : spotUsd + futuresUsd;
+    const pricedSpotUsd=Object.entries(balances).reduce((sum,[c,amount])=>sum+(quotes[c]?.price===null?0:amount*quotes[c].price),0);
+    const displayTotalUsd=totalUsd!==null?totalUsd:pricedSpotUsd+(Number.isFinite(futuresUsd)?futuresUsd:Number.isFinite(nativeFutures.walletBalance)?nativeFutures.walletBalance:0);
+    const displayBasis=totalUsd!==null?'marked_equity':'priced_assets_only';
+    const status = missing.length || nativeFutures.equity===null ? 'incomplete' : (refreshFailed || staleSymbols.length ? 'stale' : 'ok');
+    const data = { ok: true, version: 'wallet-summary-1', status, asOf: Date.now(),
+      balances, locked:lockedBalances(user.id), futures, futuresState:futuresReadError?null:nativeFutures, futuresStatus:futuresReadError?'unavailable':'ok', coinMetadata, pricedSpotUsd, prices: quotes, spotUsd, futuresUsd, totalUsd, displayTotalUsd, displayBasis, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
+      missingPrices: missing, staleSymbols,
+      scope: 'server_spot_plus_futures_balances_plus_apx',
+      localFuturesPositionsIncluded: false,
+      futuresSettlementEnabled: !futuresReadError, futuresReconciliationRequired: !!futuresReadError,
+      valuationBasis: 'server_spot_plus_database_futures_equity' };
+    walletSummaryCache.set(key, { at: Date.now(), signature, data });
+    // Bounded cache; no account data is ever shared across IDs.
+    if (walletSummaryCache.size > 500) walletSummaryCache.delete(walletSummaryCache.keys().next().value);
+    return data;
+  })().finally(() => walletSummaryInflight.delete(flightKey));
+  walletSummaryInflight.set(flightKey, task);
+  return task;
+}
+app.get('/api/wallet/summary', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try { res.json(await readWalletSummary(req.user)); }
+  catch (e) { console.error('[wallet/summary]', e.message); res.status(503).json({error:'wallet_summary_unavailable'}); }
+});
+
+// Read-only evidence for the authenticated account. No legacy position is trusted.
+app.get('/api/futures/reconciliation', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const [[row]] = await pool.query(
+      'SELECT positions, pending, history, updated_at FROM futures_state WHERE user_id = ?', [req.user.id]);
+    const parse = value => {
+      if (value == null || value === '') return [];
+      const result = typeof value === 'string' ? JSON.parse(value) : value;
+      if (!Array.isArray(result)) throw new Error('invalid_legacy_state');
+      return result;
+    };
+    res.json({ok:true,settlementEnabled:false,reconciliationRequired:true,
+      accountId:String(req.user.id),asOf:Date.now(),
+      recordedFuturesBalances:summaryBalances(futuresBalances(req.user.id)),
+      legacyState:{trusted:false,positions:row?parse(row.positions):[],pending:row?parse(row.pending):[],
+        history:row?parse(row.history):[],updatedAt:row?Number(row.updated_at)||0:null},
+      transactions:(store.getTransactions(req.user.id)||[]).filter(x=>!isAdministrativeRecord(x)),
+      warning:'Browser-authored positions are evidence only. Do not credit profits or re-debit margin from this response.'});
+  } catch(e) {
+    console.error('[futures-reconciliation]',e.message);
+    res.status(503).json({ok:false,error:'reconciliation_evidence_unavailable'});
+  }
+});
 
 // ---- Wallet: my deposit address + incoming-deposit ledger ----
 // The client credits its local wallet from any new deposits (idempotent by id)
 // then re-syncs, so balances stay consistent with the admin liquidity view.
 app.get('/api/wallet/me', requireUser, (req, res) => {
+  res.setHeader('Cache-Control','no-store');
   try { pnlTouch(req.user.id); } catch (e) {}
   res.json({
     ok: true,
     depositAddress: req.user.depositAddress || '',
-    deposits: store.getDeposits(req.user.id),
+    deposits: (store.getDeposits(req.user.id)||[]).filter(x=>!isAdministrativeRecord(x)),
     balances: req.user.balances || {},
     locked: lockedBalances(req.user.id),
   });
@@ -3792,6 +4143,32 @@ function pnlFlowsSince(uid, since) {
   } catch (e) {}
   return { inflow, outflow };
 }
+// ---- عنوان إيداع العملات (من إعدادات الخادم فقط) ----
+// لا يُولَّد أي عنوان داخل المتصفح إطلاقاً. العنوان يُقرأ من متغيّر بيئة
+// بالشكل DEPOSIT_ADDR_<COIN>_<NET> (مثال: DEPOSIT_ADDR_USDT_TRC20)؛ ولو ما كان
+// مضبوطاً نرجّع 503 «غير متاح» بدل عرض عنوان شكلُه حقيقي وليس له مفتاح.
+app.get('/api/deposit/address', requireUser, (req, res) => {
+  const coin = String(req.query.coin || '').toUpperCase().slice(0, 12);
+  const net = String(req.query.network || '').toUpperCase().slice(0, 16);
+  if (!/^[A-Z0-9]{2,12}$/.test(coin) || !/^[A-Z0-9]{2,16}$/.test(net)) return res.status(400).json({ error: 'bad_request' });
+  const key = 'DEPOSIT_ADDR_' + coin + '_' + net;
+  const addr = String(process.env[key] || '').trim();
+  if (!addr) return res.status(503).json({ error: 'deposit_unavailable', message: 'الإيداع عبر هذه الشبكة غير مفعّل حالياً. لا ترسل أي مبلغ إلى عنوان من خارج التطبيق.' });
+  if (!/^[A-Za-z0-9:_\-]{16,110}$/.test(addr)) return res.status(503).json({ error: 'deposit_config_invalid' });
+  const memo = String(process.env[key + '_MEMO'] || '').trim();
+  const minDep = Number(process.env[key + '_MIN']);
+  const conf = Number(process.env[key + '_CONF']);
+  const qr = String(process.env[key + '_QR'] || '').trim();
+  res.json({
+    ok: true,
+    address: addr,
+    memo: /^[A-Za-z0-9\-]{1,64}$/.test(memo) ? memo : undefined,
+    minDeposit: isFinite(minDep) && minDep > 0 ? minDep : undefined,
+    confirmations: isFinite(conf) && conf >= 0 ? Math.floor(conf) : undefined,
+    qr: /^https:\/\//i.test(qr) ? qr : undefined,
+  });
+});
+
 app.get('/api/pnl/today', requireUser, async (req, res) => {
   try {
     const uid = req.user.id;
@@ -3843,8 +4220,10 @@ app.get('/api/pnl/today', requireUser, async (req, res) => {
 });
 
 // ---- Futures wallet: read my futures balances ----
-app.get('/api/wallet/futures', requireUser, (req, res) => {
-  res.json({ ok: true, balances: futuresBalances(req.user.id) });
+app.get('/api/wallet/futures', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control','no-store');
+  try{const s=await futuresService.state(req.user.id);res.json({ok:true,balances:{USDT:s.cash},walletBalance:s.walletBalance,equity:s.equity,lockedMargin:s.lockedMargin,reservedMargin:s.reservedMargin,unrealizedPnl:s.unrealizedPnl,settlementEnabled:true,reconciliationRequired:false});}
+  catch(_){res.status(503).json({error:'futures_balance_unavailable'});}
 });
 
 // ---- Futures wallet: apply a signed delta (margin lock / PnL settle) ----
@@ -3877,7 +4256,8 @@ app.post('/api/wallet/futures/apply', requireUser, (req, res) => {
 app.get('/api/wallet/transactions', requireUser, (req, res) => {
   let rows = [];
   try { rows = store.getTransactions(req.user.id) || []; } catch (e) { rows = []; }
-  res.json({ ok: true, transactions: rows });
+  res.setHeader('Cache-Control','no-store');
+  res.json({ok:true,transactions:rows.filter(x=>!isAdministrativeRecord(x))});
 });
 
 // ============================================================
@@ -3897,10 +4277,10 @@ function convertUsdPrice(sym) {
   if (!s) return null;
   if (STABLES.has(s)) return 1;
   // كاش الأسواق يحمل الأزواج كاملة (BTCUSDT)، لذا نبحث عن <العملة>USDT أولاً
-  let p = priceOf(s + 'USDT');
-  if (!(isFinite(p) && p > 0)) p = priceOf(s);
+  let p = freshPriceOf(s + 'USDT');
+  if (!(isFinite(p) && p > 0)) p = freshPriceOf(s);
   if (!(isFinite(p) && p > 0)) {
-    const ref = priceOf('USDT' + s);   // زوج معكوس (نادر)
+    const ref = freshPriceOf('USDT' + s);   // زوج معكوس (نادر)
     if (isFinite(ref) && ref > 0) p = 1 / ref;
   }
   return (isFinite(p) && p > 0) ? p : null;
@@ -3908,68 +4288,203 @@ function convertUsdPrice(sym) {
 function convertFail(res, status, error) { return res.status(status).json({ ok: false, error }); }
 
 // سعر التحويل اللحظي (يستخدمه زر «تحويل» كتقدير مبدئي قبل التأكيد)
-app.get('/api/convert/quote', (req, res) => {
-  const from = String(req.query.from || '').toUpperCase();
-  const to = String(req.query.to || '').toUpperCase();
-  if (!CONVERT_SYM.test(from) || !CONVERT_SYM.test(to) || from === to) return convertFail(res, 400, 'bad_pair');
-  const pf = convertUsdPrice(from), pt = convertUsdPrice(to);
-  if (!pf || !pt) return convertFail(res, 503, 'price_unavailable');
-  const amount = Number(req.query.amount);
-  const amt = (isFinite(amount) && amount > 0) ? amount : 0;
-  const net = amt * (1 - CONVERT_FEE_PCT / 100);
-  return res.json({
-    ok: true, from, to, amount: amt,
-    receive: +(net * pf / pt).toFixed(8),
-    rate: +(pf / pt).toFixed(12),
-    priceFrom: pf, priceTo: pt,      // سعر كل عملة بالدولار (يستخدمه المتصفّح للعملات النادرة)
-    feePct: CONVERT_FEE_PCT,
-  });
+/* WALLET_FINANCIAL_CORE_START: fixed-point, transactional wallet operations */
+const WALLET_SCALE=100000000n;
+function walletUnits(value){
+ if(typeof value!=='string'&&typeof value!=='number')throw Error('invalid_amount');
+ let s=String(value);if(typeof value==='number'){if(!Number.isFinite(value)||value<0||value>1e12)throw Error('invalid_amount');s=value.toFixed(8);}
+ if(!/^\d{1,13}(\.\d{1,8})?$/.test(s))throw Error('invalid_amount');const [a,b='']=s.split('.');return BigInt(a)*WALLET_SCALE+BigInt(b.padEnd(8,'0'));
+}
+function walletDecimal(n){return `${n/WALLET_SCALE}.${(n%WALLET_SCALE).toString().padStart(8,'0')}`;}
+const walletNumber=n=>Number(walletDecimal(n));
+const walletFee=n=>(n+199n)/200n;
+const walletNetworks={BTC:['bitcoin'],ETH:['ethereum'],USDT:['ethereum','tron'],USDC:['ethereum','solana'],PEPE:['ethereum'],SHIB:['ethereum'],BNB:['bsc'],SOL:['solana'],TRX:['tron'],DOT:['polkadot'],ADA:['cardano'],DOGE:['dogecoin'],LTC:['litecoin']};
+class WalletFinancialService{
+ constructor({pool,store,quote,sendOtp,secret,queue,waitLegacy,onCommit,onFailure,now=()=>Date.now(),randomCode=()=>String(randomInt(0,1000000)).padStart(6,'0')}){Object.assign(this,{pool,store,quote,sendOtp,secret,queue,waitLegacy,onCommit,onFailure,now,randomCode});this.failed=false;}
+ async init(){
+  const tables=[
+   'CREATE TABLE IF NOT EXISTS apex_wallet_requests (user_id VARCHAR(64) NOT NULL,request_key VARCHAR(80) NOT NULL,request_hash CHAR(64) NOT NULL,kind VARCHAR(20) NOT NULL,status VARCHAR(24) NOT NULL,payload LONGTEXT NOT NULL,result LONGTEXT NULL,created_at BIGINT NOT NULL,updated_at BIGINT NOT NULL,PRIMARY KEY(user_id,request_key),INDEX wallet_requests_created(user_id,created_at)) ENGINE=InnoDB',
+   'CREATE TABLE IF NOT EXISTS apex_wallet_otps (user_id VARCHAR(64) NOT NULL,request_key VARCHAR(80) NOT NULL,code_hash CHAR(64) NOT NULL,expires_at BIGINT NOT NULL,attempts INT NOT NULL DEFAULT 0,sent_at BIGINT NOT NULL,PRIMARY KEY(user_id,request_key)) ENGINE=InnoDB',
+   'CREATE TABLE IF NOT EXISTS apex_wallet_fee_totals (currency VARCHAR(16) PRIMARY KEY,amount DECIMAL(30,8) NOT NULL DEFAULT 0,updated_at BIGINT NOT NULL) ENGINE=InnoDB',
+   'CREATE TABLE IF NOT EXISTS wx_ledger (id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id VARCHAR(64) NOT NULL,currency VARCHAR(16) NOT NULL,amount DECIMAL(30,10) NOT NULL,kind VARCHAR(32) NOT NULL,ref VARCHAR(191) NULL,note VARCHAR(255) NULL,created_at BIGINT NOT NULL,INDEX idx_user(user_id),INDEX idx_created(created_at)) ENGINE=InnoDB',
+   'CREATE TABLE IF NOT EXISTS wx_balances (user_id VARCHAR(64) NOT NULL,currency VARCHAR(16) NOT NULL,balance DECIMAL(30,10) NOT NULL DEFAULT 0,updated_at BIGINT NULL,PRIMARY KEY(user_id,currency)) ENGINE=InnoDB'
+  ];for(const sql of tables)await this.pool.query(sql);
+ }
+ checkKey(key){if(typeof key!=='string'||!/^[-a-zA-Z0-9]{20,80}$/.test(key))throw Error('idempotency_key_required');}
+ normalize(b,kind){
+  this.checkKey(b.requestKey);const coin=String(kind==='convert'?b.from:b.currency||'');if(!/^[A-Z0-9]{2,12}$/.test(coin)||['APX','__proto__'].includes(coin))throw Error('unsupported_currency');
+  const gross=walletUnits(b.amount);if(gross<=0n||gross>1000000000000n*WALLET_SCALE)throw Error('invalid_amount');const fee=walletFee(gross);if(fee>=gross)throw Error('amount_too_small');
+  const out={kind,currency:coin,amount:walletDecimal(gross),requestKey:b.requestKey};
+  if(kind==='convert'){const to=String(b.to||'');if(!/^[A-Z0-9]{2,12}$/.test(to)||to===coin||to==='APX')throw Error('bad_pair');out.to=to;}
+  else{out.address=String(b.address||'').trim();out.network=String(b.network||'');out.memo=String(b.memo||'').trim();if(out.address.length<6||out.address.length>120||out.memo.length>80||/[\x00-\x1f]/.test(out.address+out.memo))throw Error('bad_address');if(out.network!=='internal'&&!(walletNetworks[coin]||[]).includes(out.network))throw Error('unsupported_network');this.validateAddress(out);}
+  return out;
+ }
+ validateAddress(b){const a=b.address,n=b.network;let valid=false;
+  if(n==='internal')valid=/^APX[a-f0-9]{32}$/i.test(a);
+  else if(n==='ethereum'||n==='bsc')valid=/^0x[a-fA-F0-9]{40}$/.test(a);
+  else if(n==='tron')valid=/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(a);
+  else if(n==='bitcoin')valid=/^(bc1[ac-hj-np-z02-9]{25,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(a);
+  else if(n==='solana')valid=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a);
+  else if(n==='polkadot')valid=/^[1-9A-HJ-NP-Za-km-z]{47,48}$/.test(a);
+  else if(n==='cardano')valid=/^addr1[ac-hj-np-z02-9]{50,110}$/.test(a);
+  else if(n==='dogecoin')valid=/^D[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
+  else if(n==='litecoin')valid=/^(ltc1[ac-hj-np-z02-9]{25,87}|[LM3][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(a);
+  if(!valid)throw Error('bad_address');
+ }
+ hash(b){return createHash('sha256').update(JSON.stringify(b)).digest('hex');}
+ otpHash(id,key,code){return createHmac('sha256',this.secret).update(`${id}|${key}|${code}`).digest('hex');}
+ async get(id,key){this.checkKey(key);const [rows]=await this.pool.query('SELECT request_hash,kind,status,payload,result FROM apex_wallet_requests WHERE user_id=? AND request_key=?',[String(id),key]);if(!rows.length)return {ok:true,status:'not_found'};const r=rows[0];return {ok:true,requestKey:key,status:r.status,kind:r.kind,operation:JSON.parse(r.payload),...(r.result?{result:JSON.parse(r.result)}:{})};}
+ async history(id){const [rows]=await this.pool.query('SELECT request_key,kind,status,payload,result,created_at FROM apex_wallet_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 30',[String(id)]);return rows.map(r=>({requestKey:r.request_key,kind:r.kind,status:r.status,createdAt:r.created_at,operation:JSON.parse(r.payload),result:r.result?JSON.parse(r.result):null}));}
+ async preview(from,to,value){if(!/^[A-Z0-9]{2,12}$/.test(from)||! /^[A-Z0-9]{2,12}$/.test(to)||from===to||from==='APX'||to==='APX')throw Error('bad_pair');const gross=walletUnits(value),fee=walletFee(gross);if(gross<=fee)throw Error('amount_too_small');const {fromPrice,toPrice}=await this.quote(from,to),pf=walletUnits(fromPrice),pt=walletUnits(toPrice);if(pf<=0n||pt<=0n)throw Error('price_unavailable');const receive=(gross-fee)*pf/pt;if(receive<=0n)throw Error('amount_too_small');return {ok:true,from,to,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:from,feePct:0.5,netAmount:walletNumber(gross-fee),receive:walletNumber(receive),receiveDecimal:walletDecimal(receive),priceFrom:walletNumber(pf),priceTo:walletNumber(pt)};}
+ async prepareWithdrawal(user,b){const body=this.normalize(b,'withdraw'),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
+  if(this.failed)throw Error('wallet_reconciliation_required');let conn;try{
+   conn=await this.pool.getConnection();await conn.beginTransaction();
+   const [requests]=await conn.query('SELECT request_hash,status,result FROM apex_wallet_requests WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);if(requests.length&&requests[0].request_hash!==hash)throw Error('idempotency_conflict');if(requests[0]?.status==='committed'){await conn.rollback();return {ok:true,alreadyCompleted:true,result:JSON.parse(requests[0].result)};}
+   const [active]=await conn.query('SELECT sent_at FROM apex_wallet_otps WHERE user_id=? ORDER BY sent_at DESC LIMIT 1 FOR UPDATE',[id]);if(active.length&&this.now()-Number(active[0].sent_at)<60000)throw Error('otp_cooldown');
+   const source=this.store.findUserById(id);const gross=walletUnits(body.amount);if(!source||gross>walletUnits(Number(source.balances?.[body.currency]||0)))throw Error('insufficient_balance');
+   const code=this.randomCode();await conn.query('INSERT INTO apex_wallet_requests (user_id,request_key,request_hash,kind,status,payload,result,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE updated_at=VALUES(updated_at)',[id,body.requestKey,hash,'withdraw','prepared',JSON.stringify(body),null,this.now(),this.now()]);
+   await conn.query('DELETE FROM apex_wallet_otps WHERE user_id=?',[id]);await conn.query('INSERT INTO apex_wallet_otps (user_id,request_key,code_hash,expires_at,attempts,sent_at) VALUES (?,?,?,?,?,?)',[id,body.requestKey,this.otpHash(id,body.requestKey,code),this.now()+300000,0,this.now()]);await conn.commit();
+   try{const sent=await this.sendOtp({to:user.email,code,amount:walletNumber(gross),currency:body.currency});if(sent===false)throw Error('mail_unavailable');}catch(_){await this.pool.query('DELETE FROM apex_wallet_otps WHERE user_id=? AND request_key=?',[id,body.requestKey]);throw Error('mail_unavailable');}
+   return {ok:true,sent:true,requestKey:body.requestKey,expiresInSec:300,feePct:0.5,fee:walletNumber(walletFee(gross)),netAmount:walletNumber(gross-walletFee(gross))};
+  }catch(e){if(conn)try{await conn.rollback();}catch(_){}throw e;}finally{conn?.release();}
+ });}
+ async execute(user,b,kind,lockedFor){const body=this.normalize(b,kind),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
+  if(this.failed)throw Error('wallet_reconciliation_required');await this.waitLegacy();let conn,commitAttempted=false,committed=false;
+  try{conn=await this.pool.getConnection();await conn.beginTransaction();
+   const [requests]=await conn.query('SELECT request_hash,status,result FROM apex_wallet_requests WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);if(requests.length&&requests[0].request_hash!==hash)throw Error('idempotency_conflict');if(requests[0]?.status==='committed'){await conn.rollback();return {...JSON.parse(requests[0].result),replayed:true};}
+   const [identity]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[id]);if(!identity.length||identity[0].status==='banned'||Number(identity[0].frozen))throw Error('account_restricted');if(identity[0].status!=='approved')throw Error('account_not_approved');
+   if(kind==='withdraw'){
+    const [rows]=await conn.query('SELECT code_hash,expires_at,attempts FROM apex_wallet_otps WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);const o=rows[0];if(!o||this.now()>Number(o.expires_at))throw Error('otp_expired');if(Number(o.attempts)>=5)throw Error('otp_attempts_exceeded');
+    const otp=String(b.otp||'');const actual=this.otpHash(id,body.requestKey,otp);if(!/^\d{6}$/.test(otp)||!timingSafeEqual(Buffer.from(actual),Buffer.from(o.code_hash))){await conn.query('UPDATE apex_wallet_otps SET attempts=attempts+1 WHERE user_id=? AND request_key=?',[id,body.requestKey]);await conn.commit();throw Error('otp_invalid');}
+   }
+   // Shared platform snapshot is locked and committed with all financial rows.
+   const [snap]=await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE',['apex-data.json']);if(!snap.length)throw Error('wallet_snapshot_missing');
+   const data=JSON.parse(String(snap[0].v));const financial=x=>JSON.stringify((x.users||[]).map(u=>[String(u.id),u.balances||{},u.transactions||[]]));if(financial(data)!==financial(this.store.db))throw Error('wallet_reconciliation_required');const u=data.users.find(x=>String(x.id)===id);if(!u)throw Error('account_not_found');const sourceBalance=walletUnits(Number(u.balances?.[body.currency]||0));const gross=walletUnits(body.amount),fee=walletFee(gross),net=gross-fee;const locked=walletUnits(Number(lockedFor(id,body.currency)||0));if(sourceBalance<gross+locked)throw Error('insufficient_balance');
+   let receive=net,recipient=null,quote=null;
+   if(kind==='convert'){quote=await this.preview(body.currency,body.to,body.amount);receive=walletUnits(quote.receiveDecimal);}
+   else if(body.network==='internal'){recipient=data.users.find(x=>x.depositAddress===body.address);if(!recipient||String(recipient.id)===id)throw Error('invalid_recipient');const [ri]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[String(recipient.id)]);if(!ri.length||ri[0].status==='banned'||Number(ri[0].frozen))throw Error('recipient_restricted');}
+   const changes=new Map();const remember=(account,currency,before,after)=>changes.set(String(account.id)+'|'+currency,{account,currency,before,after});
+   u.balances={...(u.balances||{}),[body.currency]:walletNumber(sourceBalance-gross)};remember(u,body.currency,sourceBalance,sourceBalance-gross);
+   if(kind==='convert'){const old=walletUnits(Number(u.balances[body.to]||0));u.balances[body.to]=walletNumber(old+receive);remember(u,body.to,old,old+receive);}
+   else if(recipient){const old=walletUnits(Number(recipient.balances?.[body.currency]||0));recipient.balances={...(recipient.balances||{}),[body.currency]:walletNumber(old+net)};remember(recipient,body.currency,old,old+net);}
+   const at=this.now(),ref=body.requestKey,result={ok:true,requestKey:ref,kind,currency:body.currency,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:body.currency,feePct:0.5,netAmount:walletNumber(net),receive:walletNumber(receive),status:kind==='withdraw'&&!recipient?'pending_external':'completed',delivered:!!recipient,balances:u.balances,...(kind==='convert'?{from:body.currency,to:body.to}:{}),...(kind==='withdraw'?{network:body.network,address:body.address,memo:body.memo}:{})};
+   // Seed ledger discrepancy from the already-established platform balance, never from a richer source.
+   for(const change of changes.values()){
+    const uid=String(change.account.id),cur=change.currency;const [sums]=await conn.query('SELECT COALESCE(SUM(amount),0) AS balance FROM wx_ledger WHERE user_id=? AND currency=?',[uid,cur]);const existing=walletUnitsSigned(String(sums[0]?.balance||'0'));const adjustment=change.before-existing;if(adjustment!==0n)await this.writeLedger(conn,uid,cur,adjustment,'wallet_baseline',ref,'توحيد رصيد المحفظة الحالي',at);
+    await conn.query('INSERT INTO wx_balances (user_id,currency,balance,updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE balance=VALUES(balance),updated_at=VALUES(updated_at)',[uid,cur,walletDecimal(change.after),at]);
+    await conn.query('INSERT INTO wallets (user_id,currency,balance,locked_balance,updated_at) VALUES (?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE balance=VALUES(balance),locked_balance=VALUES(locked_balance),updated_at=NOW()',[change.account.uid||uid,cur,walletDecimal(change.after),String(lockedFor(uid,cur)||0)]);
+   }
+   await this.writeLedger(conn,id,body.currency,-net,kind==='convert'?'conv':'wd',ref,kind==='convert'?'تحويل عملات':'طلب سحب',at);await this.writeLedger(conn,id,body.currency,-fee,'wallet_fee',ref,'رسوم '+(kind==='convert'?'التحويل':'السحب')+' 0.5%',at);
+   if(kind==='convert')await this.writeLedger(conn,id,body.to,receive,'conv',ref,'استلام التحويل',at);else if(recipient)await this.writeLedger(conn,String(recipient.id),body.currency,net,'dep',ref,'تحويل وارد',at);
+   await conn.query('INSERT INTO apex_wallet_fee_totals (currency,amount,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE amount=amount+VALUES(amount),updated_at=VALUES(updated_at)',[body.currency,walletDecimal(fee),at]);
+   const tx={id:ref,type:kind,amount:walletNumber(kind==='convert'?receive:net),currency:kind==='convert'?body.to:body.currency,at,status:result.status,requestKey:ref,fee:walletNumber(fee),feeCurrency:body.currency,grossAmount:walletNumber(gross),netAmount:walletNumber(net),note:kind==='convert'?`تحويل ${walletDecimal(gross)} ${body.currency} إلى ${walletDecimal(receive)} ${body.to}`:`سحب ${walletDecimal(net)} ${body.currency}`,address:body.address||'',network:body.network||''};
+   u.transactions=Array.isArray(u.transactions)?u.transactions:[];u.transactions.push(tx,{id:ref+'-fee',type:'wallet_fee',amount:-walletNumber(fee),currency:body.currency,at,status:'completed',requestKey:ref,note:'رسوم 0.5%'});
+   if(recipient){recipient.transactions=Array.isArray(recipient.transactions)?recipient.transactions:[];recipient.transactions.push({id:ref+'-in',type:'deposit',amount:walletNumber(net),currency:body.currency,at,status:'completed',requestKey:ref,note:'تحويل وارد'});}
+   await conn.query('INSERT INTO apex_wallet_requests (user_id,request_key,request_hash,kind,status,payload,result,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),result=VALUES(result),updated_at=VALUES(updated_at)',[id,ref,hash,kind,'committed',JSON.stringify(body),JSON.stringify(result),at,at]);
+   if(kind==='withdraw')await conn.query('DELETE FROM apex_wallet_otps WHERE user_id=? AND request_key=?',[id,ref]);
+   await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',JSON.stringify(data),at]);
+   commitAttempted=true;await conn.commit();committed=true;this.mirror(data);return result;
+  }catch(e){if(conn&&!committed)try{await conn.rollback();}catch(_){}
+   if(commitAttempted&&!committed){try{const saved=await this.get(id,body.requestKey);if(saved.status==='committed'){const [rows]=await this.pool.query('SELECT v FROM kv_store WHERE k=?',['apex-data.json']);if(!rows.length)throw Error('wallet_reconciliation_required');this.mirror(JSON.parse(rows[0].v));return {...saved.result,replayed:true};}}catch(_){this.failed=true;this.onFailure();}throw Error('operation_uncertain');}
+   throw e;
+  }finally{conn?.release();}
+ });}
+ mirror(data){for(const saved of data.users){const u=this.store.findUserById(String(saved.id));if(u){u.balances=saved.balances;u.transactions=saved.transactions;}}
+  _lastSnapshotHash['apex-data.json']=_persistHash(JSON.stringify(data));try{this.store._save();}catch(_){}this.onCommit();
+ }
+ async writeLedger(conn,id,currency,units,kind,ref,note,at){const value=units<0n?'-'+walletDecimal(-units):walletDecimal(units);await conn.query('INSERT INTO wx_ledger (user_id,currency,amount,kind,ref,note,created_at) VALUES (?,?,?,?,?,?,?)',[id,currency,value,kind,ref,note,at]);}
+}
+function walletUnitsSigned(value){const s=String(value);return s.startsWith('-')?-walletUnits(s.slice(1).replace(/(\.\d{8})\d*$/,'$1')):walletUnits(s.replace(/(\.\d{8})\d*$/,'$1'));}
+/* WALLET_FINANCIAL_CORE_END */
+
+/* WALLET_FINANCIAL_INTEGRATION_START */
+let walletFinancialService;
+async function walletFinancialQueue(fn){
+ if(PERSIST_RO||futuresService?.failed)throw Error('wallet_reconciliation_required');
+ if(!futuresService)throw Error('wallet_storage_unavailable');
+ return futuresService.snapshotWrite(async()=>{
+  if(futuresService.failed||walletFinancialService?.failed)throw Error('wallet_reconciliation_required');
+  futuresService.locked=true;
+  try{return await fn();}finally{futuresService.locked=!!futuresService.failed||!!walletFinancialService?.failed;}
+ });
+}
+async function walletFinancialPrices(from,to){await requireFreshMarketSymbols([from+'USDT',to+'USDT']);const pf=convertUsdPrice(from),pt=convertUsdPrice(to);if(!(pf>0&&pt>0))throw Error('price_unavailable');return {fromPrice:pf,toPrice:pt};}
+walletFinancialService=new WalletFinancialService({pool,store,quote:walletFinancialPrices,sendOtp:async data=>{if(!mailReallyConfigured())throw Error('mail_unavailable');return sendOtp({...data,purpose:'withdraw'});},secret:SESSION_SECRET,queue:walletFinancialQueue,
+ waitLegacy:async()=>{while(_walletLedgerWrites.size)await Promise.allSettled([..._walletLedgerWrites]);},
+ onCommit:()=>{try{walletSummaryCache.clear();}catch(_){}},
+ onFailure:()=>{futuresService.failed=true;futuresService.locked=true;},
 });
+walletFinancialService.initReady=(async()=>{await _walletBootReady;if(!await ledger.ensure())throw Error('wallet_storage_unavailable');if(!await ensureWalletsUnique())throw Error('wallet_storage_unavailable');await walletFinancialService.init();})();
+walletFinancialService.initReady.catch(e=>{walletFinancialService.failed=true;console.error('[wallet-financial-init]',e.message);});
+const apxSettlement=new ApxSettlement({pool,store,queue:walletFinancialQueue,
+ ready:()=>walletFinancialService.initReady,
+ waitLegacy:async()=>{while(_walletLedgerWrites.size)await Promise.allSettled([..._walletLedgerWrites]);},
+ market:()=>apx.config(),feeRate:SPOT_FEE_RATE,
+ validOrder:(id)=>orders.some(o=>o.id===id&&o.status==='open'),
+ locked:(id,currency,exceptId)=>orders.filter(o=>String(o.userId)===String(id)&&o.status==='open'&&o.id!==exceptId&&o.reserve?.ccy===currency).reduce((sum,o)=>sum+Number(o.reserve.amount||0),0),
+ mirror:data=>walletFinancialService.mirror(data),
+ onFailure:()=>{walletFinancialService.failed=true;futuresService.failed=true;futuresService.locked=true;},
+});
+const walletFinancialLimiter=rateLimit({windowMs:60000,max:20,standardHeaders:true,legacyHeaders:false,message:{ok:false,error:'too_many_requests'}});
+async function walletFinancialReady(req,res,next){res.setHeader('Cache-Control','no-store');try{await walletFinancialService.initReady;if(walletFinancialService.failed||PERSIST_RO)throw Error('wallet_storage_unavailable');next();}catch(_){res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}}
+function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
+app.get('/api/wallet/operation',requireUser,walletFinancialReady,async(req,res)=>{try{res.json(await walletFinancialService.get(req.user.id,String(req.query.key||'')));}catch(e){walletFinancialError(res,e);}});
+app.get('/api/wallet/operations',requireUser,walletReportReady,async(req,res)=>{try{res.json({ok:true,operations:await walletFinancialService.history(req.user.id)});}catch(e){walletFinancialError(res,e);}});
+app.get('/api/wallet/fee-policy',requireUser,(req,res)=>{res.setHeader('Cache-Control','private,max-age=300');res.json({ok:true,convertPct:0.5,withdrawPct:0.5,deductedFromAmount:true,networks:walletNetworks});});
+app.get('/api/wallet/coin-chart',strictLimiter,requireUser,async(req,res)=>{
+ const coin=String(req.query.coin||'').toUpperCase(),range=String(req.query.range||'1d');
+ if(!/^[A-Z0-9]{2,12}$/.test(coin)||!['1d','1w','1m'].includes(range))return res.status(400).json({ok:false,error:'bad_request'});
+ try{const interval=range==='1d'?'15m':range==='1w'?'1h':'4h',limit=range==='1d'?96:range==='1w'?168:180;let bars;
+  if(coin==='APX')bars=apx.klines(interval,limit);
+  else if(['USDT','USDC','FDUSD','DAI'].includes(coin)){const now=Date.now(),step=range==='1d'?900000:range==='1w'?3600000:14400000;bars=Array.from({length:limit},(_,i)=>[now-(limit-1-i)*step,1,1,1,1]);}
+  else{let timer;try{bars=await Promise.race([bproxy.get('/api/v3/klines',{symbol:coin+'USDT',interval,limit},60000),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('price_unavailable')),10000);})]);}finally{clearTimeout(timer);}}
+  const points=(bars||[]).filter(r=>Array.isArray(r)&&Number(r[0])>0&&Number(r[4])>0).map(r=>({time:Number(r[0]),price:Number(r[4])}));if(points.length<2)throw Error('price_unavailable');res.setHeader('Cache-Control','private,max-age=30');res.json({ok:true,coin,range,points});
+ }catch(_){res.status(503).json({ok:false,error:'price_unavailable'});}
+});
+app.get('/api/admin/wallet-fees',requireAdmin,walletFinancialReady,async(req,res)=>{try{const [rows]=await pool.query('SELECT currency,amount,updated_at FROM apex_wallet_fee_totals');res.json({ok:true,fees:rows});}catch(e){walletFinancialError(res,e);}});
+/* WALLET_REPORTING_START: authenticated read-only reporting; never credits or debits funds. */
+async function walletReportReady(req,res,next){res.setHeader('Cache-Control','no-store');try{await walletFinancialService.initReady;next();}catch(_){res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}}
+function walletReportFilters(q,admin=false){
+ const limit=Math.min(100,Math.max(1,Number.parseInt(q.limit,10)||25)),offset=Math.max(0,Math.min(1000000,Number.parseInt(q.offset,10)||0));
+ const type=String(q.type||''),currency=String(q.currency||'').toUpperCase(),userId=admin?String(q.userId||'').trim():'';
+ if(type&&!['convert','withdraw'].includes(type))throw Error('bad_report_filter');if(currency&&!/^[A-Z0-9]{2,12}$/.test(currency))throw Error('bad_report_filter');if(userId&&!/^\d{1,20}$/.test(userId))throw Error('bad_report_filter');
+ const parseDate=v=>{if(!v)return null;const str=String(v);if(!/^\d{4}-\d{2}-\d{2}$/.test(str))throw Error('bad_report_filter');const t=Date.parse(str+'T00:00:00Z');if(!Number.isFinite(t)||new Date(t).toISOString().slice(0,10)!==str)throw Error('bad_report_filter');return t;};
+ const from=parseDate(q.from),end=parseDate(q.to),to=end===null?null:end+86400000;if(from!==null&&to!==null&&from>=to)throw Error('bad_report_filter');
+ return {limit,offset,type,currency,userId,from,to};
+}
+function walletReportWhere(f,{id=null,committed=false,coinMatchesTo=false}={}){
+ const clauses=["r.kind IN ('convert','withdraw')"],params=[];if(id!==null){clauses.push('r.user_id=?');params.push(String(id));}if(committed)clauses.push("r.status='committed'");
+ if(f.type){clauses.push('r.kind=?');params.push(f.type);}if(f.userId){clauses.push('r.user_id=?');params.push(f.userId);}if(f.currency){clauses.push(coinMatchesTo?"(JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.currency'))=? OR JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.to'))=?)":"JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.currency'))=?");params.push(f.currency);if(coinMatchesTo)params.push(f.currency);}
+ if(f.from!==null){clauses.push('r.created_at>=?');params.push(f.from);}if(f.to!==null){clauses.push('r.created_at<?');params.push(f.to);}return {sql:clauses.join(' AND '),params};
+}
+function walletReportRow(r){const operation=JSON.parse(r.payload),result=r.result?JSON.parse(r.result):null;return {requestKey:r.request_key,userId:String(r.user_id),kind:r.kind,status:r.status,createdAt:Number(r.created_at),updatedAt:Number(r.updated_at),operation,result};}
+function walletReportError(res,e){if(e.message==='bad_report_filter')return res.status(400).json({ok:false,error:'bad_report_filter'});console.error('[wallet-report]',e.message);return res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}
+app.get('/api/wallet/transaction-history',strictLimiter,requireUser,walletReportReady,async(req,res)=>{
+ let conn;try{const f=walletReportFilters(req.query),w=walletReportWhere(f,{id:req.user.id,coinMatchesTo:true});conn=await pool.getConnection();await conn.beginTransaction();
+  const [counts]=await conn.query('SELECT COUNT(*) AS total FROM apex_wallet_requests r WHERE '+w.sql,w.params);
+  const [rows]=await conn.query('SELECT r.user_id,r.request_key,r.kind,r.status,r.payload,r.result,r.created_at,r.updated_at FROM apex_wallet_requests r WHERE '+w.sql+' ORDER BY r.created_at DESC,r.request_key DESC LIMIT ? OFFSET ?',[...w.params,f.limit,f.offset]);
+  await conn.commit();res.json({ok:true,operations:rows.map(walletReportRow),total:Number(counts[0]?.total||0),limit:f.limit,offset:f.offset});
+ }catch(e){if(conn)try{await conn.rollback();}catch(_){}walletReportError(res,e);}finally{conn?.release();}
+});
+app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportReady,async(req,res)=>{
+ let conn;try{const f=walletReportFilters(req.query,true),w=walletReportWhere(f,{committed:true});conn=await pool.getConnection();await conn.beginTransaction();
+  const [counts]=await conn.query('SELECT COUNT(*) AS total FROM apex_wallet_requests r WHERE '+w.sql,w.params);
+  // Only actually committed fee ledger entries count. Pending OTP requests do not earn fees.
+  const [summary]=await conn.query("SELECT l.currency,r.kind,CAST(-SUM(l.amount) AS DECIMAL(30,8)) AS amount,COUNT(DISTINCT r.user_id,r.request_key) AS operations FROM wx_ledger l JOIN apex_wallet_requests r ON r.user_id=l.user_id AND r.request_key=l.ref WHERE l.kind='wallet_fee' AND "+w.sql+' GROUP BY l.currency,r.kind ORDER BY l.currency,r.kind',w.params);
+  const [rows]=await conn.query('SELECT r.user_id,r.request_key,r.kind,r.status,r.payload,r.result,r.created_at,r.updated_at FROM apex_wallet_requests r WHERE '+w.sql+' ORDER BY r.created_at DESC,r.request_key DESC LIMIT ? OFFSET ?',[...w.params,f.limit,f.offset]);
+  const [balances]=await conn.query('SELECT currency,CAST(amount AS CHAR) AS amount,updated_at FROM apex_wallet_fee_totals ORDER BY currency');
+  await conn.commit();res.json({ok:true,feePct:0.5,summary:summary.map(r=>({currency:r.currency,kind:r.kind,amount:String(r.amount),operations:Number(r.operations)})),fees:balances.map(r=>({currency:r.currency,amount:String(r.amount),updatedAt:Number(r.updated_at)})),operations:rows.map(walletReportRow),total:Number(counts[0]?.total||0),limit:f.limit,offset:f.offset,timeZone:'UTC'});
+ }catch(e){if(conn)try{await conn.rollback();}catch(_){}walletReportError(res,e);}finally{conn?.release();}
+});
+/* WALLET_REPORTING_END */
 
-app.post('/api/convert', strictLimiter, requireUser, (req, res) => {
-  const body = req.body || {};
-  const from = String(body.from || '').toUpperCase();
-  const to = String(body.to || '').toUpperCase();
-  const amount = Number(body.amount);
-  if (!CONVERT_SYM.test(from) || !CONVERT_SYM.test(to)) return convertFail(res, 400, 'bad_pair');
-  if (from === to) return convertFail(res, 400, 'same_currency');
-  if (!isFinite(amount) || amount <= 0 || amount > CONVERT_MAX) return convertFail(res, 400, 'bad_amount');
-  // الحساب المجمّد لا يحرّك أي رصيد (نفس قاعدة الإيداع/السحب/التحويل)
-  if (req.user && req.user.frozen) return convertFail(res, 403, 'frozen');
+/* WALLET_FINANCIAL_INTEGRATION_END */
 
-  const pf = convertUsdPrice(from), pt = convertUsdPrice(to);
-  if (!pf || !pt) return convertFail(res, 503, 'price_unavailable');
-
-  const net = amount * (1 - CONVERT_FEE_PCT / 100);
-  const receive = +(net * pf / pt).toFixed(8);
-  if (!(receive > 0)) return convertFail(res, 400, 'amount_too_small');
-
-  // نداء واحد ذرّي: خصم المصدر وإضافة الهدف معاً (يرفض أي رصيد سالب)
-  const u = store.applyDeltas(req.user.id, { [from]: -amount, [to]: receive });
-  if (!u) {
-    try { logSecurity(req, { kind: 'convert_insufficient', severity: 'warning', detail: 'محاولة تحويل عملة تتجاوز الرصيد (رُفضت)', meta: { from, to, amount } }); } catch (e) {}
-    return convertFail(res, 400, 'insufficient_balance');
-  }
-
-  const rate = pf / pt;
-  try {
-    store.addTransaction(req.user.id, {
-      type: 'convert', amount: receive, currency: to, status: 'done',
-      note: 'تحويل ' + amount + ' ' + from + ' ← ' + receive + ' ' + to + ' بسعر 1 ' + from + ' = ' + (+rate.toPrecision(8)) + ' ' + to,
-    });
-  } catch (e) {}
-  try {
-    store.addNotification(req.user.id, {
-      title: 'تحويل عملة', kind: 'money',
-      body: 'تم تحويل ' + amount + ' ' + from + ' إلى ' + receive + ' ' + to + '.',
-    });
-  } catch (e) {}
-
-  return res.json({
-    ok: true, from, to, amount,
-    receive, rate: +rate.toFixed(12), feePct: CONVERT_FEE_PCT,
-    balances: u.balances || {},
-  });
+app.get('/api/convert/quote',requireUser,walletFinancialReady,async(req,res)=>{
+ try{res.json(await walletFinancialService.preview(String(req.query.from||''),String(req.query.to||''),String(req.query.amount||'')));}catch(e){walletFinancialError(res,e);}
+});
+app.post('/api/convert',walletFinancialLimiter,requireUser,requireApproved,walletFinancialReady,async(req,res)=>{
+ try{res.json(await walletFinancialService.execute(req.user,req.body||{},'convert',(id,cur)=>Number((lockedBalances(id)||{})[cur])||0));}catch(e){walletFinancialError(res,e);}
 });
 
 // ---- سجل حركة المحفظة (كل ما يلمس الرصيد) ----
@@ -4000,7 +4515,7 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
 
   const used = new Set();
   const out = [];
-  for (const t of trs.slice(0, limit)) {
+  for (const t of trs) {
     const cur = String(t.currency || '').toUpperCase();
     if (!cur) continue;
     const tamt = Math.abs(Number(t.amount) || 0);
@@ -4015,6 +4530,7 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
       mi = i; break;
     }
     if (mi >= 0) used.add(mi);
+    if(isAdministrativeRecord(t))continue;
     out.push({
       id: 'T' + (t.id != null ? t.id : ts + cur),
       type: String(t.type || 'other'),
@@ -4044,7 +4560,8 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
     });
   }
   out.sort((a, b) => b.time - a.time);
-  res.json({ ok: true, activity: out.slice(0, limit), limit });
+  res.setHeader('Cache-Control','no-store');
+  res.json({ok:true,activity:out.filter(x=>!isAdministrativeRecord(x)).slice(0,limit),limit});
 });
 
 // ---- Convert one currency to another (server-computed, money-safe) ----
@@ -4054,56 +4571,7 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
 // amount, so a tampered request can't mint balance out of thin air. This swap
 // stays inside ONE user's own wallet, so no money crosses between accounts.
 const CONVERT_CUR = /^[A-Z0-9]{2,12}$/;
-app.post('/api/wallet/convert', strictLimiter, requireUser, (req, res) => {
-  const body = req.body || {};
-  const from = String(body.from || '').toUpperCase();
-  const to = String(body.to || '').toUpperCase();
-  const amt = Number(body.amount);
-  if (!CONVERT_CUR.test(from) || !CONVERT_CUR.test(to)) return res.status(400).json({ error: 'bad_currency' });
-  if (from === to) return res.status(400).json({ error: 'same_currency' });
-  if (!(amt > 0) || !isFinite(amt)) return res.status(400).json({ error: 'bad_amount' });
-
-  // السعر من كاش السيرفر فقط (لا ثقة بأي سعر مُرسَل من المتصفح)
-  const pxFrom = (from === 'USDT') ? 1 : priceOf(from + 'USDT');
-  const pxTo = (to === 'USDT') ? 1 : priceOf(to + 'USDT');
-  if (!pxFrom || !pxTo || !isFinite(pxFrom) || !isFinite(pxTo)) {
-    return res.status(503).json({ error: 'price_unavailable' });
-  }
-  const recv = amt * pxFrom / pxTo;
-  if (!(recv > 0) || !isFinite(recv)) return res.status(400).json({ error: 'bad_amount' });
-
-  // احترم المبالغ المحجوزة لأوامر مفتوحة على العملة المصدر
-  const lockedForFrom = Number((lockedBalances(req.user.id) || {})[from]) || 0;
-  const curFrom = Number((req.user.balances || {})[from]) || 0;
-  if (curFrom - lockedForFrom + 1e-9 < amt) {
-    logSecurity(req, { kind: 'convert_insufficient', severity: 'warning',
-      detail: 'محاولة تحويل عملة تتجاوز الرصيد المتاح (رُفضت)',
-      meta: { from, to, amount: amt, current: curFrom, locked: lockedForFrom } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-
-  // اخصم المصدر ذرّياً (يرفض أي رصيد سالب = لا خلق مال)
-  const debited = store.debitBalance(req.user.id, from, amt);
-  if (!debited) {
-    logSecurity(req, { kind: 'convert_insufficient', severity: 'critical',
-      detail: 'خصم تحويل تجاوز الرصيد (خلق مال — رُفض)', meta: { from, to, amount: amt } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-  // أضف للوجهة؛ وإن فشل أعد المبلغ المخصوم (لا ضياع ولا خلق)
-  const credited = store.applyDeltas(req.user.id, { [to]: recv });
-  if (!credited) {
-    store.applyDeltas(req.user.id, { [from]: amt });
-    return res.status(500).json({ error: 'convert_failed' });
-  }
-  try {
-    store.addTransaction(req.user.id, {
-      type: 'convert', amount: amt, currency: from,
-      counterparty: to, note: 'تحويل ' + from + ' إلى ' + to,
-      meta: { from, to, fromAmount: amt, toAmount: recv, rate: pxFrom / pxTo },
-    });
-  } catch (e) {}
-  res.json({ ok: true, from, to, fromAmount: amt, toAmount: recv, rate: pxFrom / pxTo, balances: credited.balances || {} });
-});
+app.post('/api/wallet/convert',walletFinancialLimiter,requireUser,requireApproved,walletFinancialReady,async(req,res)=>{try{res.json(await walletFinancialService.execute(req.user,req.body||{},'convert',(id,cur)=>Number((lockedBalances(id)||{})[cur])||0));}catch(e){walletFinancialError(res,e);}});
 
 // ---- Internal transfer between Spot and Futures wallets ----
 // Moves one currency between the user's own Spot balance (server-authoritative,
@@ -4112,53 +4580,7 @@ app.post('/api/wallet/convert', strictLimiter, requireUser, (req, res) => {
 // rejects any below-zero result), then credit the DESTINATION; if the credit
 // fails for any reason we roll the debit back, so no balance is ever created
 // and nothing is lost. Every rejected over-draw is logged to the security log.
-app.post('/api/wallet/transfer-internal', strictLimiter, requireUser, (req, res) => {
-  const body = req.body || {};
-  const from = String(body.from || '').toLowerCase();
-  const to = String(body.to || '').toLowerCase();
-  const cur = String(body.currency || '').toUpperCase();
-  const amt = Number(body.amount);
-  const dirs = new Set(['spot', 'futures']);
-  if (!dirs.has(from) || !dirs.has(to) || from === to) return res.status(400).json({ error: 'bad_direction' });
-  if (!TRANSFER_CUR.test(cur)) return res.status(400).json({ error: 'bad_currency' });
-  if (!(amt > 0) || !isFinite(amt)) return res.status(400).json({ error: 'bad_amount' });
-
-  if (from === 'spot') {
-    // Spot -> Futures: debit spot (rejects over-draw), then credit futures.
-    const u = store.applyDeltas(req.user.id, { [cur]: -amt });
-    if (!u) {
-      logSecurity(req, { kind: 'below_zero_internal', severity: 'critical', detail: 'محاولة تحويل داخلي (فوري ← عقود) يتجاوز الرصيد الفوري (خلق مال — رُفض)', meta: { from, to, currency: cur, amount: amt } });
-      return res.status(400).json({ error: 'insufficient_balance' });
-    }
-    const fb = futuresApply(req.user.id, { [cur]: amt });
-    if (!fb) {
-      // credit failed -> roll the spot debit back so no money is lost
-      store.applyDeltas(req.user.id, { [cur]: amt });
-      return res.status(500).json({ error: 'transfer_failed' });
-    }
-    store.addTransaction(req.user.id, { type: 'transfer_internal', direction: 'spot_to_futures', from: 'spot', to: 'futures', amount: amt, currency: cur, note: 'تحويل من الفوري إلى العقود الآجلة' });
-    try { store.addNotification(req.user.id, { title: 'تحويل داخلي', kind: 'money', body: 'تم تحويل ' + amt + ' ' + cur + ' من المحفظة الفورية إلى محفظة العقود الآجلة.' }); } catch (e) {}
-    try { alertTransfer(req.user.id, { to: req.user.email, kind: 'transfer', amount: amt, currency: cur, counterparty: 'من المحفظة الفورية ← محفظة العقود' }); } catch (e) {}
-    return res.json({ ok: true, balances: u.balances || {}, futures: fb });
-  }
-
-  // Futures -> Spot: debit futures (rejects over-draw), then credit spot.
-  const fb = futuresApply(req.user.id, { [cur]: -amt });
-  if (!fb) {
-    logSecurity(req, { kind: 'below_zero_internal', severity: 'critical', detail: 'محاولة تحويل داخلي (عقود ← فوري) يتجاوز رصيد العقود (خلق مال — رُفض)', meta: { from, to, currency: cur, amount: amt } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-  const u = store.applyDeltas(req.user.id, { [cur]: amt });
-  if (!u) {
-    // credit failed -> roll the futures debit back
-    futuresApply(req.user.id, { [cur]: amt });
-    return res.status(500).json({ error: 'transfer_failed' });
-  }
-  store.addTransaction(req.user.id, { type: 'transfer_internal', direction: 'futures_to_spot', from: 'futures', to: 'spot', amount: amt, currency: cur, note: 'تحويل من العقود الآجلة إلى الفوري' });
-  try { store.addNotification(req.user.id, { title: 'تحويل داخلي', kind: 'money', body: 'تم تحويل ' + amt + ' ' + cur + ' من محفظة العقود الآجلة إلى المحفظة الفورية.' }); } catch (e) {}
-  try { alertTransfer(req.user.id, { to: req.user.email, kind: 'transfer', amount: amt, currency: cur, counterparty: 'من محفظة العقود ← المحفظة الفورية' }); } catch (e) {}
-  return res.json({ ok: true, balances: u.balances || {}, futures: fb });
-});
+app.post('/api/wallet/transfer-internal',strictLimiter,requireUser,(req,res)=>res.status(409).json({ok:false,error:'server_settlement_required'}));
 
 // ---- Transfer to another account by its deposit address ----
 // DEMO model: the sender's client already deducted the amount from its local
@@ -4182,44 +4604,7 @@ function maskedParty(name, addr) {
   const a = String(addr || '').trim();
   return a ? (maskName(name) + ' (' + a + ')') : maskName(name);
 }
-app.post('/api/wallet/transfer', strictLimiter, requireUser, requireApproved, (req, res) => {
-  const { toAddress, amount, currency } = req.body || {};
-  const addr = String(toAddress || '').trim();
-  const cur = String(currency || 'USDT').toUpperCase();
-  const amt = Number(amount);
-  if (!addr) return res.status(400).json({ error: 'bad_address' });
-  if (!TRANSFER_CUR.test(cur)) return res.status(400).json({ error: 'bad_currency' });
-  if (!(amt > 0) || !isFinite(amt)) return res.status(400).json({ error: 'bad_amount' });
-  const recipient = store.getUserByAddress(addr);
-  if (!recipient) return res.status(404).json({ error: 'address_not_found' });
-  if (recipient.id === req.user.id) return res.status(400).json({ error: 'self_transfer' });
-  if (recipient.status === 'banned') return res.status(403).json({ error: 'recipient_banned' });
-  // Deduct from the sender's server-side balance first (source of truth).
-  const sender = store.debitBalance(req.user.id, cur, amt);
-  if (!sender) {
-    logSecurity(req, { kind: 'below_zero_transfer', severity: 'critical', detail: 'محاولة تحويل مبلغ يتجاوز الرصيد (خلق مال — رُفضت)', meta: { currency: cur, amount: amt, toAddress: addr } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-  const dep = store.addDeposit(recipient.id, {
-    amount: amt, currency: cur, kind: 'transfer',
-    from: req.user.depositAddress || '', fromName: req.user.name || '',
-    note: 'تحويل داخلي',
-  });
-  store.addNotification(recipient.id, {
-    title: 'إيداع جديد',
-    body: 'استلمت ' + amt + ' ' + cur + ' من ' + maskName(req.user.name) + '.',
-  });
-  // ---- record the movement on both sides (audit ledger) ----
-  store.addTransaction(req.user.id, {
-    type: 'transfer_out', amount: amt, currency: cur,
-    counterparty: maskedParty(recipient.name, addr), note: 'تحويل صادر',
-  });
-  store.addTransaction(recipient.id, {
-    type: 'transfer_in', amount: amt, currency: cur,
-    counterparty: maskedParty(req.user.name, req.user.depositAddress), note: 'تحويل وارد',
-  });
-  res.json({ ok: true, deposit: dep, recipientName: recipient.name || '', balances: sender.balances || {} });
-});
+app.post('/api/wallet/transfer',strictLimiter,requireUser,(req,res)=>res.status(409).json({ok:false,error:'server_settlement_required'}));
 
 // ---- المفضلة (Favorites) — محفوظة على السيرفر لكل حساب ----
 // الغاية: لو ضفت عملة للنجمة من الجوال تطلع على الكمبيوتر والعكس.
@@ -4233,6 +4618,7 @@ async function readFavs(uid) {
 app.get('/api/favorites', requireUser, async (req, res) => {
   try {
     const uid = Number(req.user.uid);
+    res.setHeader('Cache-Control','no-store');
     res.json({ ok: true, favorites: await readFavs(uid) });
   } catch (e) {
     console.warn('[favorites] read failed:', e.message);
@@ -4243,6 +4629,8 @@ app.post('/api/favorites', requireUser, async (req, res) => {
   try {
     const uid = Number(req.user.uid);
     const b = req.body || {};
+    res.setHeader('Cache-Control','no-store');
+    if (!Array.isArray(b.list) && typeof b.on !== 'boolean') return res.status(400).json({error:'bad_favorite_state'});
     if (Array.isArray(b.list)) {
       // ترحيل/دمج قائمة كاملة (مرة واحدة عند أول تحميل من المتصفّح)
       const syms = Array.from(new Set(b.list.map(normFavSym).filter(Boolean))).slice(0, 300);
@@ -4269,20 +4657,45 @@ app.post('/api/favorites', requireUser, async (req, res) => {
   }
 });
 
-// ---- Notifications (user side) ----
-app.get('/api/notifications', requireUser, (req, res) => {
-  // جرس الإشعارات يعرض إشعارات الإدارة (العروض/الرسائل) وكذلك
-  // إشعارات الأموال (kind='money'): الإيداعات والسحوبات والتحويلات
-  // بين الفوري والعقود — تظهر كلها في جرس صفحة المحفظة.
-  const all = store.getNotifications(req.user.id) || [];
-  const list = all.filter((n) => n && (n.kind === 'admin' || n.kind === 'money' || n.kind === 'social'));
-  res.json({ ok: true, notifications: list, unread: list.filter((n) => !n.read).length });
+// ---- Admin-only notifications: 30 days from original receipt ----
+let adminCleanupBusy=false;
+async function cleanupAdminNotifications(){
+  if(adminCleanupBusy||PERSIST_RO)return;
+  adminCleanupBusy=true;
+  try{
+    if(futuresService?.ready)await futuresService.ready;
+    const cleanup=async()=>{
+      if(futuresService?.failed)throw Error('futures_reconciliation_required');
+      const removed=pruneExpiredAdminNotifications(store);
+      if(removed){store._save();const snapshot=JSON.stringify(store.db);
+        await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',snapshot,Date.now()]);
+        _lastSnapshotHash['apex-data.json']=_persistHash(snapshot);
+      }
+    };
+    if(futuresService)await futuresService.snapshotWrite(cleanup);else await cleanup();
+  }catch(e){console.warn('[admin-notification-retention]',e.message);}
+  finally{adminCleanupBusy=false;}
+}
+const adminCleanupTimer=setInterval(cleanupAdminNotifications,60*60*1000);adminCleanupTimer.unref();
+setTimeout(cleanupAdminNotifications,1500).unref();
+app.get('/api/notifications', requireUser, (req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  try {
+    const now=Date.now(),list=userNotifications(store.getNotifications(req.user.id)||[],now);
+    res.json({ok:true,notifications:list,unread:list.filter(n=>!n.read).length,serverTime:now,retentionDays:30});
+    void cleanupAdminNotifications();
+  } catch (e) {
+    console.error('[user-notifications]',e.message);
+    res.setHeader('Retry-After','3');res.status(503).json({ok:false,error:'notifications_unavailable'});
+  }
 });
-
-app.post('/api/notifications/read', requireUser, (req, res) => {
-  const id = (req.body || {}).id ? String((req.body || {}).id) : '';
-  store.markNotifRead(req.user.id, id);
-  res.json({ ok: true });
+app.post('/api/notifications/read', requireUser, (req,res)=>{
+  const id=(req.body||{}).id?String(req.body.id):'';
+  const list=userNotifications(store.getNotifications(req.user.id)||[]);
+  if(id&&!list.some(n=>String(n.id)===id))return res.status(404).json({ok:false,error:'notification_not_found'});
+  // Only visible notifications of this authenticated user may be marked read.
+  for(const n of list)if(n.id!=null&&(!id||String(n.id)===id))store.markNotifRead(req.user.id,String(n.id));
+  res.setHeader('Cache-Control','no-store');res.json({ok:true});
 });
 
 // ---- Support chat (user side) ----
@@ -4301,7 +4714,7 @@ app.post('/api/support/messages', strictLimiter, requireUser, (req, res) => {
 // ---- Admin login (step 1: password) ----
 app.post('/api/admin/login', strictLimiter, (req, res) => {
   const { username, password } = req.body || {};
-  if (String(username) !== ADMIN_USER || String(password) !== ADMIN_PASS) {
+  if (!adminCredentialEqual(username, ADMIN_USER) || !adminCredentialEqual(password, ADMIN_PASS)) {
     logSecurity(req, { kind: 'admin_login_fail', severity: 'warning', detail: 'admin password/username rejected', meta: { username: String(username || '').slice(0, 40) } });
     return res.status(401).json({ error: 'bad_credentials' });
   }
@@ -4338,6 +4751,7 @@ app.post('/api/admin/login/verify', strictLimiter, (req, res) => {
 
 // ---- First-time 2FA enrolment: confirm the authenticator code, then enable ----
 app.post('/api/admin/2fa/enable', strictLimiter, (req, res) => {
+  if (twoFa.enabled && twoFa.secret) return res.status(409).json({ error: 'already_enabled' });
   const { setupToken, code } = req.body || {};
   const p = takePending(setupToken, 'setup');
   if (!p || !p.secret) {
@@ -4350,6 +4764,8 @@ app.post('/api/admin/2fa/enable', strictLimiter, (req, res) => {
     const retry = newPending('setup', p.secret);
     return res.status(401).json({ error: 'bad_code', setupToken: retry });
   }
+  twoFaPending.clear();
+  store.db.adminSessions = {}; // Revoke old admin sessions when changing enrolment.
   twoFa.secret = p.secret;
   twoFa.enabled = true;
   saveTwoFa();
@@ -4359,12 +4775,18 @@ app.post('/api/admin/2fa/enable', strictLimiter, (req, res) => {
 });
 
 // ---- 2FA status (for the panel) ----
+app.post('/api/admin/logout', requireAdmin, (req, res) => {
+  delete store.db.adminSessions[bearer(req)];
+  store._save();
+  res.json({ ok: true });
+});
+
 app.get('/api/admin/2fa/status', requireAdmin, (req, res) => {
   res.json({ ok: true, enabled: !!(twoFa.enabled && twoFa.secret), pinnedByEnv: !!twoFa.env });
 });
 
 // ---- Disable 2FA (requires a valid current code; blocked when pinned by env) ----
-app.post('/api/admin/2fa/disable', requireAdmin, (req, res) => {
+app.post('/api/admin/2fa/disable', strictLimiter, requireAdmin, (req, res) => {
   if (twoFa.env) return res.status(400).json({ error: 'pinned_by_env' });
   if (!(twoFa.enabled && twoFa.secret)) return res.json({ ok: true, enabled: false });
   const { code } = req.body || {};
@@ -4372,6 +4794,9 @@ app.post('/api/admin/2fa/disable', requireAdmin, (req, res) => {
     logSecurity(req, { kind: 'admin_2fa_disable_fail', severity: 'warning', detail: 'wrong code on 2FA disable' });
     return res.status(401).json({ error: 'bad_code' });
   }
+  twoFaPending.clear();
+  store.db.adminSessions = {};
+  store._save();
   twoFa.enabled = false;
   twoFa.secret = '';
   saveTwoFa();
@@ -4715,16 +5140,45 @@ async function adminResolveUser(id) {
   };
 }
 
-app.post('/api/admin/users/:id/notify', requireAdmin, async (req, res) => {
-  const { title, body } = req.body || {};
-  const t = String(title || '').trim();
-  const b = String(body || '').trim();
-  if (!t && !b) return res.status(400).json({ error: 'empty' });
-  const u = await adminResolveUser(req.params.id);
-  if (!u) return res.status(404).json({ error: 'not_found' });
-  const n = store.addNotification(u.id, { title: t, body: b, kind: 'admin' });
-  store.logAdmin({ admin: 'admin', action: 'notify', targetId: u.id, targetEmail: u.email, targetName: u.name, note: (t || b).slice(0, 200) });
-  res.json({ ok: true, notification: n });
+// Notification writes share the existing platform snapshot lock, not wallet APIs.
+async function notificationWrite(change){
+  if(PERSIST_RO)throw Error('read_only_instance');
+  if(futuresService?.ready)await futuresService.ready;
+  const work=async()=>{
+    if(futuresService?.failed)throw Error('futures_reconciliation_required');
+    const result=change();store._save();const snapshot=JSON.stringify(store.db);
+    await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',snapshot,Date.now()]);
+    _lastSnapshotHash['apex-data.json']=_persistHash(snapshot);return result;
+  };
+  return futuresService?futuresService.snapshotWrite(work):work();
+}
+app.get('/api/admin/users/:id/notifications',requireAdmin,async(req,res)=>{
+  try{const u=await adminResolveUser(req.params.id);if(!u)return res.status(404).json({ok:false,error:'not_found'});
+    const notifications=adminInbox(store.getNotifications(u.id)||[]);res.setHeader('Cache-Control','no-store');
+    res.json({ok:true,user:{id:u.id,name:u.name,email:u.email},notifications});
+  }catch(e){res.status(503).json({ok:false,error:'notifications_unavailable'});}
+});
+app.post('/api/admin/users/:id/notify', requireAdmin, async (req,res)=>{
+  const {title,body,key}=req.body||{},t=String(title||'').trim(),b=String(body||'').trim();
+  if(!t&&!b)return res.status(400).json({ok:false,error:'empty'});
+  if(t.length>160||b.length>4000)return res.status(400).json({ok:false,error:'too_long'});
+  if(key&&(!/^[A-Za-z0-9_-]{8,100}$/.test(String(key))))return res.status(400).json({ok:false,error:'bad_request_key'});
+  try{const u=await adminResolveUser(req.params.id);if(!u)return res.status(404).json({ok:false,error:'not_found'});
+    const n=await notificationWrite(()=>{
+      const previous=key&&(store.getNotifications(u.id)||[]).find(n=>n.kind==='admin'&&n.requestKey===String(key));
+      if(previous){if(previous.title!==t||previous.body!==b)throw Error('notification_key_conflict');return previous;}
+      const receivedAt=Date.now();const n=store.addNotification(u.id,{title:t,body:b,kind:'admin',receivedAt});
+      if(!n)throw Error('notification_save_failed');n.receivedAt=receivedAt;n.expiresAt=receivedAt+ADMIN_NOTIFICATION_TTL;if(key)n.requestKey=String(key);
+      store.logAdmin({admin:'admin',action:'notify',targetId:u.id,targetEmail:u.email,targetName:u.name,note:(t||b).slice(0,200)});return n;
+    });res.json({ok:true,notification:n});
+  }catch(e){res.status(e.message==='notification_key_conflict'?409:503).json({ok:false,error:e.message==='notification_key_conflict'?e.message:'notification_save_unavailable'});}
+});
+app.delete('/api/admin/users/:id/notifications/:notificationId',requireAdmin,async(req,res)=>{
+  try{const u=await adminResolveUser(req.params.id);if(!u)return res.status(404).json({ok:false,error:'not_found'});
+    const deleted=await notificationWrite(()=>{const removed=deleteAdminNotification(store,u.id,req.params.notificationId);
+      if(removed)store.logAdmin({admin:'admin',action:'notification_delete',targetId:u.id,targetEmail:u.email,targetName:u.name,note:'حذف إشعار '+String(req.params.notificationId).slice(0,100)});return removed;});
+    res.json({ok:true,deleted});
+  }catch(e){res.status(503).json({ok:false,error:'notification_delete_unavailable'});}
 });
 
 // عدّل مسار /api/admin/users/:id/credit في server.js ليصبح async وينتظر الحفظ:
@@ -5013,7 +5467,22 @@ app.get('/api/admin/orders', requireAdmin, (req, res) => {
 // Values each account's reported balances using OUR live price caches
 // (full market cache first, then the tracked-price cache), so the numbers
 // are live and consistent with what users see on the pages.
+async function requireFreshMarketSymbols(symbols) {
+  const list = [...new Set(symbols)].filter(s => markets.get(s));
+  if (!list.length) return;
+  markets.touch(list);
+  await markets.refreshSymbols(list);
+}
+function freshPriceOf(sym) {
+  if(sym==='APXUSDT'){const c=apx.config();return c.enabled!==false&&c.asOf&&Date.now()-c.asOf<=30000?Number(c.price):null;}
+  const at = markets.freshAt.get(sym) || 0;
+  if (at && Date.now()-at<=30000) return Number(markets.get(sym).c)||null;
+  const p=prices.get(sym);
+  if(p && Date.now()-p.updatedAt<=30000) return Number(p.price)||null;
+  return null;
+}
 function priceOf(sym) {
+  if(sym==='APXUSDT')return Number(apx.config().price)||null;
   const list = markets.getAll() || [];
   const m = list.find((t) => (t.symbol || t.s) === sym);
   if (m) {
@@ -5108,7 +5577,10 @@ app.get('/api/admin/liquidity/export.csv', requireAdmin, async (req, res) => {
   try {
     const { rows, totalLiquidity } = await buildLiquidityRows();
     const esc = (v) => {
-      const s = String(v == null ? '' : v);
+      let s = String(v == null ? '' : v);
+      // حقن الصيغ: اسم/بريد يبدأ بـ = + - @ أو tab كان يُنفَّذ كصيغة عند فتح الملف
+      // بـ Excel. نضيف علامة اقتباس قبلها فيُقرأ كنص عادي.
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
     const lines = [];
@@ -5349,7 +5821,8 @@ app.get('/api/wallet/ledger', requireUser, async (req, res) => {
   try {
     await ledger.ensure();
     const items = await ledger.historyOf(req.user.id, Math.min(Number(req.query.limit) || 50, 200));
-    res.json({ ok: true, items });
+    res.setHeader('Cache-Control','no-store');
+    res.json({ok:true,items:items.filter(x=>!isAdministrativeRecord(x))});
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
@@ -5565,16 +6038,25 @@ app.post('/api/admin/chats/:userId/reply', requireAdmin, (req, res) => {
 
 // ---- APX platform coin: public + admin endpoints ----
 // Public reads (shared by all pages). Config + price history.
-app.get('/api/apx', (req, res) => { res.json(apx.config()); });
+app.get('/api/apx', (req, res) => { res.setHeader('Cache-Control','no-store');res.json(apx.config()); });
+// Public read-only simulation. Never matched by /api/orders or added to real trade history.
+app.get('/api/apx/depth', (req,res)=>{
+ res.setHeader('Cache-Control','no-store');
+ res.json(simulatedApxDepth(apx.config(),{limit:req.query.limit}));
+});
 app.get('/api/apx/history', (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 500, 5000);
   res.json(apx.history(limit));
 });
 // شموع APX المركزية (نفس الشموع لكل الحسابات، محفوظة على السيرفر)
-app.get('/api/apx/klines', (req, res) => {
+app.get('/api/apx/klines', async (req, res) => {
   const interval = String(req.query.interval || '15m');
-  const limit = Math.min(Number(req.query.limit) || 300, 1000);
-  res.json(apx.klines(interval, limit));
+  if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
+  const limit = Math.min(MAX_DEEP, Math.max(1, Math.floor(Number(req.query.limit) || 5000)));
+  try{const bars=apx.klines(interval,limit);
+    if(PERSIST_RO)return res.status(503).json({error:'apx_storage_unavailable'});
+    await persistApxSnapshot();res.setHeader('Cache-Control','no-store');res.json(bars);
+  }catch(_){res.status(503).json({error:'apx_storage_unavailable'});} 
 });
 // A logged-in user reports an APX buy; the server decides if it is "big"
 // (>= APX_BIG_ORDER USDT) and, if so, records an admin notification. The email
@@ -5583,22 +6065,24 @@ app.post('/api/apx/notify', requireUser, (req, res) => {
   const b = req.body || {};
   res.json(apx.notify({ side: b.side, qty: b.qty, price: b.price, value: b.value, email: req.user.email }));
 });
-// A logged-in user executes an APX trade; the server applies market impact
-// (buys push the price up, sells push it down; bigger orders move it more)
-// and returns the updated config so every page converges on the same price.
+// APX execution is blocked by the emergency gate until server-side settlement exists.
 app.post('/api/apx/trade', requireUser, (req, res) => {
   const b = req.body || {};
   res.json(apx.trade({ side: b.side, qty: b.qty, value: b.value, email: req.user.email }));
 });
 // رصيد المستخدم الحالي من APX (مرجعي على السيرفر)
 app.get('/api/apx/holding', requireUser, (req, res) => {
-  const qty = apx.getHold(req.user.email);
+  const qty = Math.max(0,Number(store.findUserById(req.user.id)?.balances?.APX||0));
   res.json({ qty, usdt: +(qty * apx.config().price).toFixed(2) });
 });
 // سجل عمليات APX للمستخدم (Order History)
-app.get('/api/apx/orders', requireUser, (req, res) => {
+app.get('/api/apx/orders', requireUser, walletReportReady, (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 100, 500);
-  res.json(apx.orders({ email: req.user.email, limit }));
+  const actual=(store.getTransactions(req.user.id)||[]).filter(t=>t.currency==='APX'&&['order_buy','order_sell'].includes(t.type)&&Number(t.price)>0)
+    .map(t=>({id:t.id,t:Number(t.at||t.time),side:t.type==='order_buy'?'buy':'sell',qty:Number(t.amount),price:Number(t.price),value:Number(t.amount)*Number(t.price)}));
+  const unique=new Map();
+  for(const o of actual){if(o.id&&!unique.has(o.id))unique.set(o.id,o);}
+  res.setHeader('Cache-Control','no-store');res.json([...unique.values()].sort((a,b)=>b.t-a.t).slice(0,limit));
 });
 // Admin: read full config + history, update price/change/volume/supply/enabled,
 // and manage big-order notifications. All guarded by requireAdmin.
@@ -5606,8 +6090,8 @@ app.get('/api/admin/apx', requireAdmin, (req, res) => {
   res.json({ config: apx.config(), history: apx.history(500), bigOrder: apx.bigOrder });
 });
 // أرصدة المستخدمين من APX مقيّمة بالدولار (للوحة الأدمن)
-app.get('/api/admin/apx/holdings', requireAdmin, (req, res) => {
-  res.json(apx.holdingsList());
+app.get('/api/admin/apx/holdings', requireAdmin, walletReportReady, (req, res) => {
+ const price=Number(apx.config().price)||0;res.json((store.db.users||[]).map(u=>({email:u.email,qty:Math.max(0,Number(u.balances?.APX||0)),usdt:Math.max(0,Number(u.balances?.APX||0))*price})).filter(u=>u.qty>0));
 });
 // إدارة يدوية لرصيد مستخدم من APX (ضبط لقيمة محددة أو إضافة/خصم)
 // body: { email, qty, mode: 'set' | 'add' }
@@ -6415,6 +6899,15 @@ async function ensureSquareSchema() {
 // 'report': الأكثر إبلاغاً (عادةً للأدمن — لكنه متاح لمن يريد مراجعة المحتوى)
 // فحص صحة الساحة (عام، بلا بيانات حسّاسة) — للتشخيص السريع بعد النشر
 app.get('/api/square/health', async (req, res) => {
+  // الأمان: كانت الصفحة عامة وتكشف اسم قاعدة البيانات ورسائل أخطاء SQL وأسماء
+  // الجداول والأعمدة لأي زائر. الآن: العامة تعرف فقط «شغّال/لا»، والتفاصيل للأدمن.
+  let isAdmin = false;
+  try { isAdmin = store.isAdminToken(bearer(req)); } catch (e) { isAdmin = false; }
+  if (!isAdmin) {
+    let ok = false;
+    try { const [[p]] = await pool.query('SELECT 1 AS ok'); ok = !!(p && p.ok === 1); } catch (e) { ok = false; }
+    return res.status(ok ? 200 : 503).json({ ok });
+  }
   const out = { ok: true, build: 'sq-2026-11-21-c', db: null, tables: {}, posts: null, feed: null, env: {} };
   try {
     out.env.dbname = String(process.env.DB_NAME || '');
@@ -6537,7 +7030,11 @@ app.get('/api/square/posts', softUser, async (req, res) => {
         return res.json({
           ok: false, posts: [],
           warn: 'square_feed_failed',
-          detail: String(e2.message || e1.message || '').slice(0, 300),
+          // التفاصيل التقنية تظهر فقط عند طلبها صراحةً (DEBUG_ERRORS=1) — وإلا لا نكشف
+          // أسماء الجداول أو رسائل MySQL لأي زائر.
+          detail: (String(process.env.DEBUG_ERRORS || '') === '1')
+            ? String(e2.message || e1.message || '').slice(0, 300)
+            : 'خلل مؤقت في قاعدة البيانات',
           hint: 'قاعدة البيانات أو جدول الساحة — راجع /api/square/health'
         });
       }
@@ -6655,18 +7152,19 @@ app.get('/api/square/posts/:id/image', async (req, res) => {
   const pid = Number(req.params.id);
   if (!pid) return res.status(400).end();
   try {
-    const [[p]] = await pool.query('SELECT image FROM square_posts WHERE id = ?', [pid]);
+    const [[p]] = await pool.query('SELECT image FROM square_posts WHERE id = ? AND deleted_at IS NULL', [pid]);
     const raw = p && p.image ? String(p.image) : '';
     if (!raw) return res.status(404).end();
     const mm = /^data:([a-z0-9.+\/-]+);base64,([\s\S]+)$/i.exec(raw);
     if (!mm) { // رابط خارجي قديم
       res.setHeader('Cache-Control', 'public, max-age=3600');
-      return res.redirect(302, raw.slice(0, 2000));
+      return res.status(404).end(); // Unverified external/active-content media is not served.
     }
+    if (!/^image\/(jpeg|jpg|png|webp)$/i.test(mm[1])) return res.status(415).end();
     const buf = Buffer.from(mm[2], 'base64');
     const etag = '"sqimg-' + pid + '-' + buf.length + '"';
     res.setHeader('ETag', etag);
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
     if (req.headers['if-none-match'] === etag) { res.status(304).end(); return; }
     res.setHeader('Content-Type', mm[1].toLowerCase());
     res.setHeader('Content-Length', buf.length);
@@ -7238,6 +7736,10 @@ app.post('/api/admin/square/users/:uid/ban-permanent', requireAdmin, async (req,
   } catch (e) { console.error('[admin/ban-permanent]', e.message); res.status(500).json({ error: 'server_error' }); }
 });
 
+// Trading catalog and shared persistent real-coin logo cache.
+const apxCoinLogoMap={"BNB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220218/94863af2-c980-42cf-a139-7b9f462a36c2.png","BCHSV":"https://bin.bnbstatic.com/images/20191211/f87771ee-ce75-495b-bbc9-e084f59d463e.png","CHR":"https://bin.bnbstatic.com/images/20200507/1ca0e8c6-e5bc-4cf3-94ee-2a5621afff67.png","BTCUP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/5e20f3ed-27e8-4a0b-8b3b-86d311a2db95.png","BTCDOWN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/7be03165-8415-4724-9927-e64adcce8714.png","JST":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200522/3dbaccf0-e55c-4bf6-ac6c-d8ea9b7943f0.png","DOT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230404/8e0060bf-9aed-4003-aba3-3d2367c18215.png","REPV1":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200730/0be3c8bf-afbc-4eb8-b227-e58e2e9b6854.png","BNBUP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220218/0cf1de03-d731-4994-93c8-3ae77057d33a.png","BNBDOWN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220218/257de6f9-0050-445c-9ef1-bede2d845040.png","GHS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200807/6fa0d67b-d416-4290-9be1-f94b6049f82d.png","EGP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200813/31694eb4-8f7a-43c2-b874-91b599c86556.png","ADXOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200821/19ef68ac-be44-4318-a682-5ac4c270e288.png","PERLOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200824/fab6ccea-8422-437f-b3d1-d7d49a3f4af5.png","TRB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241108/e5e2d0b3-f892-4fd3-bf97-e77d8d6fda78.png","OXT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200921/912a4a9d-401d-415d-953d-215f21ae4e10.png","SUN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200921/9b62ff8d-1b89-4432-9108-d62ade9223b6.png","AVAX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200922/3fc414d2-c33b-4c01-8138-0b0acac5657b.png","BURGER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220531/e866c052-fb6f-465e-b50d-511ba8df54ab.png","BAKE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200924/30972bcc-98ad-4c6a-bf54-8a7371d8e377.png","FLM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200925/03acdafd-5e76-4cba-a7e5-4c6231012ce7.png","SCRT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241205/9a0e71ec-68ab-41e3-9b64-725e9aaa6aef.jpg","XVS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220405/91a3645c-5c68-4084-a13c-6e2308b508dd.png","CAKE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221222/f1dc6b39-65b6-4f56-a25f-0d0dc5183e79.png","SPARTA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210624/92b9bf93-680c-4778-98fe-fe07a16f5d52.png","ALPHA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/d8f17eef-d99b-4cae-a6e0-6f207c13f21d.png","ORN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/10e1c325-7d40-4539-98b8-07f936922a24.png","AAVE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240711/51935450-ab9e-452c-a50a-550f8b977c6c.png","FIL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201014/6e56be27-4780-4dc7-ac1c-ec7f88940697.png","INJ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250207/cf1a2b76-6e30-4e76-815a-4aaf6701a1ba.png","CTK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220513/890cbc6d-ea69-4cd0-a0ff-d850c696c64d.png","EASY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201023/a13182a8-daef-452f-bf3e-d7dd40a1d42c.png","AUDIO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201023/234edf05-257f-4a1f-ae69-ba4eb9f98f31.png","ANTOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201028/98c76df0-1114-4be5-bee4-4104e93ceb01.png","BOT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201029/c370ea20-d2ba-4f11-a4e9-ca53ba0f90d2.png","AXS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230404/89bdbbca-712d-405a-a093-edeaf374975b.png","AKRO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201102/31939621-7d59-4a6f-9c71-3b5415a6bde4.png","HARD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201103/a38a9934-3802-4517-a460-5f3b1482d484.png","KP3R":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201103/eb0df429-a845-4bf0-bf6c-f99e9410cbfb.png","RENBTC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201109/0fbd66ed-2153-405e-b0d3-e793a361392a.png","SLP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/d476fbe4-a0bf-4290-b661-5fb0209eec54.png","STRAX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251105/eca5c918-2ff9-4fd6-9b28-1bea4b7a1385.png","UNFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201117/6d7563cb-28f5-4b93-a4ce-5297415555cb.png","CVP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201116/3bae43ff-35b2-45c9-a8f4-698a7f2876ec.png","BCHA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201116/cecb9455-3144-4998-ae40-b59745b594b5.png","BOB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201117/022a416a-910f-48a8-93c9-324fac979135.png","PAB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201117/f7e4bc55-dc73-4cd1-bfdb-d4137f86544c.png","PYG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201117/54eeb38e-5bae-4105-afc2-1def490cbd2a.png","FOR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201218/1a9d9e86-72b9-4b71-8b19-69793c142f6c.png","FRONT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201118/cc5855c9-4869-4f20-99d8-6c999f475dbe.png","ROSE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211014/db08a7d7-75bf-40d2-a59c-ded7e6d9eeb1.png","MDX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210524/ecaec4e2-0760-436e-9df8-bf07e413a909.png","HEGIC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201125/2b1ab7a2-54f9-4268-93b8-69851c81694f.png","PROM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220712/74a1a4e8-f352-424d-b8fd-85c2d7e78ccf.png","BETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201230/c4f276e4-512f-491b-b651-9776578c9b79.png","SKL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201130/491ab92e-74e5-4eeb-bb08-3e6c50b17467.png","SUSD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201204/d061dac8-26c7-461d-a079-62953b7d7561.png","COVER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201205/4f0a86ca-fc49-4820-96e2-6756aa139d7f.png","GHST":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/470f1529-71bd-401d-962f-b479208f2957.png","DF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/72ac5fc9-76b2-41e7-a81e-e3b260eafe4e.png","JUV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201214/4593569d-c4cb-460e-8ba4-923d5154cf5d.png","PSG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201214/08ef1fff-0899-4121-8f85-8606c7f1a55a.png","BVND":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201221/820d463c-d853-4da1-9401-8eb51e6127a6.jpg","GRT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/7beb8b0f-af31-4958-b835-dc8489745770.png","CELO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/84fce1f4-a4fe-4721-ba12-3054ca72ce45.png","TWT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231017/c0a133ab-2233-4309-ab2a-f15713014180.png","REEF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201222/510ce59d-419e-4d00-aa95-f96cdaa55fbe.png","OG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260122/f5688824-9964-4774-96a4-f193b37f6d01.png","ATM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/25c2df41-b796-4cf4-900d-c15f16480ce3.png","ASR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201223/32ff8f55-c0ff-4793-bf21-16a8c71f6c16.png","1INCH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251009/08139611-18cb-48dd-af89-eed7d009016c.png","ONX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201231/dfb70c1e-85be-4479-906b-c60365fcac91.png","COVEROLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201231/80846842-cd3e-4fa4-8454-e231e622bbef.png","RIF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/f3256fa0-72ca-49c8-8e7f-8d384e43f5c3.png","BTCST":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210107/42cb93e4-4078-43f4-afa3-1f0c350e7483.png","TRU":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210119/f5395ef0-4177-4608-8a70-9dac73fbbc50.png","DEXE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231023/55f9d432-a1a8-48e3-b5c4-2ae16eb89679.png","CKB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220311/c3b719e9-1f2e-49db-92be-ef57fc0534a5.png","LIT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210128/4499a763-f048-4d3c-a77a-039e3ff5014e.png","PROS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250114/81f9b74d-d9c3-4384-88a6-349748951994.png","VAI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210204/46587db7-0a31-494c-873d-04e2aa780fc8.png","ZCX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210204/86642451-e882-473f-8156-01aaec6365a3.png","SFP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220817/e1e8124f-e298-409b-849f-9b725f390db7.png","FXS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210218/bb15375b-eed0-41b9-9596-0cfdf9879173.png","DODO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210218/4b7a91f3-0a9a-4ca1-8e7f-128370eba08b.png","AUCTION":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210224/81fb7676-fedb-42e0-b227-b9f219baf8a3.png","UFT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/5d95591b-3452-4f75-be18-6629316f0f29.png","ACM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210224/78c47d06-6f8d-40b7-b3b2-9697853e85d1.png","PHA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210225/8b78389a-dd02-487a-a41b-ebc81acaf276.png","TVK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220707/5f405190-deaf-45a0-8bb1-41f07cbd27b7.png","BADGER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210302/83ed5cb5-24d1-4ef2-8c56-80275f0afdad.png","FIS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210303/03fb7293-60db-4230-9236-695928686ae5.png","OM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220819/1ecbe0b3-a11c-4841-a8e3-5e96877a1c74.png","POND":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/a5ea240d-a7fe-4ee2-849d-b3965afcb9c5.png","ALICE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/def7ce9c-35f6-4d00-bbd6-bd01938590c7.png","BHD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210310/06337ed5-845f-4d0c-a285-957c70bd3af4.png","OMR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210310/f3a05c68-7658-4ed7-960e-ae892e5ac596.png","DZD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210310/004cb4d2-ee6e-4a40-971e-76521740d38c.png","TND":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210310/53cf23da-a105-4b32-b52c-9e0efb3a3656.png","SDG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210310/cc410c5f-97c3-4654-aafa-454c35c590e2.png","DEGO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/f671fe84-43f3-4062-a123-7f67c80f5df0.png","LOOMOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210318/d6e342a6-8a76-41e5-903f-f40c2f0180a7.png","OMOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210318/df654bf5-5425-4ab4-887d-ae721315d32e.png","BIFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210316/e495559b-0a95-4f84-83dd-c8ada70312b8.png","WETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210317/9aca3918-6794-48ff-9392-19a38847e4df.png","LINA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/acc078e2-333f-4b61-ad58-cb4a7dba3ef0.png","PERP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230124/91af0f16-c672-4b2c-940e-da6998b1fa23.png","XYM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210322/069f8559-49ce-4277-8560-55e87986b76a.png","SUPER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240223/236751e9-9784-4f2f-a4ff-d39cd4bd7fff.png","CFX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/6ffa7f2e-3327-4316-9081-a0819e53c8e8.png","TKO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/fcdce56f-f979-4c96-8559-443ea9cd0394.png","AUTO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/4d4c1835-8f0e-41b7-9def-e4d2de2ac76a.png","EPS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210402/04fa6e7c-9958-4c4d-a65a-53bab409eb8e.png","PUNDIX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/d3ed884e-2ee7-441b-8764-082965bb6769.png","TLM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/2edb3088-8008-482a-9e9b-d82b41afb31a.png","MIR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210419/56e3fad3-69be-4908-8943-4c461830f5c8.png","BAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/def2b435-98fd-42fb-a52e-7fdec69da47b.png","FORTH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/6881f7f7-5b35-43da-8d2e-7eeec0d03309.png","EZ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210615/a358bc1d-380b-4c9e-8160-3252807aaea7.png","AR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/75fa6e90-cf43-4b6e-8aa7-4e29088602ae.png","ICP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/b0a24999-f7b2-4ae5-b1f2-083c9df79447.png","SHIB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/b017e300-d68a-48e0-ae8d-7f83390e4750.png","GYEN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210512/7232a3a3-2683-465d-a7eb-baa9a99cdd0e.png","MDXT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210519/70c8ebba-e2c8-4f23-8e5d-de2504b49faf.jpeg","VRT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210518/9521d90e-006b-46a3-bc72-cc39ddaca187.png","POLS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/808dfa59-69a7-4eee-a08b-26ad20463cb6.png","AXSOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210524/60641689-dc64-4d95-8cc3-3d5ccab35061.png","SLPOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210524/e1411ceb-11e5-4767-bb14-4506ad6dfeb7.png","LPT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240719/2523ce29-31b1-420d-9080-67546072ec75.png","ATA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/22023ebf-7a29-4100-9179-bb6172bca26f.png","NU":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210604/a575d070-0e5a-4dcb-9c27-790731f30bcf.png","MTLX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210604/ab3c5278-ffef-4b6b-b774-d52bf5a43726.png","NFT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210608/45857691-5ed8-4a98-9353-e795df38b9cd.png","GTC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/7d049c5f-3d90-4e56-b449-2475c34651bd.png","KLAY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240826/f9976f76-a103-477a-9a3b-7902fdd0223d.png","TORN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/971ff6b9-9360-4c2c-8498-7289c6e81c39.png","SUNOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210613/87ed3fcc-c7bc-4e7a-b708-5b9542c43928.png","KEEP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210617/09a474b7-9fe8-47fd-8fc7-c7a8e4470c8c.png","SPARTAOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210624/18cc760f-4a5c-453b-9ee9-fe4911b93616.png","ERN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240523/e0969db2-d7c3-43b5-be1f-564b352c228b.png","KEYFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210629/71b83d76-4c8c-4aec-b8b6-7ea4d2f3f306.png","BOND":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/d86746aa-22f2-41ce-81c5-5d8284709fe8.png","MLN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250605/683c18fa-0ea5-4f86-9a73-c008f1b9b46b.jpg","C98":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/8e480e84-0408-467e-a883-7df06e58fd6e.png","FLOW":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/e963718b-7589-45a1-94a8-974978ce7032.png","QUICK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/253090a9-62e0-4928-b7f8-ce9e83b76db7.png","RAY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/356d7f34-6578-43a2-b994-5a1e708e422b.png","MINA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/4778a5ac-b23c-4ee8-b40c-b86b8fc4d911.png","XEC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/470e3c9b-e96f-47e5-a3a4-41ae2f5c42ca.png","VGX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/9cbae786-7c05-4fc0-9ea2-fc894cc66cfb.png","WAX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210818/268cf749-d1b7-4294-b5cc-3e357cabdffb.png","MBOX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210819/31d87ff0-bae4-4e93-adac-99cfd75afdef.png","WAXP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/72df1c55-644c-45a5-96bc-56316d015b81.png","TRIBE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/892e37b1-53bf-493d-b68c-82dc52d3aefb.png","GNO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/8df21532-157b-4db2-abff-9570e5d06f69.png","XDATA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210830/cdc05665-7aa7-45f2-8165-09b6b6f1d41e.png","USDP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/c39c01c2-f6cc-4f18-8415-182e586fb791.png","DYDX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/3d0a3cb6-4ebf-417f-adef-694ab90c19ff.png","VAB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210909/2fcf9f47-9236-4102-9b2d-45547b7c4c83.png","GALA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/93b2779f-b858-49ce-a28c-fa3b9a4b02d1.png","ILV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/ab37df62-f419-4d89-a732-1d87d9c219d9.png","YGG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/1120eaaa-3c2d-4029-8c1a-ea0882f0cd7d.png","FIDA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240624/6d08c940-09ab-493d-9633-b97cd253b18c.png","AGLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/e074c75b-96a5-413f-8231-17e1d22754c8.png","BETA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/ff70f83b-15cc-487c-be36-ac67d62a055d.png","RAD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/d80197d1-07bf-4357-a0ff-55c63edacae4.png","RARE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/fc0beb58-0966-4730-b971-1b8e77abd3cc.png","SSV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/44867bd1-d6c2-44e4-ad47-18c259ef9b4d.png","LAZIO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/2d9eea37-acbd-47f1-8a53-de1980cdd2ad.png","MOVR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/e9d250d9-9100-4851-9f98-9b6edbde6881.png","WSOL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211021/0b393efd-0f0e-4f8c-984a-21dca3188660.jpeg","CHESS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/e3c31d90-01ed-43e2-b97b-ef9ef1aeb6cd.png","QISWAP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211025/b13d9df3-d0ff-4645-b893-2ec97f22ff3b.png","DAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/6c6e5304-e74b-4a4b-96c1-6fb28c2b224e.png","PHBV1":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211101/b52020ba-e3e4-42fb-9ed3-e9163e0b813d.png","ACA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211101/b59327bf-31ed-4dfd-b54b-fe0ce6423712.png","MA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211101/7ea32467-6528-46ae-923f-c28c127f58ed.png","ASTR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211101/e1b90e36-2b64-4683-89f2-abf35ef4dee3.png","EFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211102/e3931c06-0949-4531-a517-2dcb4127e6a5.png","PARA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211104/6e7975b0-54c3-4954-9353-ea0f10ff6995.png","BNX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/806bf0e6-98e8-4593-bf5e-21bc5b72c879.png","RGT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211105/18cfc5c6-d6f3-4d6d-8702-bf4ab2c26aa2.png","CITY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/6dba2796-c081-465d-a5e0-c4163e73cac6.png","ENS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211110/41e21941-ce24-460f-a6bc-ef9beb66e711.png","PORTO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/54b1601b-1c77-44ad-b0b7-91df635a96bb.png","BOBA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211116/36b39251-1c5b-4c3a-99b2-c16fac837edf.png","SGB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211118/0dbe5acd-af93-4cd8-b94b-4707960e45c5.png","JASMY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/981a0181-9a85-4b3b-86c7-65e044a1e2ba.png","AMP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211123/6a964611-3430-47f2-8ca6-bc8939b228c9.png","PLA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211123/57140f25-ef37-4e1f-bf26-a7688a0c057a.png","PYR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211126/75fb558b-ba94-4bae-8c4e-248e58b56d19.png","SANTOS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/4d8e2aae-71c2-4286-ab1b-a3aa57f68c75.png","RNDR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220726/41abde48-496d-46dd-9478-e972bf10a08c.png","ALCX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231024/bb11d071-57b3-46a9-be6e-ea5aba0e270a.png","MC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/7cd97fb7-06cb-4a37-b08d-7aaf57c8bcfc.png","ANY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/a01fc3d7-32f3-4cb0-af64-56324d107d98.png","LTOOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211206/6992d2f4-f87e-4c51-96d5-d7846776c8f5.png","VOXEL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240507/88fbc956-3b08-4f2e-b40b-1f7f6d28bdb5.png","BICO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/4c57d13f-9ba8-4af1-a268-209f96b4e8d7.png","FLUX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211210/14ce15d1-c481-4b97-a035-dfc584bfde34.png","UST":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/b6cb4d0f-ab06-46a5-b860-e80140b8a222.png","HIGH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/338cdc02-98fb-466e-aa75-4aa05f06e543.png","OOKI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221128/3185250c-c2d6-4c57-a8e7-c0053950447c.png","CVX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211223/d9f56cce-aa12-4351-bc9a-710f1a53545e.png","PEOPLE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/fca13cc6-3034-4136-a740-ecb8af48d53c.png","SPELL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/508e8baf-8d2b-41c3-8729-59fbe0335a5e.png","PURSE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211227/37271601-f950-4bc2-8c91-2bd5d6356ac1.png","JOE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/729e5137-3f04-4441-821a-8d2e2c24160a.png","PYROLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220111/d191f56e-89bc-4d92-a84e-395f727569dd.png","BDOT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220104/9cf24f2e-09ef-4d9a-b0d4-1029a7ef833b.png","GLMR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/20211a21-274e-42e5-858b-d54460e5f430.png","ACH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/5d8df6a5-f664-43d8-a921-df75bef0210b.png","IMX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230112/63426e7a-d347-47bc-ae01-8d5593596b8d.png","IHC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220114/ce4f9984-5b38-4d65-bddd-0a65d6eb3c9a.png","LOKA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/716c479d-dd09-4e01-83f3-9ef16928019b.png","BTTC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220117/855a404c-52c7-4dab-ae56-eb2bbb6f4c55.png","BTTOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220117/289d8ffb-e876-43c7-b6ff-627efa4adee1.png","SOLO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220117/e0ffb267-f26a-4c99-96d1-e282b2549b36.png","ANC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220119/1034060e-4074-4d4b-a087-ccd7ed499d49.png","API3":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250430/5de47c94-0711-4946-b6a0-ccc89964dab9.jpeg","XNO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220125/9430e2ea-73c8-49b2-9b4c-4eb166caf280.png","SFM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/bade437a-057c-4cee-8c23-e2d7632bd4a6.png","COW":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241106/8f12403e-7833-425f-8b81-977f6b6753ec.png","WOO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261023/7fb795e6-abc3-4796-86cd-2b3140592368.png","ALPINE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220223/9cd1d6e6-c674-48fc-a9da-62253a4ce5f0.png","T":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220216/f4502845-4d8a-4416-a854-9cadfea404af.png","NBT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220218/319d6cb6-bf38-45ab-a24d-445a0b26de8b.png","LTT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220218/4392b605-458f-4ee0-9d63-ce734601166f.png","KDA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/17c8592f-fd3a-4962-9036-185511a6460d.png","MNTC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220404/89587493-af4d-40de-a19b-b4ccef4cda6b.png","APE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250929/455dde84-5779-4c55-9970-3470cca4799e.jpeg","GMT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220301/38ece034-cbaa-44eb-89ce-42013145f9f7.png","MOB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220315/d1479024-4c04-4a00-bcad-4f6761b4dde6.png","BSW":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220321/ba102abc-1da3-4de8-9edf-86c0923f4d62.png","TMT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220328/c0847f33-db91-4101-bdbc-14eb5cf3998f.png","MULTI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220330/422b608f-57b1-4850-b866-323777858370.png","KGS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220330/5b08705e-5919-4c0e-972f-7624e160f2f3.png","TOMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220404/eead64b5-fcaf-4968-84d8-690acd6a45a9.png","REI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220506/dea601b9-8a93-4a8c-aa87-ae245b272330.png","LOOKS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220414/62df39de-0321-477b-a91c-465bd79d180c.png","ELON":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220414/0323e208-7388-46d6-a674-d549f6a60e52.png","ATEM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220422/8376f83c-678e-498f-9d18-721fb116f819.png","BOO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220422/7f332b43-7353-4f36-a99c-d210690a480c.png","GST":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220422/c6ef07b8-2345-4767-8bb6-f2a6d5b10dfe.png","USDCE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220422/4ed22a01-75b9-4ec7-ad64-7679aef27c2f.png","USDTE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220422/5876ff0e-7927-4d3a-85ff-601cd2daf622.png","GAL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220907/4e3c263c-0899-4640-9f50-ad4fcd1f4bd1.png","NEXO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241105/c9d7827c-2f97-4ff2-a990-7f59b8107878.png","SPIRIT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220506/9b87c959-9327-451c-b089-71265be44ac8.png","BASED":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220506/9b14939d-84e1-4673-8912-56f88603ff87.png","EPX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220516/72e64f1e-3012-4c77-ba58-9aba2e4c69fc.png","LDO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240423/956965ce-a877-4d3f-a1cf-4e69bcc40d3c.png","MIMATIC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220518/39e8f7a6-dbef-4902-96fb-20156696c273.png","AFN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220524/8346e33d-cef4-4cc2-989d-bf7cafd97f5b.png","JOD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220524/3ff51c50-d720-4a88-b036-b02560570729.png","KWD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220524/73e5672b-2016-4e2b-aff2-6a9ce26bc21a.png","BND":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220524/85ea1bfa-d912-49ed-a940-d9359343d318.png","MNT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220524/69ce7ee3-bbd3-4600-bd4b-5d1618b895d4.png","AMD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220524/142641d7-2e10-4f6a-9db5-44c4e32d6be2.png","LAK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220524/fe81a9e4-abea-4946-a250-07d9faf677ca.png","KHR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220525/4e89bf52-8438-4f9e-870e-7fda318b6b3e.png","USTC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220527/c259c0e4-c50a-412f-9d1d-4efc64c25136.png","LUNC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220527/ac6e1e2b-a18b-4ab7-9d0b-18104b78fdbe.png","OP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220601/369d7a6a-1afe-49e1-bc55-b903bdfc470e.png","LQDR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220606/5af83760-71c9-4cf7-badc-407fc3060e5c.png","XOF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220608/440698f2-4fa4-4c2a-8d55-d9f0eb94c845.png","XAF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220608/7a01ae85-9e90-4aa3-bc73-0ab0797779c5.png","ETB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220608/cb6355b5-2ee8-4347-b494-2687f155fca0.png","TZS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220608/f7b105cd-9113-4d2f-a287-72d19ab3a36c.png","FUSDT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220610/ba04f3cf-6eb2-4bd5-af1e-067ba6fd605d.png","FUSDC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220610/4aa9558c-4cde-4eed-8ddd-fdca0493e958.png","TREEB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220610/c1671c76-8a76-4937-ab89-1bef7647d4d3.png","BRUSH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220610/36004399-0844-4b22-8f19-8d53ab7f9dde.png","LYD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220617/3db04892-8587-4853-83d9-7b55e9a2df20.png","LEVER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220713/692f05c2-eaf0-48d4-b187-58d65545e330.png","OGV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220715/70af8ee5-2c80-4171-9384-2bac4aea0525.png","TJS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220712/bf32a20c-d361-4240-9d78-bd06b49e9969.png","QUINT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220726/11fe3be5-c067-4d10-80ab-aae537d9263a.png","GQ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220726/fb12cf18-c2dc-4c10-8a43-711b3cd74291.png","BYN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220809/43d84af0-306e-4d27-a0bf-6efcc0b8c304.png","STG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220819/85387f43-c66f-4e83-a443-483fb330fd7c.png","POLYX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240529/19cba355-06bd-4c3b-8dd0-cea69d6f458a.png","ETHW":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220915/8a5f5fe0-efed-4b22-ab1c-42f9ed12d812.png","TAROT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220916/6c0ce1d1-287c-4bc8-a95f-ee28bd183ac6.png","GMX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221005/5084ffc7-dc4a-4850-8647-079ed674ec7e.png","MMK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221014/00805635-c395-41fe-bd05-e354c253d5ec.png","APT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221017/f3dff438-2cc0-4d32-b419-935ab660b3ea.png","FLR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230110/5b1f7232-8038-4ba2-80da-30a7a761ec7b.png","OSMO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/4b00737b-8fea-440d-bcdc-b63a51dbdc48.png","HFT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221031/7bcb7043-d345-485c-9cc5-a3b3093459b8.png","LIF3":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221110/0d54a698-c3d4-4ac8-a25d-d39df5968188.png","STMXOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221117/bb7837d7-aa9e-473a-aec6-00cf987a40ab.png","HOOK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/2e81276a-7767-4ed2-aa85-d44b95b84499.png","ETHOS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221128/3a98439b-12ec-4357-9753-ab7b0a06dda1.png","MAGIC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221212/ce37a584-e8ec-48aa-ae8f-a868e094a527.png","HIFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230317/47a10ff4-f24a-47d8-839a-516992916139.png","VELO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230109/7f57d2e7-583d-4ed5-b7e9-0be116c8001e.png","RPL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230118/8eb21779-16da-41d9-9064-64d2bca94751.png","GFT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230130/7c496619-402c-447b-9fa8-62342f09f963.png","GNS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230217/ffb2bb77-afd1-491b-8d9a-2cfeb8bb7c6b.png","SYN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230222/d7a07df2-9d4d-4ed3-b8b4-8d277f68812c.png","TRXOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230303/7e3028c9-3f45-4e8f-8245-c31cf86d1353.png","STGOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230317/cb392bb1-2011-4180-8b0c-a5c9e50248eb.png","LQTY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241106/de6b3811-752d-46d7-9c77-4e2dc034304b.png","ID":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240423/519bf329-f3e9-4aa0-a810-8361b795a890.png","ARB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230321/d33c0f1f-f989-4ec5-b4ce-9bbe82829d0a.png","RDNT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230330/56cf1650-2746-404d-93c1-e8bef8820147.png","RDNTOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230330/08b522ac-8532-4e73-8844-24ce55350e8b.png","EDU":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230421/bf251974-14f5-4bab-bfd8-277a19383701.png","WBETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230427/59f88a2f-6656-4c37-836e-694e0c533c75.png","SUI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250426/29b2a289-c671-4a28-ba59-4b57bb748900.jpg","PEPE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/a7120d40-14bd-4332-80fd-cd483ffbe086.png","FLOKI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/3665df05-f705-4200-904e-9558dad558cc.png","COMBO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/62673a1e-a3ac-4610-bd05-bfd4c14fd185.png","NTRN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/35c29767-0d64-4e1f-a6a4-15d066bdd109.png","ARBUSDCE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230613/92b6419d-58de-443e-b5c4-67e2038ecab2","TUSDOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230614/e727a7f0-e720-429d-978c-5a27491845a7","MAV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/b6c43331-410a-442d-a38f-01e8a1223421.png","FDUSD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241014/ad54a5e1-156c-46c3-9359-cf95bfcf3346.png","PENDLE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/e31a7ece-5df2-41f1-b6e8-7ca74f938d97.png","ARKM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/0977f4ab-5955-4fdc-b67f-f05c26a0ade3.png","QUICKOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230724/3184a053-12bc-42ca-af97-303641282eea","WLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/5e63bd55-8a04-4666-baf8-84a5a7048c4c.png","GTQ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230727/b9ac1923-7720-459b-9256-1004c1adf3be.png","CYBER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240517/65b57121-d030-4257-b839-e8434ce2ba82.png","SEI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260521/1c762ad5-137f-48f8-b1cb-e5b39d0e0633.png","FIN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230814/4f3c9a35-a731-4e4d-b1fa-1d70d571aa58.png","AVAOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230828/1041ecc3-93b9-4e08-a29f-09780227ca67.png","AEUR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230906/3d050043-18d0-4a21-8007-e12e67a75320.png","ACHF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230906/44bb6a03-d5a3-4bf9-98ec-e1852b91334c.png","OPUSDCE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230913/f5fd699b-7bb6-401e-b1f8-919fe032a151.png","EURPS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230922/69d8672a-278c-4fd7-8e26-3f2ecb8e5460.png","ORDI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230926/e1520879-9cd8-4259-bb0b-ad1d19f2c4f4.png","BIFIBSCOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231023/d30f79ce-5290-4135-ad2b-df38fd44fc7c.png","MATICUSDCE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231023/8a6a868a-8a0a-4982-aa4a-26a8ba5a94f4.png","MEME":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231027/1fe7a9d3-2f97-4a81-b6b0-51e9c7d1e6af.png","TIA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231031/d8bdcc47-6653-4e27-bd80-4a9a8921872c.png","BEAMX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231103/3ac6517b-db43-4c7c-9b64-8c9d449709f1.png","ZKUSDCE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231102/1fe80679-cec8-4af0-bcb5-4535defc14db.png","VIC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231120/e6784e99-a73d-4e3f-a5d3-1120485ab7f6.png","BLUR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231124/53b9cf27-aef9-4d70-a588-d2d2ae0eba3a.png","VANRY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/62dd2e26-521c-4bd6-bc84-107c9b54e89d.png","JTO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231207/30e96b78-fd5c-4d4a-9b09-a6ad86702c63.png","ACE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231211/3e5b4f09-6276-4c0f-bf92-3f7de4020428.png","1000SATS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/3cf37197-5859-4bae-be73-d9a0b41f39de.png","TON":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240913/20980f2b-3714-418d-a35b-07b98a70c0f7.png","BONK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231215/c82e3e80-e26e-4ccb-8f59-ff22b21c3cb7.png","AXL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231219/76222466-68ec-4dbd-8d7c-d159d6cb1a31.png","BWP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231222/20873b35-9e1c-4acd-88ab-c6334e4dfce3.png","GNF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231219/384162b9-a028-4e66-8b3d-eeafaddb5c28.png","NFP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231219/386c73af-7b2c-4608-ae2e-9d5ac62e9851.png","AI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/a0308dbf-913f-4b5b-87bc-d8877d6c3c02.png","XAI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250811/2dc72d9f-160d-4548-b97e-55df7edab873.jpg","CREO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240111/9c05e4fd-79db-453e-8ee0-65ec8b31592d.png","MANTA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240115/10e66475-7a42-4a81-8943-5afb1f61f538.png","METIS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240311/37cecf66-50ec-4536-8e87-25dee04e97ed.png","ALT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240117/5b268e58-53f4-48cb-b78f-13b63be5543d.png","RONIN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/36f0a60d-4e5c-44fc-aa02-c549b7aaa8ad.png","JUP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/c284f43d-0e25-4da1-aaa2-23bfe791e121.png","PYTH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240202/97ed56a6-7e6f-4fd4-a44e-395e8f3c0584.png","DYM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240206/56a7a6e3-dae3-445f-bb81-23f220fba940.png","PIXEL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240221/a400e124-6c71-4eb9-9aa0-a37b1fb7cbf3.png","STRK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240220/55fcd8fb-bf2b-426b-9cb7-2a300868cce7.png","PORTAL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240229/288d85a4-f96f-42f1-84b8-696bca5c2a09.png","PDA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/70efb171-711e-4d42-b29c-e53a8574cd25.png","WIF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240305/ca762203-3b9c-4315-a052-fca62900b68e.png","AEVO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240311/5fb96541-a260-412d-85ab-b6dbed87bb01.png","ETHFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/06bd7f9f-c835-457e-a473-44f00f9dc546.png","AOA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240315/2bcfc3d4-34a6-4632-8895-6c7483f96a3e.png","BOME":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240316/717f8be7-1ebb-46a6-884b-16eb0b0e48f9.png","ENA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240329/2ec2f51d-813a-43da-8b1a-0d27b8ad744b.png","W":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240402/dc129753-47be-4b7b-a1c1-722948c20885.png","SAGA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/f8b09cd9-7e62-4828-84bf-efb0df98c96b.png","TAO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240405/e46210b3-26dd-4eeb-976c-c209a90c3613.png","TNSR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/6db442c4-2cc1-4c9f-80a4-f630db19492d.png","OMNI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240412/e407715b-c875-48f4-9626-df744491f6f7.png","MERL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250702/c75a7af8-2e8b-40e1-9be1-eb35219b2015.png","BB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240425/27776dc0-2561-405a-b365-79ee16a930b2.png","REZ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260910/d095051d-3b97-4ba6-b8d0-b9afc55992ce.png","NOT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240511/7e7d2a4f-18fe-4f43-bbff-ec0a4ddfb739.png","KOM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240523/298a7d34-9de9-4e80-bbad-cb792eaacfe8.png","LISTA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240524/ee977d5b-2fbb-4589-8856-8f5bdefd89eb.png","IO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/d063c868-6765-40f7-8eba-433bd13dfa59.png","WRXOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240611/36b36c9c-735b-41f2-937b-7db55db8cb9d.png","ZK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/dd07668e-fab3-46ad-adf2-62df1c300708.png","ZRO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/e95e5c1f-f407-4685-b040-e9adf6cdec23.png","BNFCR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240625/75a145bf-fe5d-4086-a92f-ff95e34853a9.png","BLASTETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240627/1fa03ae4-97af-4891-97ab-73b87ce24ee6.png","ZMW":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240708/002bd2ac-80af-4a9d-b203-2bbde60522fd.png","VDAO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240709/76589b79-72ed-42e9-a4b3-ad340f42a59a.png","G":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/6421504a-eb28-4931-984c-0166ef171346.png","BANANA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240718/eda12d5a-d135-4d90-b6f2-3bc8ffe3d409.png","RENDER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240723/686b322a-b63a-4231-910a-eeab1465b358.png","KLY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240723/cfd26626-9590-4ab9-8df4-54f9d18b995c.png","SLF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240829/431deeab-5934-40eb-bc58-2d94ecb5ec16.png","DOGS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240821/2e948a93-a01a-43c9-a7df-367451026854.png","EURI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240826/6193b3d3-bd09-40a2-b54a-a241fa99563a.png","ONDO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250515/3abb7d89-0fac-43ef-8be4-a95c19dd5653.png","BNSOL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240828/7240a723-d0c5-48dd-873d-0638cf8d15eb.png","USCX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240903/911e8a75-f1a1-4fa9-841e-aaa603168ff0.png","LUMIA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/9c66b2a0-9b26-41ac-b88f-a8c6a8263f76.png","POL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240909/bb09660d-a1cb-496e-8a9b-92db30904156.png","HMSTR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240926/8780da90-2a87-4f59-8839-d77c99dcf0cf.png","CATI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240925/436053ad-bd56-490b-aacc-bd15be9186e3.png","NEIRO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240916/0d983347-fb26-4a39-835f-ed52fa23f003.png","TURBO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240916/71f8e087-5da6-4ead-8949-334fb0fadd30.png","1MBABYDOGE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240916/ac34b858-aa93-47fc-95d2-4c32a4e93ac2.png","EIGEN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240930/d12b2f3a-3187-4c78-ae94-338dda0533bd.png","SCR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241009/76c847ec-bb01-4e67-ae19-674caf3dc799.png","BDT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250513/0712329b-a4d5-4e96-a81f-53e23774d9b2.png","ZENT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241028/bbfa7df4-33c5-4a04-ab89-da9c2be40cc6.png","BFUSD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250924/43e72df9-3452-4c64-8e52-3887f004b49c.png","1000PEPPER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241101/428f177e-83f1-42ca-ba03-32aae0efa105.png","KAIA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241030/24e1f60c-7cd4-44ee-9e82-14e50171e5d4.png","CETUS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241106/c96ba12f-7a70-4155-b6dc-1cbcdc7a09cd.png","PNUT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241223/08cfd585-774b-41d1-ac84-c734d9f294d5.png","ACT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241111/17684754-d5ff-44df-99c2-64b65afd7e63.png","ATH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241112/db5521be-554e-4401-887d-00cd46524e8d.jpg","USUAL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241114/594f26a8-1328-4ea7-ac54-1a75a22d31db.png","THE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241126/5649a22b-d487-4402-a2db-c5b23122b221.png","KYD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241206/07158720-4b98-4ff8-8de0-d609883f4def.png","RWF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241206/9c881083-7f74-4139-9d89-bda2d3195c87.png","ACX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241206/1db171d5-18b8-4d12-9695-4ca10beddc14.png","ORCA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241206/109144b0-b969-4595-b4ff-b908cb7173a9.png","HNL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241206/894add8c-14ec-4c8c-801e-9b81b882b6ce.png","NIO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241206/952732b7-ff0f-43ec-bbe7-ebda7db7612c.png","MOVE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241209/ca412c98-ca05-459b-b5e4-bd9c9390f3f3.png","ME":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241212/08b96d89-de22-464a-8d96-cf6a5a7e26aa.jpg","VANA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260424/95845911-5a4d-48fd-865a-766f802633c3.png","VELODROME":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241213/02067ba5-dbc2-42c2-94e8-753e82b4c746.png","MONKY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241219/1f0cd41e-e782-4b9b-a748-d1b8128e8782.png","PENGU":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241216/bc24be66-84af-4277-b8fe-528bc821c20c.png","1000CAT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241216/4eb3b103-b10f-4290-a496-9ed97644c17c.png","BIO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241223/4ee17e31-feca-455b-a3d9-fb6e26e9deaa.png","MUR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241222/715825fc-255c-438d-b4ce-f6b1766c7c5e.png","LSL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20241222/1cffdc8b-4d12-416e-a480-735583e0146d.png","SOLV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250103/aae08194-ba1d-49fd-8466-b3fb930c9a1f.png","D":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250108/e021b2e0-339d-40b0-a863-02578a5aaf1b.jpeg","S":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250109/232328cc-6176-431a-8ba0-67e8885d3809.png","AIXBT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250110/abef298e-9d78-4573-aa49-0d649855e99e.png","CGPT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250110/2e4bc144-75c6-4421-bb9e-05ad979bb0b3.png","COOKIE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250110/b1d0f7e3-b61a-433b-9c64-375af94a2c00.png","SOS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250113/9b9a906a-8c9e-45d4-8093-3fc499138d9e.png","VIRTUAL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250116/3a8d3ce6-39e8-47d1-a5b9-39a2a7ac6fa3.png","TRUMP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250119/c3b580a8-66a1-4887-b464-f25e22ec6650.png","ANIME":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250122/34059875-d0a5-4216-ae38-eb02b8e740f6.png","BERA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250204/4542b6e1-e8de-4c26-885b-afa9c94fc1ea.png","BTCX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250726/8e81e2ad-5a5b-468b-b8f4-4baa3163f2a0.png","HEI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250213/b58b4b52-8cc7-47ad-afe5-732baf9cd251.png","TST":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250209/3d65302e-8296-4830-9f40-411c73a4570f.png","1000CHEEMS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250209/875e65eb-bd42-4430-8362-0ff6b4d35781.png","LAYER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250211/6eedd01d-9b34-45b5-bf88-60c5738ebe17.png","CARV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250213/f6c87124-e223-4bb0-98b3-65d05d41e5ca.png","KAITO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250219/5f08dfc2-16a1-49c4-a59b-233f3f27c06d.png","NIL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250224/504688d6-5c4c-4a67-a6d5-1e9fcd08e28f.png","SKYA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250225/0100dfc3-d1a5-4946-94fc-c6c04c12685c.png","RED":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250225/ef913d47-77ac-4544-9a92-28d669bcc704.png","SHELL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250430/6e32b47c-824b-4092-b9f0-505ece9e9f40.jpeg","FARTCOIN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250227/965fbc74-a3c0-4c4c-b8a1-3c68c62b9255.png","GPS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250304/bc0e89b2-f5c6-442a-8800-2673ab917b02.png","XUSD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250306/a39b505a-22e2-450e-a8e9-7522a2bab938.png","EPIC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260310/b5ac3299-7140-4d52-a97d-71b6ec8b8daa.png","FORM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250320/a3d57e5d-3a9b-4e01-8179-69fa887b96e9.png","BMT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250318/100f8e60-c7f9-4e29-93ac-8b1eeb8f92d9.png","GUN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250505/0aec0e5b-eb76-4b20-a810-406c00af39d1.png","PARTI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250324/0b93c129-a18f-4820-8d3d-6fa2742e8dda.png","MUBARAK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250327/0913eea0-4ebf-4a21-904e-6261141fa51b.png","BANANAS31":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250327/c66cc7c4-e2fc-4d96-960e-8e3027ddd7ad.png","TUT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250327/a86cfa26-67fe-417a-ac4a-ebf30ceabbdb.png","BROCCOLI714":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250327/19199629-9ee8-41fd-82a9-551d5b5690af.png","KERNEL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250401/811c362e-e863-4960-a47b-2b9dc2c8dc1e.png","BABY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250409/0a706316-b77e-4d64-baef-42d8a611782f.png","SLE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250409/8b1339fc-cebf-46e2-a420-6666860b6252.png","INIT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250418/f5aee34b-6452-49df-84c9-544027bccbe3.png","WCT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250410/9b5eef31-fe86-40da-8eb1-4e27a3236dbf.png","BIGTIME":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250411/1aaf52b4-d65f-419b-8efb-b23a0ed3dc55.png","PLUME":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261023/973729c3-2ff2-420c-b10f-6d9d09cd0bf4.png","MORPHO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251003/c5a6130c-fbc5-4508-9a3a-65501e8ea84a.png","SOPH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250528/2721b0f8-1535-42ed-80a5-4032daf82af5.png","HYPER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250421/fcb4368a-265f-43f8-a234-d17d3e33ec67.png","SIGN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250425/b1ea90f3-860c-4528-b68d-5df25e21d4e3.png","MILK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250429/04a41fcb-c364-4118-b807-abb09549a5aa.png","STO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250502/e64b4f86-5a09-4573-b68b-7af547762b8c.png","SXT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250505/9234564c-948e-4d26-b270-3aeaae66cd3f.png","SYRUP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250522/88214e91-aab5-4c80-9460-a5cddf3c2e95.png","KMNO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250515/32db5f83-79fc-4fa3-a654-a36b73f8c62e.png","USD1":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250610/76797eac-19c6-4e63-9b1c-9494e07e616f.png","NXPC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250515/023f778a-1ff8-40c4-af15-c99d9f4aae53.png","AWE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250516/45b017d4-bd0b-4248-bdbd-9749bcd222c9.png","DOOD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250516/b0c70e4f-a162-4fd5-b3a7-ff07f9020aa3.png","SNS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250516/bd3fc681-a0df-4526-a7fc-7babee770df2.png","HTX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250520/ca522076-e06b-49a6-8919-d4d340fa7edb.png","HAEDAL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250521/40f711e3-1c51-4000-bbc4-70489278008b.png","HUMA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250522/4e324a81-0373-4d96-ad65-a2d1cec2cf46.png","A":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250526/096003f9-3b66-4add-b0c7-2ec27e14948b.png","RESOLV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250611/cdd30bc6-e6c6-4cc4-b91b-39ac8170e2db.png","IXFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250611/f600190a-9d94-4c46-88dc-aeeda9c3302d.png","HOME":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250612/45fcd40f-4c89-42d8-8235-8b12167950b5.png","SPK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250616/22071ac6-bc75-48e9-85b8-7d90582c1342.png","SPX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250620/fc21800e-58a1-4b51-ae67-0ddeea2adac5.png","MOODENG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250620/b5b4ed06-4a05-4b58-9f70-c9db0a0655e0.png","POPCAT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250620/55dac27e-f37a-4c18-916e-ff13e339e268.png","MEW":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250620/505c3cd1-0c4c-428f-a3d2-285da6260467.png","GOAT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250620/8e84c536-d17e-48bb-bd6d-acbf0a5b2c21.png","ALCH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250623/91e076ae-7af9-4185-a47c-45ba141860df.png","NEWT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250623/233935a2-e2b0-45b7-96cb-3cfb1c3fa5d0.png","SAHARA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250624/f1ffc7d4-fc4a-42a7-b494-efd988aa55b1.png","JELLYJELLY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250625/b0a60022-1618-439a-bd2b-2700a46850e9.png","GRASS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250630/1cf0af60-c688-4c97-830c-c6f26cd32f27.png","RWA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250702/4aaeb393-2fd9-4778-80ab-3076b1466726.png","SKYAI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250702/aa944431-aea6-41ff-bfed-73a23dd3d75e.png","FAIR3":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250702/66ee75b7-51e6-461b-a974-5e4b9c34cc2f.png","AITECH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250702/fee95e0e-c1b3-470c-8586-80f3ceba69fb.png","MYX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250702/35336dcc-0d21-47c1-9822-791175697ab3.png","KOGE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250702/11c2cbb6-690d-468e-a7c1-8edc5db0618f.png","SOON":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250702/67f28db2-8069-4b05-bf63-7e71e65b57a6.png","LA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250709/7b127195-059f-4226-b011-5df8d0762e4f.png","CUSDOX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250726/ee8a8f7d-252f-4ee5-821b-7a5ccca8917c.png","USYCX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250726/381d3dc7-41c1-4d66-b6d0-f3c5499662f2.png","ERA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250716/63cbc507-41ad-41a4-907d-b6ba909dc636.png","RWUSD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250717/ebd673d1-efeb-4f49-9111-bd4c173f2990.png","C":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250718/e033419e-9eb6-41d4-a6ee-d0b620bd4ff9.png","SKYCOIN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250721/01d29362-771d-4960-9a25-879cb51897b5.png","A2Z":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250808/c75759bd-35fe-4ef9-b730-76b3a0f04093.png","SOMI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260505/e48f2978-df85-4736-b433-66f7fa2c0775.png","TREE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250728/01ec92aa-7045-4a1f-893c-5bf015d5cf53.png","ZKJ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250729/ed05e6e9-4f37-4fb4-90ec-4f5d232791e8.png","BR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250729/eeacbbf3-fdde-4094-a0fe-a9eefa8f414e.png","BROCCOLIF2B":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250729/27d3453e-c021-428d-b806-00999ff20fbe.png","USDTX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250731/96a249dd-5c8c-4aab-acfc-1e4101de9221.png","USDCX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250731/a72a50d2-fee4-43dd-b01f-fed6520381fa.png","ETHX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250731/1e0899fc-ed54-42e8-be8f-67e5df12dcc3.png","TOWNS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250804/ec39c1c3-721c-45da-98e6-cb6b6effc350.png","PROVE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250805/11ea7dc3-2b43-48ee-a7c3-87fb7b269bc6.png","MITO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250821/0fc2dbf2-7a89-4abf-a8d5-d999bd6333fb.png","DOLO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250827/4f8d27c6-b4fd-4227-9606-09882399b5dc.png","WLFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250901/f268a964-ba1a-4ac2-9ec0-6997ae9ca9e9.png","NODE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250905/fb3cc9a8-612a-4c4e-862a-d2c034ced526.png","OPEN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250905/e4bcb6e9-7714-4c5a-9523-d24928a6c768.png","LINEA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250908/ab0d2d51-d6e5-4a05-837a-2bba2f108dfb.png","LINEAETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250908/48cc2952-083e-40ce-832d-13a75b237d5c.png","USDE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250909/3ebae70f-2547-4f77-b35e-f8de920a0e02.png","HOLO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250911/533be9f1-3ebe-4dc9-bf35-66d84c747fdc.png","PUMP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250911/e4f746bf-8caa-469b-a56d-4038ddd0c109.png","ZKC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250912/09b822fc-b32f-4b73-9575-41ab155eb4dc.png","AVNT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250915/924197e7-2125-447b-acd3-878036eed703.png","BARD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250917/15b2cbfa-fa3f-4e3b-a509-5b64019d33ad.png","DRX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250919/7ba660fc-0a8a-4e2e-8b32-c35ecedde2ed.png","0G":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250921/137e9686-843c-469b-a8ba-df3b5fb6e968.png","HEMI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250923/7d5fe681-3046-4349-bad1-c524e84d4f1d.png","ASTER":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251006/5dc769cc-c302-4e3e-a5d4-fe5199f1cb7e.png","XPL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250924/4432fa9b-6c36-44c5-9a0c-3b54cc96e2cf.png","NOM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260330/c661c303-e7c1-4fa0-a181-3f35466881e0.png","MIRA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250925/6eebc31d-55f1-4a0b-82d5-0ff0791bb9e3.png","FF":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250926/5eb37434-0047-4e99-a219-e0b978448a0d.png","EDEN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250930/d5d92071-e7eb-4dc0-94bf-159769f67790.png","2Z":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251002/509252d2-1c2a-48a4-ac78-2fa397f30322.png","WAL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260224/38719179-54f1-4eb9-ac92-b0ce48a05d5b.png","MON":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261202/9821aec7-d9e4-4f69-89ce-2c41ab191f8f.png","HEMIETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251010/9d1b78bd-84e9-46d6-ac17-73cbff71be17.png","EUL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251013/17ef1a91-3084-4bc7-8f53-00333bf25d88.png","ENSO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251014/9258e19b-b163-45ac-8dbc-1ea640e11b00.png","YB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251014/bb5ddb3f-730a-408c-aedf-b572a73cd509.png","ZBT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251017/90e94da1-e088-47f1-a1ba-b13b8aa5c68a.png","TURTLE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251027/dd6b8c73-c201-4ba0-9ff2-c0cf19a17783.png","GIGGLE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251025/19ec102e-b7ba-42ec-8c66-38a27c74970e.png","F":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251025/d4892727-daa1-43be-a34e-03486f9d060e.png","ALLO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251027/082322e0-1fde-4645-8b02-36eab23f6d5b.png","APEOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251030/c9ac0141-1144-4648-983e-7b3a8baa44cb.png","KITE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251102/ecefa373-da7d-441e-b4db-e63fe4eaba01.png","MMT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251103/6abb32d0-aab0-41b1-a503-737910a0408e.png","BUIDLX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251104/bd88654c-067d-4bdf-90f7-f7a556aad54d.png","SAPIEN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251106/e7ff3ae3-36c0-4e56-9801-d683c53137cb.png","BANK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251113/35ce0395-0c9e-449d-9d98-7d7a0188e4ac.png","MET":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251113/35fcc6e1-7289-40b5-877e-483ff3eb68ee.png","AT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251127/01eacb2c-3d1f-43b3-9c1f-0704536e48ea.png","NIGHT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260128/4da4d8b7-2cd2-42f0-a130-098d6f520d57.png","KGST":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251222/b7cce72f-73fd-47e8-aaab-fca0006d7288.png","FRAX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260114/22d4184e-c974-4b4f-aef4-19d79bfff6f8.png","BREV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260324/d2486ab2-5521-460b-a811-aea4e1940b6f.png","MEGAETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260501/93a3648f-8dd7-4d87-9c3f-9c2ab823dc6a.png","MEGA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260501/8999daed-281a-4ba8-b291-7dcf9f50b474.jpeg","ZKP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260107/6b7866e9-150c-4f8a-8ac8-9ab5ae5db809.png","FOGO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260112/e1fedf49-d4e3-4e62-8794-8ec3dd6064d8.png","U":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260112/f65d34cb-fb83-4736-bf68-38836164df24.png","IBENJIX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260115/dce5dcaf-7977-4eac-a1f9-02304083fa49.png","GBPPS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260115/07be47f4-241b-4e2d-ac4b-e9b3ea4eb491.png","RLUSD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260121/75a0b9b4-1f9b-4e89-8b77-9ef94251e093.png","SENT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260122/74c332aa-ca52-4968-99d2-220ac77da1f8.png","ZAMA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260202/bc97b1cd-bd31-4980-a9a3-9a34349b63b7.png","ESP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260212/5cba848a-d675-450d-9a91-6e29ee45cd1b.png","KAT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260313/9bd0c4fb-83ee-4592-ac4a-b483ed2637fb.png","MANTRA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260223/ae6a629d-9df9-489f-a136-722833e0a7b5.png","OPN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260302/6f8c2bfb-9a6a-4323-a5ba-6101399dfba7.png","ROBO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260304/18bfbdc8-a249-40dd-a351-4feba0700651.png","CFG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260316/55d8deee-e7bd-4114-b650-d8d66abb894c.png","XAUT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260326/95524eaf-76d3-4928-baab-1c87147e7c79.png","USDS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260327/2a9e4641-f4c7-4ebc-82d9-461b708f36e9.png","XMN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260410/d93580c2-0fbb-44a9-a53f-f5576503745c.png","CHIP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261106/23d90bb7-a58e-4340-affe-3f7a785c533e.png","BTCY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260707/ab826b12-a737-423d-8d68-1b421fb38124.png","AIGENSYN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261208/30badee7-8a6e-4cf4-9ae8-54d4ac3a32a6.jpg","ACMOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/eae76db1-9c12-4948-8fea-ad4f6a0c76fa.png","ATMOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/7171656b-09b6-4995-9e57-da234777987c.png","CITYOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/5ae2f728-8e3e-46af-8561-b819cb32ffd5.png","OGOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/a6120510-7c0b-4826-8250-c731506b4229.png","ASROLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/b140a25b-7730-4a87-ab91-e5ba01b9111d.png","BAROLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/f6c80581-38fb-4250-80a4-9fa8b8443a03.png","JUVOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/c3879bc6-1c05-4736-a9e4-75eba678ee89.png","PSGOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/f1b47991-1b0a-4253-80f3-d47e49267d72.png","GENIUS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260522/57c77c92-0fc6-444c-9651-c6413f6e1527.png","OPG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260522/16e127f4-f4f5-437b-bf9f-a3a3bfa13792.png","TEST1B":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260606/70cc1654-62c6-4fc9-965e-9525d90580c3.png","TSLAB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260609/140cfbca-4de9-47ac-93e8-88868f63d600.png","NVDAB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260609/1a7dd0c6-e431-4ef3-a19f-4f9b8940712e.png","SNDKB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260609/435b9745-9714-495c-9db9-ab15bffb0667.png","MUB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260609/3cd64427-39e0-4c46-9304-9bfe37414993.png","CRCLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260609/3eb2b5b9-22ab-4951-a1dc-55ce15cd6e52.png","SPCXB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260611/7e8ad4e1-b452-4eca-b533-ef150ba92e0e.png","RE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260618/f0a4eb60-2458-4550-890a-887eaaee22b7.png","AMDB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260622/6b1bf5e9-09bb-4e67-a806-96b28ab3477f.png","INTCB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260622/1d64fbff-07af-4b57-8cbe-7f716f66247b.png","MSTRB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260622/98cf316a-ee4c-432b-adba-198f6814ad18.png","EWYB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261118/5fd818ac-6614-4c17-891c-4e2bdefc8607.png","MSFTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260628/69665bdf-8c09-4c3e-a765-39fa18cee172.png","QQQB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260628/35109755-aa9d-4c0b-95a9-bdbd37e7f482.png","METAB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260628/5b4a4309-c178-48ca-b03f-8436ff2c793e.png","LITEB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260628/dd998e0f-bab1-4be8-bba1-4c6aa10e21cf.png","PLTRB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260628/3d96f3e2-90e7-4480-b962-237afaf71748.png","CNGN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260629/ecac4175-dad1-4023-b299-a2029d1fe632.png","TGBP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260629/d6546f18-8946-4e1e-ba86-9baeeb084f72.png","GRAM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260629/fa322105-372f-434a-97c8-982cac3f8583.png","GOOGLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/60011c61-52f9-44c8-9d66-006cde36ad04.png","QCOMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/d0d0d38c-98e9-49be-bce9-a1ed4c6b1e0c.png","COINB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/3b89a393-9435-49cb-afa3-506e4a74a27f.png","SPYB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/d66c1fa5-6f16-4aae-9d5c-d35f79b430ef.png","WDCB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/8b249c71-0c6b-48be-92dc-c45c1056658d.png","GLWB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/b97b0d4c-d2e3-4cc8-847b-0e1110850fe7.png","NBISB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/7ded22a8-7feb-4494-9f06-a323c56818b3.png","SOXLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/a123cf2e-5e04-417f-8ee7-3ccaf386bcb0.png","DRAMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/12c068a5-dd3e-4fe1-82dc-1586f80319b7.png","CBRSB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/9b185ecc-c7c0-43d9-86b0-bcccb944665c.png","SKHYB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260705/d76160d6-bf62-4854-a2a5-c8ceacdb7666.png","ARMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/718e3564-9d7c-4c57-8b18-6770886aeca9.png","AAOIB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/d6ddd82c-55f2-483f-b49b-b47960c103b8.png","IBMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/ec8c50c1-cdb8-4713-8cbb-0747afe24df6.png","RKLBB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/4f110a85-4b12-422f-bc98-48e758c89454.png","NOKB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/be103ba3-6613-4170-8e72-776c1da7ddae.png","TSMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/6d81e2ac-aff3-476d-9813-5c0c77095690.png","BABAB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/9125f748-bf0f-42f5-906e-fa4ff61103b3.png","AVGOB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/4db2b863-c33f-4b93-ac51-6afff33c4e84.png","MRVLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/d43fbf43-983e-45ed-92b7-004e9afe99b3.png","HOODB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260712/4f5a1691-3856-4ef5-abac-bceeff00c6a5.png","AERO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260717/01b20a09-0ad0-4103-836f-0814e4ed5330.png","MVLLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/ae224a86-e348-4275-af9b-0caef070cadb.png","KORUB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/fe6b8338-2594-4582-a78c-26d54b1c0e88.png","AXTIB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/67a729ec-e6e9-496e-a2d8-45d5a4f28d73.png","CRWVB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/bfeaaf63-9123-4578-918f-dfbc8f5e8fc8.png","MUUB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/0495c22e-ea5e-4222-861d-0ee7ea31812d.png","SNXXB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/e32472b7-af08-4ef5-bb2c-b36ee0036a79.png","INTWB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/8ba02fbd-8cc9-4ab9-ba1d-83c41793a2ea.png","TQQQB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/18a1e0c7-baff-4486-aec4-d69ca816b0b1.png","QNTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/5be806e3-a2bd-45fd-85fe-ccfa06e08c3d.png","ORCLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260719/a8bbb4c9-9c5b-43eb-b24b-b28fbd917185.png","AAPLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/8f4cd76d-33b6-4041-8c6e-6ed42372a773.png","BEB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/a8c8fc58-0513-4b06-9cda-792efd1d61ae.png","AMZNB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/6ba2e54d-865c-48fd-bc04-4f87d575e1c3.png","SOXSB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/1764ec7d-28cc-485d-b547-72964c656b66.png","DELLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/78ab4b2b-98a2-437c-8655-52183064e14e.png","FLNCB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/517f90fc-5fbe-4233-80d8-e02697eda3da.png","AMATB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/6a0aee15-35b1-4576-93fd-2319b54fbeb6.png","PYPLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260728/91e96fcf-34bc-40a3-9572-7dcdb81a861c.png","GSB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/ee4476f0-87f5-4e57-a267-f954ed11dbb9.png","SMHB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260727/0f68a368-2607-4864-bb0a-a006d402a03b.png","ALABB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/25280065-0046-4bd2-a625-da6f3d6ce4bd.png","USARB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/fd3abfc7-4b05-4237-a017-328a7029a527.png","CRDOB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/60505876-c8aa-4383-a1dd-9e1958af893d.png","COHRB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/9f9c06e4-7a05-481d-ba3e-0e4d2b5796ba.png","ASTSB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/07431d2b-e4c3-4e61-86a0-36a04171cbe4.png","NFLXB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/ef27891b-8dd6-4480-b04d-46f27a1c19bc.png","ASMLB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/975e36e7-53b7-43c4-8357-de5f24d28927.png","IRENB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/9d75f444-60e3-412d-a4d6-3bf6a03fbce1.png","SMCIB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/afab0a13-a13b-4929-b769-c2b77207c69d.png","BMNRB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260805/d234d4ce-107a-4efb-98b3-daf2e6e46ef9.png","TSLAONETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260813/46438f55-807c-4cd3-9235-d184ffffff90.png","CRCLONETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260813/6362faed-541f-4bcf-8d36-7a71c84cbf7f.png","COINONETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260813/c9523baf-6db8-4453-af55-32d0e91f041a.png","MSTRONETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260813/29b7cb9c-0198-429c-8b04-9244badde73f.png","TSLAONBSC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260813/794d4bfc-fda7-47ab-851d-617ecafe8fab.png","CRCLONBSC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260813/0782f2e7-4d5c-4bbf-8efe-360bd3e23432.png","COINONBSC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260813/1eaf6afd-9398-4d33-b2bb-c578adfba809.png","MSTRONBSC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260813/91d3f8ae-1d03-484d-a10d-8bfb670a1737.png","SPCXONBSC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260807/cef0fdbf-638c-4d3a-be1f-61cf04ef7bd1.png","GMEB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260810/066cca13-5725-407a-9cf6-84ff54a5fa8e.png","DJTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260823/d8a96d89-6c76-422a-b387-5e199608542a.png","CRWDB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260901/c40895da-dd6a-493f-89b7-c325f9eea3c4.png","STXB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260901/a3d0cebd-e130-4bb2-a869-08c6276c99aa.png","SQQQB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260831/3b0c9b67-363a-42fc-86b6-ddbbed8289fa.png","MRNAB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260901/1f7667a2-eabb-4527-afa0-571845a19478.png","COINX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260903/22525e2c-e149-4259-ba09-0b9ed9e06b32.png","MSTRX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260903/a2faa765-a1d6-41b2-9f72-07592f4b24e8.png","TSLAX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260903/9f602beb-3650-40c5-99eb-4f047127cfcf.png","CRCLX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260903/1c6f02db-9802-4a7a-bcad-724f8e42784c.png","MARSCOIN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260904/69f563a0-1407-457c-8888-647ca9a0dae7.png","HIMSB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260907/3f51d006-1b76-4ecd-9a79-b2b291c24c08.png","CRMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260907/4069c84e-c5dc-4621-977e-875e48e7c975.png","ROBINETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260907/dc5f21c4-aeab-48f9-9bdc-02a4502f0377.png","OPUSDTE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260911/461721a1-8b93-4081-a9f8-814b9a49b63c.png","BNCB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261022/7c352593-9589-48a1-85f2-fd3a6fe72401.png","GPROB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260915/d7d433b8-110b-4de3-859d-be1832b303e7.png","RDDTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260915/643b88cf-0bb2-4c65-a62e-2de246e958cd.png","CYPHB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260922/39fa1873-5d84-4897-ae15-e327421d9b53.png","AMCB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260922/0adcbd80-dae2-4b1d-8bd9-8ea6a8fb211d.png","AGPUB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260922/6fb302d9-2753-4a71-a473-7cffb4d62e7e.png","HYPE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260924/e525c247-9348-4ff3-bb85-7bf5c6e9d515.png","ZMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260930/836f2824-b94e-46f7-91a5-5aee3934c807.png","HPEB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260930/12246062-ef21-4935-bbfa-14cae8d364e6.png","ADBEB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260930/8e52d2fa-b1a0-4843-b93a-deff56aec8f7.png","SHAZB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260930/564d8acc-385a-4300-87a4-a27c3bbed411.png","FWDIB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260930/b8603c53-4ba1-4d75-a556-d7e69ae4ebf3.png","PDDB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260930/76c71254-5034-4e69-be81-9831cf74b980.png","WENB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260930/6a24ac03-f938-4e7f-9d27-46a9e5d4f55a.png","SECZB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261006/126dbb30-ae44-4e7d-b111-4e9817375d57.png","USDEB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261006/a5bcd2e1-17ca-44e9-8611-416319279f86.png","JPMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261006/8931a5ad-a0fe-48b3-8f4d-bbd94128cf0e.png","LLYB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261006/abbba11a-7610-4df9-9cff-387442ce3136.png","MDBB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261013/4d201fdc-4036-40c2-8410-f3d701eb290b.png","BBB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261013/24f1da44-e52e-46c5-9aff-a82489666e09.png","PENGB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261013/ae0aeaff-3378-457b-825a-88785ced47f9.png","UVXYB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261013/9d007d75-a2d5-4fe3-aa33-9bfd1b7149a6.png","KSTRB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261019/b7671c4f-9d23-4292-a36c-5145011bb365.png","BOTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261019/e252fdfe-e467-4256-9903-4d20ef7921a3.png","TMFB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261021/37456e89-da08-4b00-9302-84a3a738612f.png","VSTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261019/ef502e3e-40c0-4fd9-a2bd-e2dc420f019d.png","BRKBB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261019/44682b76-5f7b-4291-874a-62db00488de5.png","UX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261026/cf1d5ec2-cf14-472e-ba66-fff47071d59a.png","NEARX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261026/a30c393a-3258-4a60-964d-aa4078017f21.png","BSPB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261026/cec4c250-7da6-4d94-aaa6-e21fef814607.png","SKDDB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261028/4290e3dc-7a95-4470-8fbb-ae21399d5c96.png","SKUUB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261028/91613027-13f5-493a-a1a8-3aadfeb20ea8.png","GEVB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261026/dfe1022e-b8e2-425d-b6f0-58b55cb1e5da.png","APPB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261026/faec8c58-9969-4927-b0f4-7681c8bda00b.png","PREDICT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261029/6fb263c1-7e28-47e8-958a-5b1d2969374c.png","TEST3B":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261124/01cb7b90-5d24-418f-9123-4c03933fcb66.png","EWZSB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261117/75e91f91-9883-43b9-b3f1-df5184b93bd3.png","NUB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261116/65d2f847-398c-46fb-a252-9b4b6a4e4d52.png","MELIB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261117/d3ce9e88-93d5-4b2d-8dfc-9b2848bc252e.png","EWTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261118/8d0b982d-3f3a-40d5-b74d-09cd0347f736.png","EWJB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261118/92ef18c6-9e0e-494e-a438-ab4b18eb6850.png","IWMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261118/f615212b-5cf2-454c-8e4d-88fd1913703c.png","EWZB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261117/a66f0fc9-c745-4368-9918-e80862c6c5f3.png","ANTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261117/b5d05382-daa3-4fdf-9318-328229c22856.png","AEROOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261117/db3e243a-1101-4b8d-a23e-6b5ff503026a.jpeg","ANTX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261119/74d40579-1ff7-400f-9420-2fcd7305555d.png","FRHCB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261124/2f5e49e0-d2b9-48b6-8a25-5cb90f5b2b6f.png","IGVB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261124/e2b7b6a7-8b28-409c-9b90-c7ff881f3d64.png","SOXXB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261124/3ae398d9-295e-4d73-b9ac-286e845b676e.png","ARTYB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261124/2ba65d60-8d60-4c43-a667-bea25aeb61e0.png","IBITB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261124/fa92b19c-51ae-4be6-af18-a218d4318c47.png","TTWOB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261124/5bce5b57-094c-4502-9a38-aabccfc19266.png","TENCENTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261130/19dd9c54-9a9f-4253-94c1-db32130e4247.png","MINIMAXB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261130/e3c2c281-e826-4f0e-96e3-ab6872e8f562.png","ZHIPUB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261130/d5c409b5-efd2-4b5f-84df-cd1dd52333ae.png","0GOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261130/4d791a8b-0bf1-4930-b455-8a215abfbd43.png","COSTB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261207/b7a14693-5e20-4c88-a8a7-9129f97191bf.png","XIAOMIB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261207/d0fa3ee4-ec6b-4701-94a3-8745770c527a.png","ZHONGJIB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261207/6b25218c-c18d-4786-a66b-dc67b9dc1ffd.png","ACEOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261207/da3b10c6-5d4f-4ba7-bf66-c59e2c442ee9.png","BTC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/87496d50-2408-43e1-ad4c-78b47b448a6a.png","FTM":"https://bin.bnbstatic.com/images/20191211/94650447-45c9-417d-be69-e74073fcc149.png","NEO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/88cf746f-31d3-469f-a499-31f7cf20b2cd.png","ETH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/3a8c9fe6-2a76-4ace-aa07-415d994de6f0.png","LTC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/359ca651-a084-4010-92d8-4eaff96e6384.png","QTUM":"https://bin.bnbstatic.com/images/20191212/aaf3b2ce-9598-4309-845c-15705bab2e8f.png","QI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/ba13379c-0cf9-484c-9b89-c3a356d74d39.png","EOS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/09f93059-fe85-42cc-96b7-603ef6da07c6.png","SNT":"https://bin.bnbstatic.com/images/20191212/15362c95-01f4-4f97-a0f4-3ad5bc7c83d8.png","BNT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/506841b2-a778-439b-8e71-a868c4410005.png","GAS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/2f072c6c-ff20-4e1f-8e48-799254514b70.png","BTM":"https://bin.bnbstatic.com/images/20191211/e9ba9692-f316-4fd8-8f7b-a8278ddc29f7.png","USDT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240508/6180cdb6-8480-4a3c-a8a9-8a193a89fc5e.png","HCC":"https://bin.bnbstatic.com/images/20191211/3c1bc219-793d-4859-8e0e-5f4270c2130d.png","OAX":"https://bin.bnbstatic.com/images/20191212/6bacc541-e8cf-44f5-9b8f-43f3a4e1531d.png","DNT":"https://bin.bnbstatic.com/images/20191211/d03f3655-0b0c-45ba-97b4-63c041805d2a.png","MCO":"https://bin.bnbstatic.com/images/20191211/79d8f66b-dca6-43d7-b841-62ce2e010f0b.png","ICN":"https://bin.bnbstatic.com/images/20191211/d7cfa3f3-752c-402a-8774-3d9bba621f81.png","ZRX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220920/dc8e88ba-fd8c-464a-a2f0-87e72889deac.png","OMG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201221/e1a326dd-7108-410a-a7a2-4c68e1c1c5ac.png","WTC":"https://bin.bnbstatic.com/images/20191212/e632acdf-5f2c-4cde-8495-89d65e47db14.png","LRC":"https://bin.bnbstatic.com/images/20191211/73d7ee31-05ca-4297-8c93-4c310350f335.png","LLT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220920/5570ff41-4268-43d3-a6fc-84a11ab8f302.png","YOYO":"https://bin.bnbstatic.com/images/20191212/e7d0e15c-8d56-4ce5-889b-20ce7856750d.png","TRX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/dd9332e2-0a23-4228-89b2-50d188a09e2b.png","SNGLS":"https://bin.bnbstatic.com/images/20191212/2bbe59eb-f943-47c9-a495-f97c61017e45.png","BQX":"https://bin.bnbstatic.com/images/20191211/1b12c13f-23d3-4ae0-8a77-d0453c5a40a8.png","KNC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210520/06470f9a-8f72-40d8-a31f-52166c4c70d6.png","SNM":"https://bin.bnbstatic.com/images/20191212/e20ac17d-e55b-4e28-ac1e-e3f26ee97775.png","SNMOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210426/3dbd0fd7-a9b6-4a3e-aea1-b0ba194edaea.png","FUN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210707/e77734e7-e2e3-4509-9fda-2e346de02bda.png","LINK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/1eda1f7f-585a-4f16-abd7-a7104221414a.png","XVG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/723b3e38-b779-40da-a921-9e30d0b2f996.png","DELISTCTR":"https://bin.bnbstatic.com/images/20191211/31a7e31f-f67e-4e34-a61f-97d46620e823.png","SALT":"https://bin.bnbstatic.com/images/20191212/560bf227-c8c3-4b61-b269-738dde9344fc.png","MDA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220920/b9607b8a-212e-490b-b9ff-937d09a0d9b6.png","IOTA":"https://bin.bnbstatic.com/images/20191211/de02e5d5-8a24-401c-ba14-1db8aaff4d22.png","SUB":"https://bin.bnbstatic.com/images/20191212/2e2f9d59-b372-4c9b-96fc-67df0d4eff56.png","ETC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/00454e4d-b30f-4fef-bf8b-5b5fbc4b8f1e.png","MTL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/4e891bc5-ecc3-4d98-af38-acdae9e78804.png","MTH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220920/02056b03-3363-4297-8ce0-243e8f4e968a.png","ENG":"https://bin.bnbstatic.com/images/20191211/97c402e7-f2f2-4f73-adab-1c7d43101db5.png","AST":"https://bin.bnbstatic.com/images/20191211/20641262-0d74-4461-bc8f-e214d6047284.png","DASH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/c050f81f-97d8-445c-9f3b-619bbb644cb0.png","BTG":"https://bin.bnbstatic.com/images/20191211/262ad6d4-eb36-4288-aaf0-c127bace866f.png","EVX":"https://bin.bnbstatic.com/images/20191211/de225364-b749-45d2-8651-cab2496c26c3.png","REQ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/22f11316-2a7e-465a-ae72-3f8d2207920a.png","VIB":"https://bin.bnbstatic.com/images/20191212/37e02027-b149-496d-b707-1399b75ca83b.png","POWR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/c5344f4a-6caf-474d-bb25-3adb0b3a066e.png","ARK":"https://bin.bnbstatic.com/images/20191211/31fea7a1-1bcf-4738-95d4-7b64b88ee555.png","XRP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/4766a9cc-8545-4c2b-bfa4-cad2be91c135.png","MOD":"https://bin.bnbstatic.com/images/20191211/84eb890e-0c65-493b-b39c-ed7ecb7df65d.png","ENJ":"https://bin.bnbstatic.com/images/20191212/7b92e616-13f1-40e2-a691-af6aee1586d5.png","STORJ":"https://bin.bnbstatic.com/images/20191212/3ab8fc88-9920-49d5-83ee-9fc89f163c57.png","KMD":"https://bin.bnbstatic.com/images/20191211/fe11adb6-ef37-4cbe-a6fd-01cfcc26c43f.png","RCN":"https://bin.bnbstatic.com/images/20191212/aeea2af9-52b6-4ef2-a577-9948ed97a1c9.png","NULS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221208/0c9c278d-3642-4b6c-afe2-47fccc86bd4d.png","RDN":"https://bin.bnbstatic.com/images/20191212/f20d1f4f-76d0-4897-8e72-b7489d24e3fa.png","XMR":"https://bin.bnbstatic.com/images/20191212/8d01ef47-63e6-47ac-8f6c-411ccb4e7a18.png","DLT":"https://bin.bnbstatic.com/images/20191211/dc9f9e27-b26f-4e80-b299-935de7b8ff5f.png","AMB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221013/972624d7-a3d9-4154-930f-9bf8dfc4e537.png","BAT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261007/ed192f1c-9723-474d-8acf-c153625ac656.png","ZEC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/4d538dc7-6543-4bd0-ab9a-cfc37363cab8.png","ARN":"https://bin.bnbstatic.com/images/20191211/45dff13b-ecc0-40a6-892a-2b31256dcd5e.png","GVT":"https://bin.bnbstatic.com/images/20191211/64c1d33a-ef13-408b-8346-3b3354654071.png","CDT":"https://bin.bnbstatic.com/images/20191211/53a1f219-a8a5-409c-b1dc-3a6e92202b42.png","GXS":"https://bin.bnbstatic.com/images/20191211/50b855c6-12c3-4d58-afa7-d06144a451d2.png","POE":"https://bin.bnbstatic.com/images/20191212/eb604aa6-bcd3-4292-a0a3-c2b14390cadd.png","QSP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/abff67c2-3ad0-4c01-b4d2-332af686de4c.png","BTS":"https://bin.bnbstatic.com/images/20191211/213abd58-e804-46aa-aa33-fea811fbbf4e.png","LSK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261123/59a157f3-ce92-4e9c-834a-284b96c4d754.png","FIRO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210125/e8b5905e-633d-4a4b-9a79-f08e6ec594c4.png","TNT":"https://bin.bnbstatic.com/images/20191212/26f06c8c-dbc4-4f6d-8b31-2273a621dbcb.png","FUEL":"https://bin.bnbstatic.com/images/20191211/9b184875-7d70-4cb1-b51d-49e6add393b1.png","MANA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230404/6b960bb1-6caf-441e-95f7-fed41a035b12.png","BCD":"https://bin.bnbstatic.com/images/20191211/9f52cae9-b3d7-4124-99c9-e8ccbe73a92d.png","DGD":"https://bin.bnbstatic.com/images/20191211/2823d919-fd87-48c1-91f9-30e96f2e4ef1.png","ADX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260512/f167d3d4-65da-4b3b-8b71-b2598ec3d0a1.png","ADA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/3bc4f3c3-c142-4379-9ebd-a72f332776bc.png","PPT":"https://bin.bnbstatic.com/images/20191212/e997f2c5-1889-4245-ae0b-8746de3c33ea.png","CMT":"https://bin.bnbstatic.com/images/20191211/7899c2e8-05e4-496f-99c9-d9c6d25bad51.png","XLM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/ed48f689-8b24-4aa9-bc38-6501f6b0f225.png","CND":"https://bin.bnbstatic.com/images/20191211/499eeddb-451f-4d49-9515-c5c32d469a83.png","LEND":"https://bin.bnbstatic.com/images/20191211/5360d7f4-ec85-4410-81d9-7e08d9558a3e.png","WABI":"https://bin.bnbstatic.com/images/20191212/5d9c01ff-008a-4ae8-98ff-ffcae4e21043.png","SBTC":"https://bin.bnbstatic.com/images/20191212/2482fed8-4696-48ad-8044-4b18d6d0faca.png","BCX":"https://bin.bnbstatic.com/images/20191211/02258339-7908-4a9d-be44-b9b30d656979.png","WAVES":"https://bin.bnbstatic.com/images/20191212/4a19ba9d-d60b-4ebd-a765-bdeeda0b7de1.png","NSBT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210305/dc45afd5-04d8-478e-a334-33016848c294.png","TNB":"https://bin.bnbstatic.com/images/20191212/7c5aa01d-bd63-4528-8e87-632c27e38ea0.png","GTO":"https://bin.bnbstatic.com/images/20191211/3f86c61d-a386-4db4-bfc5-cd740b54ef7c.png","ICX":"https://bin.bnbstatic.com/images/20191211/6cc30281-0724-46c1-bfca-ff96ab60fccd.png","OST":"https://bin.bnbstatic.com/images/20191212/103a5e89-a316-4369-a541-365837b65b3b.png","ELF":"https://bin.bnbstatic.com/images/20191211/5834e785-a402-4a1d-b7ed-9269bfc019c1.png","AION":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/b71c89a9-680e-462f-9949-f6e64af8ed4d.png","CVC":"https://bin.bnbstatic.com/images/20191211/f9198c3e-089d-442b-a8ce-0f09aa3a7ea7.png","REP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200730/841ab3eb-e7ee-440d-a3a5-21a929d8fe3e.png","STX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/1ebca0be-881c-4794-9cc6-27dd76397bbe.png","GNT":"https://bin.bnbstatic.com/images/20191211/dcaec63e-5c16-4114-aec8-c611a9ead827.png","EDG":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220324/8e5e0364-c8c3-443c-a413-a45c1a53cd84.png","DATA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210831/13cdf428-797a-4808-a90e-2e9e73be23b0.png","BRD":"https://bin.bnbstatic.com/images/20191211/cb3e86db-f013-480e-ade0-dc05fbd41e5e.png","NEBL":"https://bin.bnbstatic.com/images/20191212/cdc44b91-f067-4481-948b-73db09cf564e.png","LUN":"https://bin.bnbstatic.com/images/20191211/a9eb28a6-0f8e-4cc5-a03a-37823f4eadef.png","CHAT":"https://bin.bnbstatic.com/images/20191211/e3d0516e-74f3-43da-aef8-ebc001582cc6.png","RLC":"https://bin.bnbstatic.com/images/20191212/c1e87a46-4f03-4cbb-a97f-d120ac65e266.png","INS":"https://bin.bnbstatic.com/images/20191211/03cc52fd-af78-4e20-bbba-2adb98524f21.png","IOST":"https://bin.bnbstatic.com/images/20191211/ac3c4be1-e585-4923-bd1d-d8e19a8c4a6c.png","STEEM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/0aba3da3-5e35-40e8-be2a-af60a880ec80.png","NANO":"https://bin.bnbstatic.com/images/20191212/622eeb19-e123-4325-a157-bef257d9ae79.png","AE":"https://bin.bnbstatic.com/images/20191211/8cde9282-b8d0-458f-bd77-a3f17f7a8775.png","VIA":"https://bin.bnbstatic.com/images/20191212/c51df34d-e8a9-46d4-9794-af17b85c7fbb.png","BLZ":"https://bin.bnbstatic.com/images/20191211/ecb68c7d-55cd-4249-a125-e0571adb6bec.png","SYS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/3eb55f79-7902-4d08-b2c0-24dd9fc62f0f.png","NCASH":"https://bin.bnbstatic.com/images/20191212/3f23824c-d899-46b5-80fb-f77c17653b4f.png","POA":"https://bin.bnbstatic.com/images/20191212/369660a0-9258-40df-b5a9-b60f7eae1f4b.png","ONT":"https://bin.bnbstatic.com/images/20200708/e47d06e2-84f8-411d-b982-e2e5e18f37c2.png","ZIL":"https://bin.bnbstatic.com/images/20191212/80289eb9-ed6f-47ef-867e-8de7c485bcbc.png","STORM":"https://bin.bnbstatic.com/images/20191212/3c672127-6d99-4ef5-8e4c-8c0de1b1c0b8.png","XEM":"https://bin.bnbstatic.com/images/20191212/a56dc2d1-00ce-42e4-9e82-550e839ab82d.png","WAN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/75ab41b9-d7f5-4858-9d70-93ccc73ca8ea.png","WPR":"https://bin.bnbstatic.com/images/20191212/c28fa875-5ab3-449d-b11c-214cdf25835b.png","QLC":"https://bin.bnbstatic.com/images/20191212/8a588026-0c22-49ac-bd88-2a0f9fe87b10.png","GRS":"https://bin.bnbstatic.com/images/20191211/591969c8-5786-4f7d-b5cb-e0a429ac5020.png","CLOAK":"https://bin.bnbstatic.com/images/20191211/a58e43de-a842-4916-bed4-1a98ace2cd61.png","LOOM":"https://bin.bnbstatic.com/images/20191211/c4dd6cdc-5b07-4012-a402-a9dbabf1fa22.png","TUSD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230314/3908e004-a8a8-43bd-86e0-2ceac868e8dd.png","ZEN":"https://bin.bnbstatic.com/images/20191212/050e8aeb-2c87-4c50-9b45-d3b21455f7b0.png","SKY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250912/7150d720-0821-4e54-9d70-ed23fa4db0e7.png","THETA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230404/b76cc364-05c6-4924-87e1-34d743778ea3.png","IOTX":"https://bin.bnbstatic.com/images/20191211/86c97fe9-1b7d-41ca-b5d4-a646baa22f47.png","QKC":"https://bin.bnbstatic.com/images/20191212/c02edb28-1d4f-4231-b281-5d2d952791f9.png","NXS":"https://bin.bnbstatic.com/images/20191212/b9210ae3-ae04-4324-be2d-9e4deb3d36db.png","SC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250722/c14f7f54-0f62-402a-be2a-56f5308f56ab.png","EON":"https://bin.bnbstatic.com/images/20200804/24c109a5-7cd0-4d45-b201-41c7134a5aa4.png","NPXS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220920/a9f0e15e-c985-4932-b164-f80e2343f982.png","KEY":"https://bin.bnbstatic.com/images/20191211/67dc888d-f081-437d-aa13-f29b3762298e.png","NAS":"https://bin.bnbstatic.com/images/20191212/b53d4514-db65-48e6-bcf2-c24498b92e6f.png","ADD":"https://bin.bnbstatic.com/images/20191211/bcd0cdc0-79a0-4972-8b75-5d56bf5d41f2.png","MEETONE":"https://bin.bnbstatic.com/images/20191211/2fb4b548-f946-4278-a4c3-89bc8b7f84ab.png","ATD":"https://bin.bnbstatic.com/images/20191211/009a2357-be06-45f4-b9f6-bd183bbd6139.png","MFT":"https://bin.bnbstatic.com/images/20191211/5429b273-e866-4d4d-8ff1-7f611c20e6cc.png","EOP":"https://bin.bnbstatic.com/images/20191211/ad5c1327-1923-4328-97b2-f19397ca8d2a.png","DENT":"https://bin.bnbstatic.com/images/20191211/c25c6234-d556-4c4e-841d-b8cdc2e363ff.png","IQ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/362e29f3-982d-4fd1-9563-3960e8f9c8aa.png","ARDR":"https://bin.bnbstatic.com/images/20191211/8ad36e2c-526c-4fbb-87d5-2bc66d2598e8.png","HOT":"https://bin.bnbstatic.com/images/20191211/772281f0-386f-4582-95ac-15df3e75c2a2.png","VET":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250711/0d448ed0-8136-4a31-93ae-7678a79a6aea.jpeg","DOCK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210430/39e4c97a-e95e-4268-ace8-40f0d723cd1d.jpg","POLY":"https://bin.bnbstatic.com/images/20191212/0624f8ec-ffc2-4ec3-a9d0-f9d9542d65d3.png","VTHO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250711/b33f007b-a194-47e3-a71a-fd81abd9a771.jpeg","ONG":"https://bin.bnbstatic.com/images/20200708/d70872ca-6262-4c29-9fe8-c9526fa2b447.png","HC":"https://bin.bnbstatic.com/images/20191211/21d02f93-0eec-4e93-8b78-e8d37fc4be13.png","GO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210331/b650275e-8cb4-4cf1-98ce-66eb910ab921.png","PAX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/6174f1df-0fb3-4a0a-a637-0bf4e9b9b97e.png","RVN":"https://bin.bnbstatic.com/images/20191212/1f86ae3f-11ff-4ea2-a740-6f4017271baa.png","DCR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20251107/2e6f1b0e-9926-47f1-af9f-c1bb178b4a50.png","USDC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/4cf7d633-92fb-4d37-80ed-458c7d1ea410.png","MITH":"https://bin.bnbstatic.com/images/20191211/c310e0bd-c213-4719-be46-39fe58598261.png","CBM":"https://bin.bnbstatic.com/images/20191211/0fd52937-48bd-4a1f-8c08-69132c782dbe.png","REN":"https://bin.bnbstatic.com/images/20191212/56cd876a-f097-41d8-83fa-63d0466d4a39.png","USDSOLD":"https://bin.bnbstatic.com/images/20191212/71443a8a-5878-4329-a255-2468480941e0.png","FET":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260721/7362f545-b31f-4b1f-ae6c-e7ec8f13d204.png","TFUEL":"https://bin.bnbstatic.com/images/20191212/d1208752-7976-4679-9347-52958184aab8.png","CELR":"https://bin.bnbstatic.com/images/20191211/5c9b1c61-4605-4795-82ad-1206d01b54a9.png","MATIC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220712/c9430233-f9ce-4a5b-b0e8-7d1217db7568.png","ATOM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/b6b0ea3d-995f-4c16-b635-c76a21c0a726.png","PHB":"https://bin.bnbstatic.com/images/20191212/f898c013-6985-4f64-a815-f6f51fdd0047.png","BOLT":"https://bin.bnbstatic.com/images/20191211/71306f1e-1b1e-41e3-b3bb-45d33c35226e.png","ONE":"https://bin.bnbstatic.com/images/20191212/133e0469-3a96-4e3a-9c42-b4c5a4f8def8.png","CAN":"https://bin.bnbstatic.com/images/20191211/a2297c15-43fe-411b-8d29-3c8ef60f8708.png","UND":"https://bin.bnbstatic.com/images/20190614/15196c42-c66d-46f7-8818-bdc8128bcf46.jpg","HNST":"https://bin.bnbstatic.com/images/20191211/7cf2b07c-9520-4022-95c3-1fb606a3be40.png","ENTRP":"https://bin.bnbstatic.com/images/20191211/26469237-2ec4-4918-9795-4eacecfdfe2e.png","VRAB":"https://bin.bnbstatic.com/images/20190624/1600eede-03de-49a5-8d3c-57af0dcae62e.png","CHZ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/7a18d57c-e533-4d36-8fa0-29c18ffbef23.png","LBA":"https://bin.bnbstatic.com/images/20191211/38da95ca-5d76-44a5-a372-465908fed16b.png","COS":"https://bin.bnbstatic.com/images/20191211/3cb8b31e-c6b4-4d83-b7fd-25c7a470404d.png","ALGO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/887cec99-9d90-4604-9024-f9003673ee08.png","ERD":"https://bin.bnbstatic.com/images/20191211/c7a20511-af2d-40a5-ac1f-6c2a38bc1dcb.jpg","DOGE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/22ef2baf-b210-4882-afd9-1317bb7a3603.png","BGBP":"https://bin.bnbstatic.com/images/20191211/a886acbf-31ce-44ea-9b4e-3976cd838751.png","DUSK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/b3fa61ab-4dfc-4ccc-88e4-a6d40da09138.png","ANKR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/e97839bc-289c-4ea5-9fba-c75a92c3e781.png","WIN":"https://bin.bnbstatic.com/images/20191212/9e5470a4-ca68-469d-a78d-abdcabbf5c51.png","BLINK":"https://bin.bnbstatic.com/images/20190801/d416484f-a87e-4fe4-8559-ac659045fa35.png","COCOS":"https://bin.bnbstatic.com/images/20191211/ad72cd9e-60a0-4a9b-b44d-86047c484495.png","PERL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200824/5b4623be-8a3f-47be-9aad-8cf4e7faf108.png","TOMO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/2a861e8b-b448-42cc-a21a-58fddb9186b5.png","BUSD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/3222a10d-5618-4100-8476-ee7fe0a6fb12.png","BAND":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250808/bac3978c-eff2-4769-b1e1-7fcce1641cdb.png","BEAM":"https://bin.bnbstatic.com/images/20191211/2a3788d1-5f5f-4a1f-abec-ac96528f5a33.png","HBAR":"https://bin.bnbstatic.com/images/20191211/c782ed58-b16f-4b21-9779-1d475efb3a81.png","XTZ":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/e3a871e5-049f-47e5-bd60-9852b163f0ee.png","NGN":"https://bin.bnbstatic.com/images/20200610/c55b5278-529a-4769-b462-bef5c2986706.png","DGB":"https://bin.bnbstatic.com/images/20200622/93051a23-b32f-45ca-bbc0-819651caaf11.png","JEX":"https://bin.bnbstatic.com/images/20191211/b1927379-23ca-4b97-aa98-16f4e7403b79.png","NKN":"https://bin.bnbstatic.com/images/20191212/2412984d-4a6a-4a15-8247-0cf478e589b1.png","GBP":"https://bin.bnbstatic.com/images/20200610/fa7c8ac0-b3ec-4a9d-9528-a1faf551eff1.png","EUR":"https://bin.bnbstatic.com/images/20200610/5d13145e-c557-4519-96b6-360f8e8e1f02.png","KAVA":"https://bin.bnbstatic.com/images/20200424/47687ce7-57a6-4965-96ae-b5592cb609a8.png","RUB":"https://bin.bnbstatic.com/images/20200610/e1cb1d02-5203-4f78-800c-6867bdc6eca2.png","UAH":"https://bin.bnbstatic.com/images/20200610/2e472693-445f-4cf6-8fc4-417e5703300f.png","KZT":"https://bin.bnbstatic.com/images/20200610/e80d4c3f-7e76-491b-b0e9-01a5de7ab94e.png","ARPA":"https://bin.bnbstatic.com/images/20191211/d2f05b7e-25c3-4403-9249-0861c221a6c9.png","TRY":"https://bin.bnbstatic.com/images/20200610/94d61af7-ad3e-4959-9c7b-251d4e9c33cd.png","CTXC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/6fbf1432-7ed5-480b-87dd-dac336c43d28.png","USD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20261020/6bc6071f-830a-4213-8c7a-28e1cfdcb22a.png","AERGO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/9584603d-318b-4dea-833f-fccead1b324e.png","INR":"https://bin.bnbstatic.com/images/20200610/a5b836cb-1a8a-4168-8a3d-57cea726ac31.png","BCH":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/db45566d-6c97-4944-937e-1b6333be3a7f.png","TROY":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20240812/1845a8b1-6fdc-4844-934e-cd98d30354a4.png","VND":"https://bin.bnbstatic.com/images/20200610/d2811040-5f24-40da-aa35-b0a437992c19.png","IDR":"https://bin.bnbstatic.com/images/20200610/091de540-f7ab-4367-a87b-ddd022218651.png","COP":"https://bin.bnbstatic.com/images/20200610/840d2cd3-6284-45c6-a6aa-4b4451e7d8c6.png","MXN":"https://bin.bnbstatic.com/images/20200610/93366b58-a9da-4e6f-8180-c93294a55749.png","CAD":"https://bin.bnbstatic.com/images/20200610/1fce55cc-4f8d-48a9-9c7a-36b0793b55f8.png","ARS":"https://bin.bnbstatic.com/images/20200610/7c1741f0-63e5-4a03-8daf-32bb4b64dbb5.png","BRL":"https://bin.bnbstatic.com/images/20200610/8bb5724c-eced-4d9c-b8cd-f6aad8df4c91.png","VITE":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/66bf17a2-28df-4027-9c6f-369e3c2fbd9c.png","FTT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/1d6b6c08-8129-48de-a6f7-931379e2a7f4.png","PLN":"https://bin.bnbstatic.com/images/20200610/66cdd984-a784-4aef-8bc3-42e8b07792d9.png","CZK":"https://bin.bnbstatic.com/images/20200610/a865dcb3-d807-4b0e-928d-3cbaebb56076.png","BGN":"https://bin.bnbstatic.com/images/20200610/862781d0-de1d-4085-9d51-d8adf3f90850.png","RON":"https://bin.bnbstatic.com/images/20200610/61d13a76-1536-47bb-910e-9db3e1bb9d0f.png","SEK":"https://bin.bnbstatic.com/images/20200610/56e1a011-1ec3-4659-b3ab-f8a80302a90c.png","NOK":"https://bin.bnbstatic.com/images/20200610/300115f6-0f98-47cc-9bd6-ccf300b15133.png","HRK":"https://bin.bnbstatic.com/images/20200610/36d6c0ad-87cb-492e-8cd6-2df57eb8e407.png","HUF":"https://bin.bnbstatic.com/images/20200610/2eeaf9ec-a028-4fa8-a21e-e5b4b573644f.png","DKK":"https://bin.bnbstatic.com/images/20200610/a4ae3733-bc82-4db5-b2ca-aa33761c17ed.png","ISK":"https://bin.bnbstatic.com/images/20200106/d5354c11-63ce-43f9-9892-60d1ae506573.png","THB":"https://bin.bnbstatic.com/images/20200610/1fb51422-7106-4302-81e8-4bdeec1304f3.png","HKD":"https://bin.bnbstatic.com/images/20200610/98a561ad-2141-44a8-a814-82d94120d8a8.png","AUD":"https://bin.bnbstatic.com/images/20200610/385812f1-2e25-4043-9679-cc5bed825aff.png","OGN":"https://bin.bnbstatic.com/images/20200110/b0372bb4-3b77-4106-af0d-818d695f1734.png","ETHBNT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201016/9798f4a0-4008-4fbb-8792-22b82fa34454.png","DREP":"https://bin.bnbstatic.com/images/20200116/66337847-2bb4-42bd-9d32-5950a76a6b08.png","BULL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/5b78ef3b-65ab-421e-879c-e63d08a7dde4.png","BEAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/2d421bc3-fe1b-4284-b9f5-4904a94ce19b.png","ETHBULL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/ca033e57-5567-4b29-803f-d73347022499.png","ETHBEAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/766bc998-d161-4fd4-91b8-16a05c722635.png","XRPBULL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/92805988-16d3-47b7-8e5d-5e5f390f7179.png","XRPBEAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/8a9b76ec-3f7d-49df-ad72-8860eee82178.png","EOSBULL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/5653ac24-de12-44f0-ac56-ff984d5a073a.png","EOSBEAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/4a0872e3-9153-4dda-974c-e9e3396ab5a8.png","JPY":"https://bin.bnbstatic.com/images/20200610/925a93aa-34f1-4fe0-9f2b-66e4458bd3c0.png","TCT":"https://bin.bnbstatic.com/images/20200120/2500c416-b5c7-45a3-93a0-ea3d74d06352.png","WRX":"https://bin.bnbstatic.com/images/20200203/2b2bec60-c9af-46a0-92b2-64c64ed936f2.png","LTO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/da3871d0-839a-4098-bf87-bffb0d91686b.png","ZAR":"https://bin.bnbstatic.com/images/20200610/ef9e7354-b2e2-4aba-b097-bbae10846117.png","CHF":"https://bin.bnbstatic.com/images/20200610/99ca3468-e5a7-4799-8082-db3044244b25.png","NZD":"https://bin.bnbstatic.com/images/20200610/9167c3bc-bf7d-4fda-b0bd-22ec25e38726.png","ILS":"https://bin.bnbstatic.com/images/20200610/229341b2-6b14-4fb5-82af-8bcc837f1e26.png","KRW":"https://bin.bnbstatic.com/images/20200610/6fe6ef35-caa5-462f-a07c-37b845d59900.png","MBL":"https://bin.bnbstatic.com/images/20200221/76ed03c0-191f-44b9-a447-bc3dc8c14dfa.png","COTI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/06563581-ac97-4d7e-a500-cf85fa8cc2cc.png","BKRW":"https://bin.bnbstatic.com/images/20200303/2847f5e7-bbc5-4902-9815-9ad44bd87c87.png","BNBBULL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/2aee8480-4cc1-4f4f-b4d5-4b565e97f182.png","BNBBEAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221228/424ecc13-7ca5-49cd-977b-ad8120e27eff.png","PEN":"https://bin.bnbstatic.com/images/20200610/3ea90e9e-a80c-4a48-867d-66d9a861157d.png","HIVE":"https://bin.bnbstatic.com/images/20200322/a79b224c-1a00-4fc0-84dc-5cf12b40a006.png","STPT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/37a8454b-63eb-4cbf-adeb-dbf1a32ea3df.png","AED":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231011/90f9a2b8-1bc9-4f07-b83a-591d0bd1a3ea.png","PHP":"https://bin.bnbstatic.com/images/20200610/ec6d2c24-8060-4e3a-82b5-a293a791dc13.png","KES":"https://bin.bnbstatic.com/images/20200610/5254d636-b896-4368-bc8b-02a6e64c498c.png","TWD":"https://bin.bnbstatic.com/images/20200610/c4f37415-219b-4e43-80e9-33183dc30c4e.png","XPR":"https://bin.bnbstatic.com/images/20200402/fd22a075-e83d-48af-a814-5ecff670cbcb.png","SAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250515/eddfefe5-7b86-4883-8129-8c77cce5d56a.png","UGX":"https://bin.bnbstatic.com/images/20200723/30b9166c-946f-43d0-b55e-f52560e9a25b.jpg","SOL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230404/b2f0c70f-4fb2-4472-9fe7-480ad1592421.png","IDRT":"https://bin.bnbstatic.com/images/20200415/164ad42d-aa7c-46ce-bc4d-3db421d9235e.png","MAD":"https://bin.bnbstatic.com/images/20200610/ace2b6f3-caa8-4448-952c-dd943f0b7d53.png","CTSI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230725/6fd273eb-8d8e-47f2-8e4c-3351e1a2cff2.png","AZN":"https://bin.bnbstatic.com/images/20200610/db557924-8102-46ae-a2b4-fd38014eb87a.png","CLP":"https://bin.bnbstatic.com/images/20200610/1fc414b3-71b3-4497-a596-dd093bccaede.png","CRC":"https://bin.bnbstatic.com/images/20200610/fdb6474a-22fe-4b12-8980-c0530b118464.png","DOP":"https://bin.bnbstatic.com/images/20200610/2333a464-40a3-4fe3-92dc-f4ea3d018181.png","GEL":"https://bin.bnbstatic.com/images/20200610/bcfb72a4-cf9d-4d16-a1e7-a040a4404128.png","MDL":"https://bin.bnbstatic.com/images/20200610/c1f0d840-ce62-40d4-8196-c36181a6d56f.png","QAR":"https://bin.bnbstatic.com/images/20200610/9f743778-51f0-4591-afdc-0a2ad25168e2.png","UYU":"https://bin.bnbstatic.com/images/20200610/1a2918cd-d5b7-4aee-abcf-2365cd0f8050.png","UZS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250516/40937e81-79f1-49bf-aaf7-7a288ff810da.png","HNT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200924/c3ce0eb3-e6c3-4498-9bb2-c573c4dd7ffe.png","FIO":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250522/249c8b0a-12ee-4010-8e01-81361208a0c4.png","BIDR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200528/2edc3bdd-67f2-4689-86c9-2a7ffaa8a3b2.png","PKR":"https://bin.bnbstatic.com/images/20200529/e55a878c-6039-4ee5-8b6b-b5914c3f23b5.png","VES":"https://bin.bnbstatic.com/images/20200529/92553f1d-863a-4db9-992a-c1eb54f6a7a0.png","STMX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20221117/c83905bf-876b-4df6-9692-ef486f78b753.png","MDT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/eaefbbb0-ea69-4791-ae36-b9346aecb300.png","PNT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201016/4fb5d5a6-f640-4d1c-8e89-fb6d69483df0.png","SGT":"https://bin.bnbstatic.com/images/20200621/b896aa6b-2aa3-47a2-9436-f2a130255bf2.jpg","COMP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/bbe7fb63-5b85-4f5a-9c7f-450a8cec116b.png","IRIS":"https://bin.bnbstatic.com/images/20200706/bfd69817-7dcf-4071-820d-db987a90b96c.png","MKR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/44c995cf-d2c4-40d0-a1dd-998a0d947059.png","SXP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/6de47134-3727-4c38-8a57-a7fcd771d4b8.png","SNX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210128/2db1e7c6-b866-4884-aab7-7ef569fd8b12.png","DAI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200723/c311a421-02e1-42c1-b023-0af8977da4d7.png","ETHUP":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/769e89d9-6357-42cd-9aa9-c86c5625ad7b.png","ETHDOWN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/5adab165-ddd3-4266-bead-afbf1621d12d.png","NVT":"https://bin.bnbstatic.com/images/20200713/64f5117b-26fd-4cff-a2c7-0b07ebc912f5.png","RUNE":"https://bin.bnbstatic.com/images/20200724/8f181a53-bacb-4a3a-a66a-e586a7b7b61a.png","AVA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/403e5325-f098-4789-838f-4307c2587707.png","BAL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/b962385d-80f4-4e10-aee6-3a82191930fe.png","YFI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260511/933c67ac-8474-4ddf-9d10-b3508fa2bfc9.png","SRM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/8ec4fa6c-de9d-4ff4-a350-a4d58aa9b284.png","ANT":"https://bin.bnbstatic.com/images/20200813/7966d922-2e1c-422f-852a-36cf714c6566.png","CRV":"https://bin.bnbstatic.com/images/20200814/f8d49a7f-d950-4e26-922f-42b11bd95584.png","SAND":"https://bin.bnbstatic.com/images/20200814/1d2520e3-766c-4031-b05b-3f88562b1b31.png","OCEAN":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220329/d6789da4-9f9e-4056-a3ce-c94d1a6e7ea0.png","NMR":"https://bin.bnbstatic.com/images/20200817/bfefd59d-ac86-4fd6-875a-f9c41b4e44d8.png","LUNA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230310/a4966b95-103e-4ef5-8641-c85fdc2601c7.png","IDEX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220203/fd002ddc-ff3b-40d2-b135-806edf15f65d.png","RSR":"https://bin.bnbstatic.com/images/20200825/e91381f4-92eb-46c4-933a-88e7986eebf4.png","PAXG":"https://bin.bnbstatic.com/images/20200825/18a638a4-aed3-4306-9e18-ad35e03d442a.png","WNXM":"https://bin.bnbstatic.com/images/20200826/94f806e9-8460-45bd-929c-faa6c07fa2e0.png","EGLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230116/84028495-9ab9-42fa-aed4-c8677a097435.png","BZRX":"https://bin.bnbstatic.com/images/20200829/fc2b12b9-3774-45c0-9d74-a4e8fd519134.png","WBTC":"https://bin.bnbstatic.com/images/20200831/2cd9e66b-357d-41f7-a093-89d24bb012aa.png","KSM":"https://bin.bnbstatic.com/images/20200831/d3073144-b468-4437-b917-578c5efb0c22.png","SUSHI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210113/b0d24a0a-1ed2-41e8-b5ec-c9ddafd82186.png","YFII":"https://bin.bnbstatic.com/images/20200901/345109e0-723a-4c25-9016-fc69ea4b141e.png","DIA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260416/d4121034-7714-4b58-9e55-febea0f74d62.png","BEL":"https://bin.bnbstatic.com/images/20200908/7578b4e5-2192-4f38-a74f-f1e9843f8a99.png","UMA":"https://bin.bnbstatic.com/images/20200909/98876d01-701c-4171-b145-47d18b829f07.png","NBS":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20200921/7dc8fcdd-afd9-4f75-8ba8-c9cfb79dd582.png","WING":"https://bin.bnbstatic.com/images/20200914/68dd9a78-f35b-433c-a33d-31d6fdbc4164.png","SWRV":"https://bin.bnbstatic.com/images/20200915/c65ef9ef-bef0-4181-9b1c-3471d53a9e6a.png","CREAM":"https://bin.bnbstatic.com/images/20200916/771e5b86-cd06-4107-bbcb-44e5dd65ae3a.png","UNI":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201110/1992e2e5-4f39-4a1a-a891-fe8afefc1e59.png","UTK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20231005/803a065d-f14a-4920-849f-86cdd6875db4.png","NEAR":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20230403/60e9f278-b213-4bca-849f-7dc425f46ad1.png","VIDT":"https://bin.bnbstatic.com/images/20201009/93977fa8-14a0-4105-9966-29616cb7f7aa.png","WBNB":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220218/9aae8ada-ae10-459a-b8fb-006ad41cd948.png","GLM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20250205/24a7c7f4-8655-4990-b69d-856838fce4b1.png","CBK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20201226/1337729f-b863-4853-9a0e-87c2a8d0ad50.png","DON":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210308/aca589dc-60f9-4c77-8071-48eaf06d5ed9.png","DREPOLD":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210329/16c99000-0fd3-457c-9ce2-420710621084.png","KNCL":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210517/aa20c460-cbdc-480e-a11f-a5a951ece7e8.png","MASK":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/7b22b8ef-17e0-4bcf-9b96-4f98e9e68111.png","AGIX":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210528/09afee12-083f-4fb5-aaeb-2878ec82cfe9.png","QNT":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260721/475722d3-406a-4f0b-8b9d-47d0f125e151.png","CLV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220412/1d8b5d65-329b-42a8-a492-39212d5611b4.png","ALPACA":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210811/def5ca44-f315-4e84-96f4-8b61cdc7113e.png","FARM":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20220126/576c71dc-4a9f-4e9b-b34c-8b80e1e836e0.png","EDO":"https://bin.bnbstatic.com/images/20191211/bfdae0d2-b3b6-4493-8aee-c1b9937963ce.png","WINGS":"https://bin.bnbstatic.com/images/20191212/10b3cfea-185f-487f-b88b-6b92155c9920.png","NAV":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20210324/72cc6744-778e-4986-bb9b-cfa339d66533.png","TRIG":"https://bin.bnbstatic.com/images/20191212/948e34f7-5613-4f30-b28c-03d6b09a86ea.png","APPC":"https://bin.bnbstatic.com/images/20191211/db6f2a95-382f-40ac-9959-c4fba08bf03f.png","PIVX":"https://bin.bnbstatic.com/images/20191212/c9437b51-0bb4-426e-8331-aadeebc45334.png","BNC":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20211102/a758003d-2c25-412e-8323-a7525f2ceb4d.png","123":"https://bin.bnbstatic.com/image/admin_mgs_image_upload/20260520/95f4cabe-eb70-48b6-b145-3098808633ac.png"};
+installTradingCatalog({app,proxy:bproxy,seedPath:join(__dirname,'data','trading-catalog-seed.json'),cacheDir:join(__dirname,'data','coin-logo-cache'),logoSeed:apxCoinLogoMap});
+
 // ---- Static frontend ----
 // تخزين المتصفّح: الأصول الثابتة (صور/CSS/JS/خطوط) تُخزّن أسبوعاً فيالمتصفّح
 // فلا يُعاد تحميلها عند الزيارة العائدة (أكبر توفير لأن الصور كثيرة وثقيلة).
@@ -7250,12 +7752,12 @@ app.post('/api/admin/square/users/:uid/ban-permanent', requireAdmin, async (req,
 // الحل: قائمة صفحات عامة مسموحة صراحةً، وكل ما عداها يتطلّب توكناً موقّعاً صالحاً.
 const PUBLIC_PAGES = new Set([
   'index.html', 'login.html', 'register.html', 'landing.html', 'Landing.html',
-  'guide.html', 'quick-start.html', 'markets.html', 'square-guide.html',
+  'guide.html', 'quick-start.html', 'markets.html', 'trading.html', 'futures.html', 'square-guide.html',
   'square-stats.html', 'reset-password.html', 'verify.html', 'terms.html',
   'privacy.html', '404.html', 'offline.html', 'trast.html', 'favicon.ico', 'robots.txt',
 ]);
 // تنبيه: أي صفحة جديدة تُضاف لاحقاً تُعتبر محمية تلقائياً إلا إذا أُدرجت هنا.
-// الصفحات المحمية الحالية: wallet, trading, futures, admin, settings, profile,
+// الصفحات المحمية الحالية: wallet, admin, settings, profile,
 // deposit, withdraw, transfer, copy, square, assets, convert, notifications ...
 
 // اقبل التوكن من هيدر Authorization أو من الكوكي (cookie) — الصفحات تُفتح
@@ -7276,19 +7778,24 @@ function tokenFromRequest(req) {
     }
   }
   // بعض الصفحات ترسل التوكن كبارامتر عند الانتقال (window.location + '?t=' )
-  if (!tok && req.query && req.query.t) tok = String(req.query.t);
+  // Query-string tokens are intentionally not accepted.
   return tok;
 }
 
-function pageIsAuthed(req) {
+async function pageIsAuthed(req) {
   const tok = verifyUserToken(tokenFromRequest(req));
   if (!tok) return false;
   const activeSid = getActiveSid(tok.id);
-  if (activeSid && tok.sid !== activeSid) return false;   // جهاز آخر سجّل دخوله
-  return true;
+  if (!activeSid || !tok.sid || tok.sid !== activeSid) return false;   // جهاز آخر سجّل دخوله
+  try {
+    const dbu = await dbGetUserById(tok.id);
+    if (!dbu) return false;
+    await maybeExpireTempBan(dbu);
+    return dbu.status !== 'banned';
+  } catch (_) { return false; }
 }
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   const rawPath = String(req.path || '/');
   if (rawPath.startsWith('/api/')) return next();          // الـAPI يحمي نفسه بـrequireUser
@@ -7305,12 +7812,33 @@ app.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     return next();
   }
-  if (pageIsAuthed(req)) return next();                    // مسجّل دخول → اسمح
+  if (await pageIsAuthed(req)) return next();                    // مسجّل دخول → اسمح
 
   // غير مسجّل حاول فتح صفحة محمية: أعِده لتسجيل الدخول مع وجهته
   const nxt = encodeURIComponent('/' + name);
   res.setHeader('Cache-Control', 'no-store');
   return res.redirect(302, 'login.html?next=' + nxt);
+});
+
+// Arriving notification toast on authenticated platform pages, after page auth.
+const toastPages=new Set(['index.html','notifications.html','wallet.html','markets.html','trading.html','futures.html','assets.html','deposit.html','withdraw.html','transfer.html','convert.html','copy.html','square.html','profile.html','settings.html']);
+app.use((req,res,next)=>{
+  if(req.method!=='GET'||String(req.query.guest||'')==='1')return next();
+  const name=req.path==='/'?'index.html':String(req.path||'').replace(/^\//,'');
+  if(!toastPages.has(name))return next();
+  try{const file=join(__dirname,'public',name);if(!existsSync(file))return next();let html=readFileSync(file,'utf8');
+    if(['deposit.html','withdraw.html','wallet.html','futures.html'].includes(name)&&!html.includes('account-theme.js'))html=html.replace(/<\/head\s*>/i,'<script src="account-theme.js?v=final-20261211-3" defer></script></head>');
+    if(name==='index.html'&&!html.includes('account-balance-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="account-balance-client.js?v=final-20261211-3"></script></body>');
+    if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
+    if(['markets.html','trading.html'].includes(name)&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
+    if(name==='trading.html'){
+      if(!html.includes('trading-pairs-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="trading-pairs-client.js?v=pairs-7"></script></body>');
+      html=html.replace(/trading-ai-client\.js\?v=[^"']+/g,'trading-ai-client.js?v=market-6');
+      if(!html.includes('apx-ico.js'))html=html.replace(/<\/body\s*>/i,'<script src="apx-ico.js?v=market-6"></script></body>');
+      if(!html.includes('apx-favorites.js'))html=html.replace(/<\/body\s*>/i,'<script src="apx-favorites.js?v=market-6"></script></body>');
+    }
+    res.setHeader('Cache-Control','no-store');res.type('html').send(html);
+  }catch(e){next();}
 });
 
 app.use(express.static(join(__dirname, 'public'), {
@@ -7326,7 +7854,7 @@ app.use(express.static(join(__dirname, 'public'), {
   },
 }));
 
-app.listen(3000, '0.0.0.0', () => {
+app.listen(PORT, DEV_OTP_ENABLED ? '127.0.0.1' : '0.0.0.0', () => {
     console.log('Server is running');
 });
 app.post('/api/auth/register', strictLimiter, async (req, res) => {
@@ -7434,9 +7962,9 @@ app.post('/api/auth/register', strictLimiter, async (req, res) => {
 // مخزنان مستقلان (بالذاكرة): رمز 6 خانات، صالح 5 دقائق، 5 محاولات.
 const withdrawOtps = new OtpStore({ ttlMs: 5 * 60 * 1000, maxTries: 5 });
 // رمز الدخول: 59 ثانية فقط، و3 محاولات للرمز الواحد (الحماية الحقيقية في loginGuard)
-const loginOtps = new DbOtpStore({ pool, scope: 'login', ttlMs: LOGIN_OTP_TTL_MS, maxTries: 3 });
-// حماية الحساب: 3 أخطاء → رمز جديد، و3 رموز فاشلة → قفل 24 ساعة
 const loginGuard = new DbLoginGuard({ pool });
+const loginOtps = new DbOtpStore({ pool, scope: 'login', ttlMs: LOGIN_OTP_TTL_MS, maxTries: 3,
+  hashSecret: process.env.OTP_HASH_SECRET || SESSION_SECRET, guard: loginGuard });
 // رمز تأكيد تغيير البريد (يُرسَل للبريد الجديد) — مُفتاح بمعرّف المستخدم
 const emailChangeOtps = new OtpStore({ ttlMs: 5 * 60 * 1000, maxTries: 5 });
 // رمز إعادة تعيين كلمة المرور (نسيت كلمة المرور) — مُفتاح بالبريد الإلكتروني
@@ -7456,7 +7984,7 @@ function resetOtpChannelOf(email) {
 function mailReallyConfigured() {
   try {
     // mailer.js كان يعيد true دائماً حتى بلا مفتاح → نتحقق من وجود مفتاح فعلي
-    const keys = ['SMTP_PASS', 'BREVO_API_KEY', 'SENDGRID_API_KEY', 'RESEND_API_KEY', 'MAIL_API_KEY',
+    const keys = ['EMAIL_USER', 'EMAIL_PASS', 'SMTP_PASS', 'BREVO_API_KEY', 'SENDGRID_API_KEY', 'RESEND_API_KEY', 'MAIL_API_KEY',
       'SMTP_HOST', 'MAIL_HOST', 'SMTP_USER', 'MAIL_USER', 'MAIL_USERNAME', 'GMAIL_USER'];
     if (!keys.some(function (k) { return String(process.env[k] || '').trim().length > 4; })) return false;
     return !!isMailerConfigured();
@@ -7465,28 +7993,17 @@ function mailReallyConfigured() {
 // الإرسال الفعلي: إن نجح → 'mail'، وإلا → 'screen' (لا نُوهم المستخدم ببريد لم يُرسل)
 async function deliverResetOtp(email, code, mins) {
   const key = String(email || '').toLowerCase();
-  let channel = 'screen';
-  if (mailReallyConfigured()) {
-    try {
-      const okSend = await sendMail({
-        to: email,
-        subject: 'إعادة تعيين كلمة المرور - Apex',
-        text: 'رمز إعادة تعيين كلمة المرور الخاص بك هو: ' + code + '\nالرمز صالح لمدة ' + mins + ' دقيقة. إن لم تطلب ذلك فتجاهل هذه الرسالة.',
-        html: renderEmailTemplate({
-          title: 'إعادة تعيين كلمة المرور',
-          intro: 'طلبت إعادة تعيين كلمة مرور حسابك في Apex. استخدم رمز التحقق التالي لمتابعة العملية:',
-          code: code,
-          lines: ['الرمز صالح لمدة ' + mins + ' دقيقة فقط.'],
-          note: 'إن لم تطلب إعادة التعيين فتجاهل هذه الرسالة، ولا تشارك هذا الرمز مع أحد.',
-        }),
-      });
-      // mailer.js يعيد false عند فشل الإرسال (لا يرمي) — لذلك نفحص القيمة
-      channel = okSend === false ? 'screen' : 'mail';
-    } catch (e) { channel = 'screen'; }
+  try {
+    if (!mailReallyConfigured()) throw new Error('mail_unavailable');
+    const sent = await sendMail({ to: email, subject: 'إعادة تعيين كلمة المرور - Apex',
+      text: 'رمز إعادة تعيين كلمة المرور: ' + code + '\nصالح لمدة ' + mins + ' دقيقة. لا تشاركه مع أحد.' });
+    if (sent === false) throw new Error('mail_unavailable');
+    _resetOtpChannel.set(key, { channel: 'mail', at: Date.now() });
+    return 'mail';
+  } catch (e) {
+    passwordResetOtps.clear(key);
+    throw new Error('mail_unavailable');
   }
-  _resetOtpChannel.set(key, { channel, at: Date.now() });
-  // في وضع التطوير الصريح فقط نُعيد الرمز في الرد (لبقاء أدواتك الحالية تعمل)
-  return channel;
 }
 
 // ---- نسيت كلمة المرور: الخطوة 1 — البحث عن البريد ثم إرسال رمز ----
@@ -7512,30 +8029,7 @@ app.post('/api/auth/forgot-password', strictLimiter, async (req, res) => {
 // ---- قراءة الرمز لعرضه على شاشة الاستعادة نفسها ----
 // لا يُعاد الرمز إلا لصفحة "نسيت كلمة المرور" (ترويسة داخلية يضعها المتصفح
 // نفسه، لا يستطيع موقع خارجي تزويرها) وخلال دقائق قليلة من إرساله.
-function resetOtpScreenAllowed(req) {
-  try {
-    const mode = String((req.get && (req.get('sec-fetch-mode') || req.get('Sec-Fetch-Mode'))) || '').toLowerCase();
-    const dest = String((req.get && (req.get('sec-fetch-dest') || req.get('Sec-Fetch-Dest'))) || '').toLowerCase();
-    if (mode === 'navigate' && (dest === 'document' || dest === 'empty' || dest === '')) return true;
-    // عملاء لا يرسلون ترويسات Fetch Metadata (بعض المتصفحات القديمة)
-    if (!mode && !dest) return true;
-    return false;
-  } catch (e) { return false; }
-}
-app.post('/api/auth/reset-password/code', strictLimiter, (req, res) => {
-  const email = String((req.body || {}).email || '').trim().toLowerCase();
-  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'bad_email' });
-  if (!resetOtpScreenAllowed(req)) return res.status(403).json({ error: 'forbidden' });
-  const rec = passwordResetOtps.peek(email);
-  if (!rec || Date.now() > rec.exp) {
-    if ((resetOtpChannelOf(email) || 'screen') === 'mail') return res.json({ ok: true, channel: 'mail' });
-    return res.status(404).json({ error: 'otp_expired' });
-  }
-  const channel = resetOtpChannelOf(email) || 'screen';
-  // وضع الشاشة: الرمز يُعرض على صفحة الاستعادة نفسها دائماً
-  if (channel === 'mail' && !process.env.OTP_DEBUG) return res.json({ ok: true, channel: 'mail' });
-  res.json({ ok: true, channel: 'screen', code: rec.code, expiresInSec: Math.max(0, Math.round((rec.exp - Date.now()) / 1000)) });
-});
+// /api/auth/reset-password/code is blocked by the emergency security gate.
 
 // ---- التحقق المسبق من الرمز (6 خانات) قبل الانتقال لشاشة كلمة المرور ----
 // المحاولة الخاطئة تُحسب على نفس عدّاد الرمز (5 محاولات) ولا تُستهلك عند النجاح هنا.
@@ -7544,16 +8038,8 @@ app.post('/api/auth/reset-password/check', strictLimiter, (req, res) => {
     const email = String((req.body || {}).email || '').trim().toLowerCase();
     const code = String((req.body || {}).code || '').trim();
     if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'bad_email' });
-    if (!/^[0-9]{6}$/.test(code)) return res.status(400).json({ error: 'otp_invalid' });
-    const rec = passwordResetOtps.peek(email);
-    if (!rec) return res.status(400).json({ error: 'otp_required' });
-    if (Date.now() > rec.exp) { passwordResetOtps.clear(email); return res.status(400).json({ error: 'otp_expired' }); }
-    if (Number(rec.tries) >= 5) { passwordResetOtps.clear(email); return res.status(400).json({ error: 'otp_locked' }); }
-    if (String(code) !== String(rec.code)) {
-      const left = passwordResetOtps.registerFailedTry(email);
-      if (left <= 0) return res.status(400).json({ error: 'otp_locked' });
-      return res.status(400).json({ error: 'otp_invalid', triesLeft: left });
-    }
+    const vr = passwordResetOtps.check(email, code);
+    if (!vr.ok) return res.status(400).json({ error: vr.error, triesLeft: vr.triesLeft });
     return res.json({ ok: true });
   } catch (err) {
     console.error('reset-password/check error:', err.message);
@@ -7561,112 +8047,7 @@ app.post('/api/auth/reset-password/check', strictLimiter, (req, res) => {
   }
 });
 
-// ============================================================
-//  صفحة/نقطة تطوير مؤقّتة — لجلب آخر رمز OTP لأنك ما بتقدر تفتح الحساب
-//  تُفعّل فقط بضبط DEV_RESET_PAGE على Render. بلا هذا المتغيّر = 404
-//  (يعني ما في أي باب مفتوح على الموقع الحقيقي).
-//  للتشغيل: DEV_RESET_PAGE=1   وللإيقاف: احذف المتغيّر أو DEV_RESET_PAGE=0
-// ============================================================
-const DEV_PAGE_ON = () => String(process.env.DEV_RESET_PAGE || '') === '1';
-
-// يحوّل الأخطاء العربية/المختلفة إلى حفظ موحّد ليقرأه المتصفح
-function devMsgOf(err) {
-  const m = { otp_invalid: 'الرمز غير صحيح', otp_expired: 'انتهت صلاحية الرمز',
-    otp_locked: 'محاولات كثيرة — اطلب رمزاً جديداً', otp_required: 'لا يوجد رمز فعّال لهذا البريد',
-    bad_email: 'بريد غير صالح', no_code: 'لا يوجد رمز فعّال لهذا البريد',
-    weak_password: 'كلمة المرور ضعيفة (8+ مع كبير وصغير ورقم ورمز)' };
-  return m[err] || ('خطأ: ' + err);
-}
-
-app.use((req, res, next) => {
-  if (!DEV_PAGE_ON()) return next();
-  const path = String(req.path || '');
-  if (path !== '/__dev' && path !== '/__dev/last-otp' && path !== '/__dev/unlock') return next();
-
-  // (1) صفحة بسيطة تريك آخر رمز لبريد معيّن
-  if (path === '/__dev' && req.method === 'GET') {
-    res.setHeader('Cache-Control', 'no-store');
-    return res.type('html').send(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>DEV — رمز الدخول</title>
-<style>body{background:#0b0e11;color:#eaecef;font-family:Tahoma,system-ui;margin:0;padding:22px}
-.card{max-width:420px;margin:0 auto;background:#12161c;border:2px solid #f0b90b;border-radius:16px;padding:20px}
-h1{font-size:16px;color:#f0b90b;margin:0 0 14px}input{width:100%;padding:13px;border-radius:10px;border:1px solid #2b3139;background:#0b0e11;color:#fff;font-size:15px;box-sizing:border-box}
-button{margin-top:10px;width:100%;padding:13px;border:0;border-radius:10px;background:#f0b90b;color:#1e1e1e;font-weight:800;font-size:15px;cursor:pointer}
-.big{font:800 38px/1.2 ui-monospace,monospace;letter-spacing:12px;background:#000;border:1px dashed #555;border-radius:12px;padding:14px;text-align:center;margin:14px 0;user-select:all}
-.m{font-size:13px;color:#0ecb81;margin-top:10px}.e{color:#f6465d}.n{font-size:11.5px;color:#848e9c;line-height:1.8;margin-top:14px}
-.pw{display:none;margin-top:18px;border-top:1px solid #2b3139;padding-top:14px}</style></head><body>
-<div class="card"><h1>وضع التطوير — آخر رمز تحقق</h1>
-<input id="em" placeholder="البريد الإلكتروني" dir="ltr">
-<button onclick="go()">هات الرمز</button>
-<div id="out"></div>
-<div class="n">صفحة تطوير مؤقتة. تُشتغل فقط إذا كان DEV_RESET_PAGE=1. أوقفها بعد ما تخلص.</div>
-<div class="pw" id="pwbox"><h1 style="font-size:14px;margin-bottom:10px">تعيين كلمة مرور جديدة (بدون رمز)</h1>
-<input id="np" type="password" placeholder="كلمة المرور الجديدة" dir="ltr">
-<button onclick="unlock()">تعيين</button><div id="pwout"></div></div></div>
-<script>
-var EM='';
-function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function go(){var e=document.getElementById('em').value.trim().toLowerCase();EM=e;
- fetch('/__dev/last-otp?email='+encodeURIComponent(e)).then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d};});})
- .then(function(x){var o=document.getElementById('out');
-  if(!x.ok){o.innerHTML='<div class="m e">'+esc(x.d.msg||x.d.error||'تعذّر')+'</div>';return;}
-  o.innerHTML='<div class="big">'+esc(x.d.code)+'</div><div class="m">المتبقي: '+Math.round((x.d.expiresInSec||0)/60)+' دقيقة'+(x.d.kind?' • النوع: '+esc(x.d.kind):'')+'</div>';
-  document.getElementById('pwbox').style.display='block';})
- .catch(function(){document.getElementById('out').innerHTML='<div class="m e">تعذّر الاتصال</div>';});}
-function unlock(){var p=document.getElementById('np').value||'';
- fetch('/__dev/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:EM,password:p})})
- .then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d};});})
- .then(function(x){var o=document.getElementById('pwout');
-  o.innerHTML=x.ok?'<div class="m">تم تغيير كلمة المرور ✓ — روح سجّل دخول</div>':'<div class="m e">'+esc(x.d.msg||'فشل')+'</div>';})
- .catch(function(){document.getElementById('pwout').innerHTML='<div class="m e">تعذّر الاتصال</div>';});}
-</script></body></html>`);
-  }
-
-  // (2) آخر رمز فعّال للبريد (دخول أو استعادة) — للتشخيص فقط
-  if (path === '/__dev/last-otp' && req.method === 'GET') {
-   return (async () => {
-    res.setHeader('Cache-Control', 'no-store');
-    const email = String((req.query || {}).email || '').trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'bad_email', msg: 'بريد غير صالح' });
-    let rec = null, kind = '';
-    try { const a = passwordResetOtps.peek(email); if (a) { rec = a; kind = 'reset'; } } catch (e) {}
-    if (!rec) { try { const b = await loginOtps.peek(email); if (b) { rec = b; kind = 'login'; } } catch (e) {} }
-    if (!rec) return res.status(404).json({ error: 'no_code', msg: 'لا يوجد رمز فعّال لهذا البريد — اطلبه من صفحة الدخول أو الاستعادة' });
-    const left = Math.max(0, Math.round((rec.exp - Date.now()) / 1000));
-    if (left <= 0) return res.status(404).json({ error: 'otp_expired', msg: 'انتهت صلاحية الرمز' });
-    if (!rec.code) {
-      return res.status(409).json({ error: 'code_hashed', kind, expiresInSec: left,
-        msg: 'الرموز صارت مُخزّنة مشفّرة في القاعدة ولا يمكن استرجاعها — استخدم رمز التطوير الظاهر على شاشة الدخول.' });
-    }
-    return res.json({ ok: true, code: rec.code, kind, expiresInSec: left, triesLeft: rec.tries == null ? null : Math.max(0, 3 - Number(rec.tries)) });
-   })().catch(() => res.status(500).json({ error: 'server_error' }));
-  }
-
-  // (3) فتح الحساب: تعيين كلمة مرور جديدة بدون رمز (للتفعيل السريع بالبيئة)
-  if (path === '/__dev/unlock' && req.method === 'POST') {
-    return (async () => {
-      try {
-        const email = String((req.body || {}).email || '').trim().toLowerCase();
-        const pw = String((req.body || {}).password || '');
-        if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'bad_email', msg: 'بريد غير صالح' });
-        if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) {
-          return res.status(400).json({ error: 'weak_password', msg: 'كلمة المرور: 8+ أحرف وفيها حرف ورقم على الأقل' });
-        }
-        const user = await dbGetUserByEmail(email);
-        if (!user) return res.status(404).json({ error: 'not_found', msg: 'لا يوجد حساب بهذا البريد' });
-        await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashPassword(pw), user.id]);
-        try { setActiveSid(user.id, ''); } catch (e) {}
-        console.warn('[DEV] كلمة المرور أُعيد ضبطها عبر صفحة التطوير للبريد:', email);
-        return res.json({ ok: true });
-      } catch (e) {
-        console.error('[DEV unlock]', e.message);
-        return res.status(500).json({ error: 'server_error', msg: 'خطأ في الخادم' });
-      }
-    })();
-  }
-
-  return next();
-});
+// Development OTP/password bypass routes have been removed.
 
 // ---- نسيت كلمة المرور: الخطوة 2 — التحقق من الرمز وتعيين كلمة مرور جديدة ----
 app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
@@ -7694,13 +8075,13 @@ app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
     const vr = passwordResetOtps.verify(email, code);
     if (!vr.ok) return res.status(400).json({ error: vr.error });
     const user = await dbGetUserByEmail(email);
-    if (!user) return res.status(404).json({ error: 'not_found' });
+    if (!user || String(vr.meta.uid) !== String(user.id)) return res.status(400).json({ error: 'otp_invalid' });
     await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashPassword(newPassword), user.id]);
     try { store.addNotification && store.addNotification(String(user.id), { title: 'تغيير كلمة المرور', kind: 'security', body: 'تمّت إعادة تعيين كلمة مرور حسابك بنجاح. إن لم تكن أنت، تواصل مع الدعم فوراً.' }); } catch (e) {}
     try { logSecurity(req, { user: { id: String(user.id), uid: user.id, name: user.name || user.username || user.email, email: user.email }, kind: 'password_reset_done', severity: 'warning', detail: 'تمّت إعادة تعيين كلمة المرور بنجاح' }); } catch (e) {}
     try { await sendMail({ to: user.email, subject: 'تم تغيير كلمة المرور - Apex', text: 'تمّ تغيير كلمة مرور حسابك بنجاح. إن لم تكن أنت من قام بذلك، تواصل مع الدعم فوراً.' }); } catch (e) {}
     try { _resetOtpChannel.delete(email); } catch (e) {}
-    try { activeSessions[String(user.id)] = ''; saveSessions(); } catch (e) {}
+    try { setActiveSid(user.id, b64url(randomBytes(24))); } catch (e) {}
     res.json({ ok: true });
   } catch (err) {
     console.error('reset-password error:', err.message);
@@ -7708,221 +8089,27 @@ app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
   }
 });
 
-// طلب رمز OTP لتأكيد السحب (يُرسل بالبريد + إشعار داخل التطبيق)
-app.post('/api/wallet/withdraw/request-otp', strictLimiter, requireUser, requireApproved, (req, res) => {
-  const body = req.body || {};
-  const amount = Number(body.amount);
-  const currency = String(body.currency || 'USDT').toUpperCase().slice(0, 12);
-  const address = String(body.address || body.toAddress || '').trim().slice(0, 120);
-  if (!/^[A-Z0-9]{2,12}$/.test(currency)) return res.status(400).json({ error: 'bad_currency' });
-  if (!amount || !isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'invalid_amount' });
-
-  // أصدر رمزاً جديداً (6 خانات، صالح 5 دقائق) مرتبطاً بتفاصيل العملية
-  const { code, expiresInSec } = withdrawOtps.issue(req.user.id, { amount, currency, address });
-
-  // أرسل الرمز بالبريد (best-effort)
-  try { sendOtp({ to: req.user.email, code, amount, currency }); } catch (e) {}
-  // في وضع الاختبار فقط (بلا بريد مُعدّ) نضع الرمز داخل إشعار بالتطبيق لتيسير التجربة؛
-  // أمّا عند تفعيل البريد الحقيقي فلا نكشف الرمز داخل التطبيق إطلاقاً (يصل للإيميل فقط).
-  const emailOn = isMailerConfigured() && process.env.OTP_DEBUG !== 'true';
-  try {
-    store.addNotification(req.user.id, {
-      title: 'رمز تأكيد السحب',
-      kind: 'money',
-      body: emailOn
-        ? ('أرسلنا رمز تأكيد سحب ' + amount + ' ' + currency + ' إلى بريدك الإلكتروني (صالح 5 دقائق).')
-        : ('رمز تأكيد سحب ' + amount + ' ' + currency + ' هو: ' + code + ' (صالح 5 دقائق).'),
-    });
-  } catch (e) {}
-
-  // في بيئة العرض/الاختبار دون بريد مُعدّ نعيد devCode لتيسير التجربة.
-  const devMode = !isMailerConfigured() || process.env.OTP_DEBUG === 'true';
-  res.json({ ok: true, sent: true, expiresInSec,
-    email: req.user.email || '', devCode: devMode ? code : undefined });
+// Database reachability guard for withdrawals. A probe is not a transaction/commit guarantee.
+async function probeWithdrawalDatabase(){
+  if(PERSIST_RO)throw Error('withdraw_storage_read_only');
+  if(futuresService?.failed)throw Error('withdraw_storage_reconciliation');
+  const [rows]=await pool.query({sql:'SELECT 1 AS connection_ok',timeout:5000});
+  if(!rows?.length||Number(rows[0].connection_ok)!==1)throw Error('withdraw_database_unavailable');
+}
+async function requireWithdrawalDatabase(req,res,next){
+  try{await probeWithdrawalDatabase();return next();}
+  catch(_){res.setHeader('Cache-Control','no-store');return res.status(503).json({ok:false,error:'withdraw_database_unavailable',message:'تعذّر التحقق من اتصال قاعدة البيانات. لم يُنفّذ طلب السحب.'});}
+}
+app.get('/api/wallet/database-status',strictLimiter,requireUser,async(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  try{await probeWithdrawalDatabase();return res.json({ok:true,connected:true,checkedAt:Date.now()});}
+  catch(_){return res.status(503).json({ok:false,connected:false,error:'withdraw_database_unavailable'});}
 });
 
-// ---- Withdraw (UNIFIED balance ledger) ----
-// Money safety + unification: spot balances now live in ONE place — the `store`
-// ledger keyed by the MySQL id string (same balance the trading pages spend).
-// Earlier this route checked a SEPARATE MySQL `wallets` row that was always 0
-// for new users, so every withdrawal failed with insufficient_balance even
-// when the user clearly had funds. We now debit the unified ledger atomically
-// (store.debitBalance rejects any below-zero result), respect funds locked by
-// open orders, record a user transaction, mirror the new balance into the
-// MySQL wallets table for the admin liquidity view, and write an ops-log entry.
-app.post('/api/wallet/withdraw', strictLimiter, requireUser, requireApproved, async (req, res) => {
-  const body = req.body || {};
-  const amount = Number(body.amount);
-  const currency = String(body.currency || 'USDT').toUpperCase().slice(0, 12);
-  const address = String(body.address || body.toAddress || '').trim().slice(0, 120);
-
-  if (!/^[A-Z0-9]{2,12}$/.test(currency)) {
-    return res.status(400).json({ error: 'bad_currency' });
-  }
-  if (!amount || !isFinite(amount) || amount <= 0) {
-    return res.status(400).json({ error: 'invalid_amount' });
-  }
-
-  // ---- فحص الرصيد المتاح قبل أي شيء آخر (قبل إحراق رمز OTP) ----
-  // المتاح = الرصيد − المحجوز لأوامر مفتوحة. لو ما يكفي نرفض فوراً
-  // ونعيد الأرقام للواجهة حتى تعرضها للمستخدم بدل رسالة مبهمة.
-  {
-    const _lk = Number((lockedBalances(req.user.id) || {})[currency]) || 0;
-    const _cur = Number((req.user.balances || {})[currency]) || 0;
-    const _avail = _cur - _lk;
-    if (_avail + 1e-9 < amount) {
-      logSecurity(req, { kind: 'withdraw_insufficient_early', severity: 'warning',
-        detail: 'سحب يتجاوز المتاح (رُفض قبل إرسال الرمز)',
-        meta: { currency, amount, current: _cur, locked: _lk, available: _avail } });
-      return res.status(400).json({ error: 'insufficient_balance', currency,
-        balance: _cur, locked: _lk, available: Math.max(0, _avail), requested: amount });
-    }
-  }
-
-  // ---- خطوة OTP: لازم رمز تأكيد صالح قبل تنفيذ السحب ----
-  {
-    const otp = String(body.otp || '').trim();
-    const vr = withdrawOtps.verify(req.user.id, otp);
-    if (!vr.ok) return res.status(400).json({ error: vr.error });
-  }
-
-  // هل العنوان يخص حساباً داخلياً حقيقياً؟ لو نعم فالسحب = تحويل يصل للمستلم
-  // (يُخصم من المُرسِل ويُضاف للمستلم مع إشعار لكلا الطرفين). لو لا فهو سحب
-  // إلى عنوان خارجي (يُخصم فقط ويُعلَّم بأنه لم يصل لحساب داخلي).
-  let recipient = null;
-  try { recipient = address ? store.getUserByAddress(address) : null; } catch (e) { recipient = null; }
-  if (recipient && recipient.id === req.user.id) {
-    return res.status(400).json({ error: 'self_transfer' });
-  }
-  if (recipient && recipient.status === 'banned') {
-    return res.status(403).json({ error: 'recipient_banned' });
-  }
-
-  // المتاح = الرصيد الموحّد − المبالغ المحجوزة لأوامر مفتوحة
-  const lockedForCcy = Number((lockedBalances(req.user.id) || {})[currency]) || 0;
-  const current = Number((req.user.balances || {})[currency]) || 0;
-  const spendable = current - lockedForCcy;
-  if (spendable + 1e-9 < amount) {
-    logSecurity(req, { kind: 'withdraw_insufficient', severity: 'warning',
-      detail: 'محاولة سحب تتجاوز الرصيد المتاح (رُفضت)',
-      meta: { currency, amount, current, locked: lockedForCcy } });
-    logOps(req, { category: 'withdraw', kind: 'withdraw_rejected', status: 'rejected',
-      amount, currency, detail: 'رصيد غير كافٍ', meta: { address, current, locked: lockedForCcy } });
-    return res.status(400).json({ error: 'insufficient_balance', currency,
-      balance: current, locked: lockedForCcy, available: Math.max(0, spendable), requested: amount });
-  }
-
-  // اخصم من الدفتر الموحّد ذرّياً (يرفض أي رصيد سالب)
-  const u = store.debitBalance(req.user.id, currency, amount);
-  if (!u) {
-    logSecurity(req, { kind: 'withdraw_insufficient', severity: 'critical',
-      detail: 'خصم سحب تجاوز الرصيد (خلق مال — رُفض)', meta: { currency, amount } });
-    logOps(req, { category: 'withdraw', kind: 'withdraw_rejected', status: 'rejected',
-      amount, currency, detail: 'فشل الخصم الذرّي', meta: { address } });
-    return res.status(400).json({ error: 'insufficient_balance' });
-  }
-
-  const delivered = !!recipient;
-  const recipientName = recipient ? (recipient.name || '') : '';
-  const recipientEmail = recipient ? (recipient.email || '') : '';
-
-  // سجّل حركة الصادر في دفتر معاملات المُرسِل (مع حالة الوصول)
-  try {
-    store.addTransaction(req.user.id, {
-      type: 'transfer_out', amount, currency,
-      counterparty: delivered
-        ? maskedParty(recipientName, address)
-        : (address || 'سحب خارجي'),
-      note: delivered ? 'سحب وصل إلى حساب داخلي' : 'سحب إلى عنوان خارجي',
-      direction: 'out', delivered,
-    });
-  } catch (e) {}
-
-  // إشعار للمُرسِل بأن السحب تم (يظهر في جرس الإشعارات)
-  try {
-    store.addNotification(req.user.id, {
-      title: 'طلب سحب',
-      kind: 'money',
-      body: 'تم سحب ' + amount + ' ' + currency + (delivered
-        ? (' وتحويلها إلى ' + (recipientName ? maskName(recipientName) : 'الحساب المستلم') + '.')
-        : (' إلى العنوان ' + address + '.')),
-    });
-  } catch (e) {}
-
-  // تنبيه بريدي فوري للمُرسِل بالسحب (يحترم تفضيل التنبيهات)
-  try {
-    alertTransfer(req.user.id, { to: req.user.email, kind: 'withdraw', amount, currency,
-      counterparty: delivered ? maskName(recipientName) : (address || 'عنوان خارجي'), delivered });
-  } catch (e) {}
-
-  // لو العنوان يخص حساباً داخلياً: اعتمد المبلغ للمستلم + إشعار إيداع + حركة واردة
-  let recipientDeposit = null;
-  if (delivered) {
-    try {
-      recipientDeposit = store.addDeposit(recipient.id, {
-        amount, currency, kind: 'transfer',
-        from: req.user.depositAddress || '', fromName: req.user.name || '',
-        note: 'تحويل وارد (سحب من حساب آخر)',
-      });
-    } catch (e) {}
-    try {
-      store.addNotification(recipient.id, {
-        title: 'إيداع جديد',
-        kind: 'money',
-        body: 'استلمت ' + amount + ' ' + currency + ' من ' + maskName(req.user.name) + '.',
-      });
-    } catch (e) {}
-    // تنبيه بريدي فوري للمستلم بالإيداع (يحترم تفضيله)
-    try {
-      alertTransfer(recipient.id, { to: recipientEmail, kind: 'deposit', amount, currency,
-        counterparty: maskName(req.user.name) });
-    } catch (e) {}
-    try {
-      store.addTransaction(recipient.id, {
-        type: 'transfer_in', amount, currency,
-        counterparty: maskedParty(req.user.name, req.user.depositAddress),
-        note: 'تحويل وارد', direction: 'in', delivered: true,
-      });
-    } catch (e) {}
-  }
-
-  // زامن جدول wallets في MySQL مع الدفتر الموحّد (لعرض سيولة الأدمن)
-  const newBal = Number((u.balances || {})[currency]) || 0;
-  try {
-    await pool.query(
-      'INSERT INTO wallets (user_id, currency, balance, locked_balance) VALUES (?, ?, ?, 0) ' +
-      'ON DUPLICATE KEY UPDATE balance = VALUES(balance)',
-      [req.user.uid, currency, newBal]);
-  } catch (e) { console.warn('[withdraw] wallet mirror failed:', e.message); }
-
-  logOps(req, { category: 'withdraw', kind: 'withdraw_ok', status: 'ok',
-    amount, currency,
-    detail: delivered
-      ? ('سحب وصل إلى ' + (recipientName || recipientEmail || 'حساب داخلي'))
-      : 'سحب إلى عنوان خارجي (لم يصل لحساب داخلي)',
-    meta: { address, newBalance: newBal, delivered, external: !delivered,
-            recipientId: recipient ? recipient.id : '', recipientName, recipientEmail } });
-
-  // تنبيه فوري للأدمن عند السحوبات الكبيرة (≥ العتبة بالدولار)
-  try {
-    const wUsd = STABLES.has(currency) ? amount : amount * (priceOf(currency + 'USDT') || 0);
-    if (wUsd >= LARGE_WITHDRAW_USD) {
-      pushAdminAlert({
-        kind: 'large_withdraw', severity: wUsd >= LARGE_WITHDRAW_USD * 5 ? 'critical' : 'warning',
-        title: 'سحب كبير',
-        body: (req.user.name || req.user.email || 'مستخدم') + ' سحب ' + amount + ' ' + currency
-          + ' (≈ $' + wUsd.toFixed(2) + ') ' + (delivered ? 'تحويل داخلي' : 'إلى عنوان خارجي'),
-        userId: String(req.user.id), userName: req.user.name || '', userEmail: req.user.email || '',
-        amount, currency, usd: wUsd,
-        meta: { address, delivered, external: !delivered, newBalance: newBal },
-      });
-      logSecurity(req, { kind: 'large_withdraw', severity: wUsd >= LARGE_WITHDRAW_USD * 5 ? 'critical' : 'warning',
-        detail: 'سحب كبير ≈ $' + wUsd.toFixed(2),
-        meta: { amount, currency, usd: wUsd, address, delivered } });
-    }
-  } catch (e) {}
-
-  res.json({ ok: true, message: 'Withdrawal successful', currency, amount,
-    balance: newBal, balances: u.balances || {},
-    delivered, recipientName });
+// طلب رمز OTP لتأكيد السحب (يُرسل بالبريد + إشعار داخل التطبيق)
+app.post('/api/wallet/withdraw/request-otp',walletFinancialLimiter,requireUser,requireApproved,walletFinancialReady,requireWithdrawalDatabase,async(req,res)=>{
+ try{res.json(await walletFinancialService.prepareWithdrawal(req.user,req.body||{}));}catch(e){walletFinancialError(res,e);}
+});
+app.post('/api/wallet/withdraw',walletFinancialLimiter,requireUser,requireApproved,walletFinancialReady,requireWithdrawalDatabase,async(req,res)=>{
+ try{res.json(await walletFinancialService.execute(req.user,req.body||{},'withdraw',(id,cur)=>Number((lockedBalances(id)||{})[cur])||0));}catch(e){walletFinancialError(res,e);}
 });

@@ -5,8 +5,6 @@
 <meta content="no-store, no-cache, must-revalidate" http-equiv="Cache-Control"/>
 <meta content="no-cache" http-equiv="Pragma"/>
 <meta content="0" http-equiv="Expires"/>
-
-
 <meta charset="utf-8"/>
 <meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" name="viewport"/>
 <title>Apex — العقود الآجلة</title>
@@ -257,13 +255,13 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .toast.show{opacity:1;transform:translate(-50%,0)}
 </style>
 <script src="i18n.js"></script>
-<script defer="" src="futures-fix-1.js?v=quiet-20261212-5"></script><script src="account-theme.js?v=final-20261211-3" defer></script><style>#balStat,#valNote,#marketSourceNote{display:none!important}</style><style>#nativeRetry,#futuresStatus{display:none!important}</style><style>
+<script defer="" src="futures-fix-1.js?v=quiet-20261212-5"></script><script defer="" src="account-theme.js?v=final-20261211-3"></script><style>#balStat,#valNote,#marketSourceNote{display:none!important}</style><style>#nativeRetry,#futuresStatus{display:none!important}</style><style>
 .chartwrap.max{position:fixed!important;inset:0!important;left:0!important;top:0!important;transform:none!important;width:100vw!important;max-width:none!important;height:100vh;height:100dvh;max-height:none!important;margin:0!important;border:0!important;z-index:10000!important;box-sizing:border-box;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);overflow:hidden}
 .chartwrap.max .malegend{flex:0 0 auto}.chartwrap.max .chartbox{flex:1 1 0;min-height:0;width:100%;overflow:hidden}
 .chartwrap.max #chart{height:100%!important;min-height:0!important;width:100%!important}.chartwrap.max #volpane{flex:0 0 90px;height:90px!important;width:100%}
 .chartwrap.max .chartmax{position:absolute;top:8px;bottom:auto!important;left:12px;z-index:20}
 .toast{z-index:11000!important}
-</style></head>
+</style><link href="display-ui.css?v=20261212-1" rel="stylesheet"/><script src="display-ui.js?v=20261212-1"></script></head>
 <body>
 <!-- HEADER -->
 <div class="hdr">
@@ -273,7 +271,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 </div>
 <!-- SEARCH -->
 <div class="searchwrap" id="searchWrap">
-<input autocomplete="off" id="coinSearch" inputmode="text" placeholder="ابحث عن أي عملة (مثال: DOGE, ADA, LINK)" spellcheck="false" type="text"/>
+<input autocomplete="off" data-display-ar-placeholder="ابحث عن أي عملة (مثال: DOGE, ADA, LINK)" id="coinSearch" inputmode="text" placeholder="ابحث عن أي عملة (مثال: DOGE, ADA, LINK)" spellcheck="false" type="text"/>
 <span class="ico">🔍</span>
 <span class="hint">جارٍ البحث…</span>
 <div class="sresults" id="sresults"></div>
@@ -303,7 +301,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="chartbox">
 <div id="chart"></div>
 <div class="chartmark"><svg viewbox="0 0 100 100"><path d="M20 84 L50 16 L80 84 M33 60 L67 60"></path></svg><div class="nm">Apex</div></div>
-<button aria-label="تكبير الشارت" aria-expanded="false" class="chartmax" data-account-event-click="balance-0"><svg viewbox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5"></path></svg></button>
+<button aria-expanded="false" aria-label="تكبير الشارت" class="chartmax" data-account-event-click="balance-0" data-display-ar-aria-label="تكبير الشارت"><svg viewbox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5"></path></svg></button>
 </div>
 <div id="volpane"></div>
 <div class="ld" id="chartLd">… تحميل الرسم البياني</div>
@@ -323,11 +321,11 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 </div>
 <div class="fld" id="limitFld" style="display:none">
 <label for="limitInp">سعر التنفيذ (Limit)</label>
-<div class="inp"><input id="limitInp" step="0.00000001" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div>
+<div class="inp"><input id="limitInp" inputmode="decimal" placeholder="0.00" step="0.00000001" type="number"/><span class="u">USDT</span></div>
 </div>
 <div class="fld">
 <label for="marginInp">الهامش (Margin)</label>
-<div class="inp"><input id="marginInp" step="0.00000001" min="0.01" inputmode="decimal" placeholder="0.00" type="number"/><span class="u">USDT</span></div>
+<div class="inp"><input id="marginInp" inputmode="decimal" min="0.01" placeholder="0.00" step="0.00000001" type="number"/><span class="u">USDT</span></div>
 <div class="pcts">
 <div class="pct" data-account-event-click="balance-3">25%</div>
 <div class="pct" data-account-event-click="balance-4">50%</div>
@@ -350,12 +348,11 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="ptabs">
 <button class="ptab" data-account-event-click="balance-9"><svg viewbox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"></path><circle cx="18" cy="17" r="2.6"></circle></svg>الأوامر المعلقة<span class="pill" id="ordCount">0</span></button>
 <button class="ptab on" data-account-event-click="balance-10"><svg viewbox="0 0 24 24"><path d="M3 17l5-5 4 3 6-7M14 8h5v5"></path></svg>الصفقات<span class="pill" id="posCount">0</span></button>
-<button aria-label="سجل جميع عمليات العقود" class="ptab-ic" data-account-event-click="balance-11" id="histTabBtn"><svg viewbox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7M9 8h3"></path></svg></button>
+<button aria-label="سجل جميع عمليات العقود" class="ptab-ic" data-account-event-click="balance-11" data-display-ar-aria-label="سجل جميع عمليات العقود" id="histTabBtn"><svg viewbox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7M9 8h3"></path></svg></button>
 </div>
 <div class="ppane" id="ordPane" style="display:none"><div id="ordList"></div></div>
 <div class="ppane" id="posPane"><div id="posSummary"></div><div id="posList"></div></div>
 <div class="ppane" id="histPane" style="display:none"><div id="histList"></div></div>
-
 <!-- BOTTOM NAV -->
 <nav class="bnav">
 <a href="index.html"><svg viewbox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"></path></svg><span data-i18n="navHome">الرئيسية</span></a>
@@ -410,8 +407,6 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 </div>
 <script src="/lib/lightweight-charts.js"></script>
 <script src="apx-coin.js"></script>
-
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-
-<script src="futures-fix-2.js?v=quiet-20261212-5"></script><script src="futures-fix-3.js?v=quiet-20261212-5"></script><script src="futures-fix-events.js?v=quiet-20261212-5"></script></body>
+<script src="futures-fix-2.js?v=display-en-20261212-1"></script><script src="futures-fix-3.js?v=quiet-20261212-5"></script><script src="futures-fix-events.js?v=quiet-20261212-5"></script></body>
 </html>
