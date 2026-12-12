@@ -14,7 +14,7 @@ const STABLE=['USDT','USDC','FDUSD','BUSD','TUSD'];
 const MAJ=['BTC','ETH','BNB','SOL','XRP','DOGE','ADA','LTC','LINK','AVAX','DOT','TRX','BCH'];
 function splitSym(sym){for(const q of QUOTES){if(sym.endsWith(q)&&sym.length>q.length)return{base:sym.slice(0,-q.length),quote:q};}return{base:sym,quote:''};}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-let ROWS=[];const pxPrev={};   /* آخر سعر لكل عملة لمقارنة الحركة اللحظية (أخضر/أحمر/أبيض) */
+let MARKETS_READY=false,MARKETS_FAILED=false;let ROWS=[];const pxPrev={};   /* آخر سعر لكل عملة لمقارنة الحركة اللحظية (أخضر/أحمر/أبيض) */
 const MSESS=JSON.parse(localStorage.getItem('skygo_session')||'{}');
 function _uid(e){var h=0;e=(e||'').toLowerCase();for(var i=0;i<e.length;i++){h=(h*31+e.charCodeAt(i))>>>0;}return(100000000+(h%900000000));}
 const FAVKEY='apex_favs_'+_uid(MSESS.email);
@@ -171,9 +171,12 @@ function updateRows(list){
 }
 function render(){
   const body=$('mktBody');if(!body)return;
-  if(CAT==='tradfi'){body.dataset.sig='';body.innerHTML='';renderTradFi();return;}
-  if(CAT==='predict'){body.dataset.sig='';body.innerHTML='';renderPredict();return;}
-  if(CAT==='crypto'&&SUB==='options'){body.dataset.sig='';body.innerHTML='';renderOptions();return;}
+  if(CAT==='tradfi'){body.dataset.sig='';body.innerHTML='';renderTradFi();ApexLoading.end(body);return;}
+  if(CAT==='predict'){body.dataset.sig='';body.innerHTML='';renderPredict();ApexLoading.end(body);return;}
+  if(CAT==='crypto'&&SUB==='options'){body.dataset.sig='';body.innerHTML='';renderOptions();ApexLoading.end(body);return;}
+  if(!MARKETS_READY&&!MARKETS_FAILED){ApexLoading.begin(body);return;}
+  if(MARKETS_FAILED&&!MARKETS_READY){ApexLoading.failure(body,'تعذّر تحميل الأسواق. تحقق من الاتصال.',poll);return;}
+  ApexLoading.end(body);delete body.dataset.stale;
   let list=catList();
   if(QSTR){const s=QSTR.toUpperCase();list=list.filter(r=>(r.sym+' '+r.base+'/'+r.quote+' '+r.name).toUpperCase().includes(s));}
   list=sortList(list);
@@ -309,8 +312,8 @@ function renderOptions(){
     '<div class="opt-head"><span class="c">علاوة Call (شراء)</span><span>التنفيذ</span><span class="p">علاوة Put (بيع)</span></div>'+
     rows;
 }
-function optAsset(a){OPT.asset=a;render();}
-function optExp(i){OPT.expIdx=i;render();}
+function optAsset(a){OPT.asset=a;ApexLoading.branch($('mktBody'),render);}
+function optExp(i){OPT.expIdx=i;ApexLoading.branch($('mktBody'),render);}
 function openOpt(type,strike,days){
   const spot=spotOf(OPT.asset),prem=optPremium(spot,strike,days,type==='call');
   openTradeModal({title:OPT.asset+' '+(type==='call'?'Call':'Put')+' @ '+fmt(strike,0),sub:'عقد خيار '+(type==='call'?'شراء Call':'بيع Put')+' يستحق بعد '+days+' يوم. العلاوة (Premium) لكل عقد واحد.',cur:'USDT',kind:'option',price:prem,ref:OPT.asset+'-'+strike+'-'+days+'-'+type});
@@ -381,6 +384,7 @@ async function searchRemote(){
   }catch(e){}
 }
 async function poll(){
+  if(!MARKETS_READY)ApexLoading.begin($('mktBody'));
   try{
     const r=await fetch(API_BASE+'/api/catalog/markets?favorites=1',{headers:{'Accept':'application/json'}});
     if(!r.ok)throw new Error('HTTP '+r.status);
@@ -388,9 +392,9 @@ async function poll(){
     const arr=Array.isArray(raw)?raw:(Array.isArray(raw.data)?raw.data:Object.values(raw));
     ROWS=arr.map(mkRow).filter(Boolean).filter(r=>isFinite(r.price)&&r.price>0);
     try{if(window.APX&&typeof APX.cfg==='function'&&typeof APX.ticker==='function'&&APX.cfg().enabled){var _t=APX.ticker();var _existing=ROWS.find(function(x){return x.sym===APX.SYM;})||{};var _row={..._existing,sym:APX.SYM,base:APX.BASE,name:_existing.name||'Apex',quote:'USDT',price:APX.live(),pct:parseFloat(_t.priceChangePercent)||0,vol:parseFloat(_t.quoteVolume)||0};var _i=ROWS.findIndex(function(x){return x.sym===APX.SYM;});if(_i>=0)ROWS[_i]=_row;else ROWS.unshift(_row);}}catch(_){}
-    checkAlerts();
+    MARKETS_READY=true;MARKETS_FAILED=false;checkAlerts();
     render();
-  }catch(e){if(!ROWS.length){var body=$('mktBody');if(body)body.textContent='تعذّر تحميل الأسواق؛ أعد المحاولة.';}}
+  }catch(e){MARKETS_FAILED=true;if(!ROWS.length)render();else ApexLoading.failure($('mktBody'),'تعذّر تحديث الأسواق.',poll);}
 }
 /* ===== الأحداث ===== */
 function syncBars(){
@@ -404,12 +408,12 @@ $('cats').addEventListener('click',e=>{
   document.querySelectorAll('.cat').forEach(c=>c.classList.remove('active'));
   b.classList.add('active');CAT=b.dataset.c;
   syncBars();
-  render();
+  ApexLoading.branch($('mktBody'),render);
 });
 $('subs').addEventListener('click',e=>{
   const b=e.target.closest('.sub');if(!b)return;
   document.querySelectorAll('.sub').forEach(c=>c.classList.remove('active'));
-  b.classList.add('active');SUB=b.dataset.s;SORT={key:'rank',dir:'asc'};document.querySelectorAll('.sortopt').forEach(function(x){x.classList.remove('on');x.querySelector('.ar').textContent='↕';});syncBars();render();
+  b.classList.add('active');SUB=b.dataset.s;SORT={key:'rank',dir:'asc'};document.querySelectorAll('.sortopt').forEach(function(x){x.classList.remove('on');x.querySelector('.ar').textContent='↕';});syncBars();ApexLoading.branch($('mktBody'),render);
 });
 $('sortbar').addEventListener('click',e=>{
   const o=e.target.closest('.sortopt');if(!o)return;
@@ -486,6 +490,7 @@ function paintPrice(sym,price,pct){
       if(pcEl.classList.contains('up')!==up){pcEl.classList.toggle('up',up);pcEl.classList.toggle('dn',!up);}}
   }
   for(var j=0;j<ROWS.length;j++){if(ROWS[j].sym===sym){ROWS[j].price=price;if(pct!=null)ROWS[j].pct=pct;break;}}
+  var updated=ROWS.find(function(x){return x.sym===sym;});var unit=row.querySelector('.price-unit');if(updated&&unit)unit.textContent=fiatText(updated);
 }
 var _tickBusy=false,marketPriceAt={};
 async function tickVisible(){

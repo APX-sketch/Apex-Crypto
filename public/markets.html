@@ -9,7 +9,6 @@
 <script src="api-config.js"></script>
 <script src="i18n.js"></script>
 <script src="apx-coin.js"></script>
-<script src="apx-ico.js?v=pairs-7"></script>
 <script src="apx-favorites.js?v=pairs-7"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Apex — الأسواق</title>
@@ -37,6 +36,8 @@ html[data-theme=light] .hdr{background:linear-gradient(135deg,#ffffff,#eef1f6)}
   background:var(--panel2);border:1px solid var(--border);border-radius:11px;cursor:pointer;color:var(--txt)}
 .icobtn svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9}
 </style>
+<link rel="stylesheet" href="platform-experience.css?v=experience-12">
+<script src="platform-experience.js?v=experience-12"></script>
 </head>
 <body>
 <style>
@@ -173,7 +174,7 @@ html[data-theme=light] .bnav{background:#ffffff}
 .mrow>.nm>.coin-volume{display:block;width:100%;text-align:right;direction:rtl;line-height:1.4;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mrow>.nm>.coin-volume bdi{direction:ltr;unicode-bidi:isolate}
 </style>
-<link rel="stylesheet" href="markets-elegant.css?v=markets-redo-11">
+<link rel="stylesheet" href="markets-elegant.css?v=experience-12">
 <!-- HEADER -->
 <div class="hdr">
   <div class="ttl">الأسواق</div>
@@ -205,7 +206,7 @@ html[data-theme=light] .bnav{background:#ffffff}
 <button type="button" class="sortopt sort-change" data-k="chg">التغير 24س <i class="ar">↕</i></button>
 </div>
 <!-- LIST -->
-<div class="mlist" id="mktBody"></div>
+<div class="mlist" id="mktBody" aria-busy="true"><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div></div>
 <!-- BOTTOM NAV (التعدين أُزيل، أُضيف Square) -->
 <nav class="bnav">
   <a href="index.html"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span>الرئيسية</span></a>
@@ -226,6 +227,6 @@ html[data-theme=light] .bnav{background:#ffffff}
 
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
 
-<script src="markets-page.js?v=markets-redo-11"></script>
-<script src="market-list-cleanup.js?v=pairs-7"></script></body>
+<script src="markets-page.js?v=experience-12"></script>
+<script src="market-list-cleanup.js?v=pairs-7"></script><script src="notification-toast.js?v=experience-12"></script></body>
 </html>

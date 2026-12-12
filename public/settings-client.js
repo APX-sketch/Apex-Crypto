@@ -1,0 +1,47 @@
+(function(){'use strict';const $=id=>document.getElementById(id);let owner='',loadAgain=false,user=null,emailBusy=false,prefsBusy=false,loading=false,prefsValue=false,expiresAt=0,countdown=null;
+ try{document.documentElement.dataset.theme=localStorage.getItem('apex_theme')==='light'?'light':'dark';}catch(_){}
+ function token(){try{return JSON.parse(localStorage.getItem('skygo_session')||'{}').token||localStorage.getItem('apex_token')||'';}catch(_){return '';}}
+ function notice(text,kind=''){const n=$('notice');n.textContent=text;n.className='notice '+kind;n.hidden=!text;}
+ const errors={login:'سجّل الدخول لإدارة البريد والتنبيهات.',changed:'تغيّر الحساب. حدّث الصفحة قبل المتابعة.',invalid_password:'كلمة المرور الحالية غير صحيحة.',bad_email:'أدخل عنوان بريد إلكتروني صالحاً.',password_required:'أدخل كلمة المرور الحالية.',same_email:'هذا هو البريد الحالي؛ اختر بريداً آخر.',email_exists:'البريد الجديد مستخدم بحساب آخر.',mail_unavailable:'خدمة البريد غير متاحة الآن. لم يتم تغيير بريدك.',otp_expired:'انتهت صلاحية الرمز. أرسل رمزاً جديداً.',otp_invalid:'رمز التحقق غير صحيح.',bad_code:'رمز التحقق غير صحيح.',otp_attempts_exceeded:'انتهت محاولات التحقق. أرسل رمزاً جديداً.',too_many_requests:'طلبات كثيرة. انتظر قليلاً ثم حاول مجدداً.',server:'تعذّر الاتصال بالخدمة. لم يتم تأكيد التغيير.'};
+ function errorText(e){return errors[e.message]||errors.server;}
+ async function api(path,body){const t=token();if(!t)throw Error('login');if(owner&&t!==owner)throw Error('changed');const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),12000);
+  try{const r=await fetch(path,{method:body?'POST':'GET',headers:{Accept:'application/json',Authorization:'Bearer '+t,...(body?{'Content-Type':'application/json'}:{})},cache:'no-store',credentials:'same-origin',signal:ctl.signal,...(body?{body:JSON.stringify(body)}:{})});if(token()!==t)throw Error('changed');const d=await r.json();if(r.status===429)throw Error('too_many_requests');if(!r.ok||d.ok!==true)throw Error(d.error||((r.status===401||r.status===403)?'login':'server'));return d;}finally{clearTimeout(timer);}
+ }
+ function clearSensitive(){for(const id of ['password','otp','newEmail'])$(id).value='';$('emailForm').hidden=true;$('verifyForm').hidden=true;clearInterval(countdown);countdown=null;expiresAt=0;}
+ function browserState(){const supported='Notification' in window&&window.isSecureContext,permission=supported?Notification.permission:'unsupported';$('browserPermission').disabled=!supported||permission!=='default';$('browserPermission').textContent=permission==='granted'?'مفعّلة':permission==='denied'?'محظورة':'تفعيل';$('browserStatus').textContent=permission==='granted'?'مسموح بها لهذا الموقع. يمكنك إيقافها من إعدادات المتصفح.':permission==='denied'?'محظورة من المتصفح. افتح إعدادات الموقع للسماح بها.':permission==='default'?'تحتاج موافقتك. الطلب لا يُفتح إلا عند الضغط على تفعيل.':'هذا المتصفح أو الاتصال لا يدعم إشعارات النظام.';}
+ function devicePrefs(){try{$('inApp').checked=localStorage.getItem('apex_set_notif')!=='0';}catch(_){$('inApp').checked=true;}browserState();}
+ async function load(){if(loading||emailBusy||prefsBusy)return;const t=token();if(t!==owner){owner=t;user=null;clearSensitive();$('currentEmail').hidden=true;$('currentEmail').textContent='';}loading=true;$('reload').disabled=true;$('openEmail').disabled=true;$('emailAlerts').disabled=true;$('accountCard').setAttribute('aria-busy','true');$('accountLoading').hidden=false;
+  try{const [account,prefs]=await Promise.allSettled([api('/api/auth/me'),api('/api/user/prefs')]);
+   if(account.status==='fulfilled'&&account.value.user){user=account.value.user;$('currentEmail').textContent=user.email||'لا يوجد بريد مرتبط بالحساب';$('currentEmail').hidden=false;$('openEmail').disabled=false;}else{throw account.reason||Error('server');}
+   if(prefs.status==='fulfilled'&&typeof prefs.value.prefs?.emailAlerts==='boolean'){prefsValue=prefs.value.prefs.emailAlerts;$('emailAlerts').checked=prefsValue;$('emailAlerts').disabled=false;$('prefsStatus').textContent='الإعدادات متزامنة مع حسابك.';}else{$('prefsStatus').textContent='تعذّر قراءة التفضيلات. اضغط تحديث بيانات الحساب.';}
+   notice('');
+  }catch(e){notice(errorText(e),'error');$('prefsStatus').textContent='لم يتم تحميل إعدادات الحساب.';if(e.message==='login'){const a=document.createElement('a');a.href='login.html?next=settings.html';a.className='inbox-link';a.textContent='تسجيل الدخول';$('notice').append(a);}}
+  finally{loading=false;if(loadAgain){loadAgain=false;setTimeout(load,0);}$('reload').disabled=false;$('accountLoading').hidden=true;$('accountCard').setAttribute('aria-busy','false');}
+ }
+ $('emailAlerts').addEventListener('change',async()=>{if(prefsBusy)return;prefsBusy=true;const desired=$('emailAlerts').checked;$('emailAlerts').disabled=true;$('prefsStatus').textContent='جارٍ حفظ التفضيل على حسابك…';
+  try{const d=await api('/api/user/prefs',{emailAlerts:desired});if(typeof d.prefs?.emailAlerts!=='boolean'||d.prefs.emailAlerts!==desired)throw Error('server');prefsValue=d.prefs.emailAlerts;$('emailAlerts').checked=prefsValue;$('prefsStatus').textContent='تم الحفظ على حسابك.';notice('تم تحديث تنبيهات العمليات البريدية.','success');}
+  catch(e){$('emailAlerts').checked=prefsValue;$('prefsStatus').textContent='لم يتم الحفظ. بقي التفضيل السابق كما هو.';notice(errorText(e),'error');}
+  finally{prefsBusy=false;$('emailAlerts').disabled=false;if(loadAgain){loadAgain=false;setTimeout(load,0);}}
+ });
+ $('inApp').addEventListener('change',()=>{try{localStorage.setItem('apex_set_notif',$('inApp').checked?'1':'0');window.dispatchEvent(new CustomEvent('apex:notification-preference'));notice('تم تحديث التنبيهات المنبثقة لهذا الجهاز.','success');}catch(_){$('inApp').checked=!$('inApp').checked;notice('تعذّر حفظ إعداد هذا الجهاز.','error');}});
+ $('browserPermission').addEventListener('click',async()=>{if(!('Notification' in window))return;try{await Notification.requestPermission();browserState();}catch(_){notice('تعذّر طلب إذن إشعارات المتصفح.','error');}});
+ $('openEmail').addEventListener('click',()=>{$('emailForm').hidden=false;$('verifyForm').hidden=true;$('newEmail').focus();notice('');});
+ $('cancelEmail').addEventListener('click',clearSensitive);
+ function tick(){const remaining=Math.max(0,Math.ceil((expiresAt-Date.now())/1000));$('otpHint').textContent=remaining?'أرسلنا الرمز إلى البريد الجديد. صلاحية الرمز: '+Math.floor(remaining/60)+':'+String(remaining%60).padStart(2,'0'):'انتهت صلاحية الرمز. استخدم تعديل / إعادة إرسال.';$('verifyCode').disabled=emailBusy||!remaining;if(!remaining){clearInterval(countdown);countdown=null;}}
+ $('emailForm').addEventListener('submit',async e=>{e.preventDefault();if(emailBusy||!$('emailForm').reportValidity())return;emailBusy=true;$('sendCode').disabled=true;$('cancelEmail').disabled=true;$('newEmail').disabled=true;$('password').disabled=true;notice('جارٍ إرسال رمز التحقق…');
+  const newEmail=$('newEmail').value.trim().toLowerCase(),password=$('password').value;
+  try{const d=await api('/api/auth/change-email',{newEmail,password});if(d.otpRequired!==true)throw Error('server');$('emailForm').hidden=true;$('verifyForm').hidden=false;$('otp').value='';expiresAt=Date.now()+Math.max(0,Number(d.expiresInSec)||300)*1000;clearInterval(countdown);countdown=setInterval(tick,1000);notice('تم إرسال الرمز إلى البريد الجديد. لم يتغير بريد الحساب بعد.','success');$('otp').focus();}
+  catch(err){notice(errorText(err),'error');}
+  finally{$('password').value='';emailBusy=false;$('sendCode').disabled=false;$('cancelEmail').disabled=false;$('newEmail').disabled=false;$('password').disabled=false;if(!$('verifyForm').hidden)tick();if(loadAgain){loadAgain=false;setTimeout(load,0);}}
+ });
+ $('restartEmail').addEventListener('click',()=>{if(emailBusy)return;clearInterval(countdown);countdown=null;$('otp').value='';$('verifyForm').hidden=true;$('emailForm').hidden=false;notice('أدخل كلمة المرور مجدداً لإرسال رمز جديد.');$('password').focus();});
+ $('verifyForm').addEventListener('submit',async e=>{e.preventDefault();if(emailBusy||!$('verifyForm').reportValidity())return;if(Date.now()>=expiresAt){tick();return;}emailBusy=true;$('verifyCode').disabled=true;$('restartEmail').disabled=true;const code=$('otp').value.trim();
+  try{const d=await api('/api/auth/change-email/verify',{code});if(!d.user?.email)throw Error('server');user=d.user;$('currentEmail').textContent=user.email;
+   // Refresh only the current owner's display identity. Never store credentials or OTPs.
+   try{const stored=JSON.parse(localStorage.getItem('skygo_session')||'{}');if(stored.token===owner)localStorage.setItem('skygo_session',JSON.stringify({...stored,email:user.email}));}catch(_){}
+   clearSensitive();notice('تم تأكيد البريد الجديد وتحديث حسابك.','success');
+  }catch(err){$('otp').value='';notice(errorText(err),'error');}
+  finally{emailBusy=false;$('restartEmail').disabled=false;if(!$('verifyForm').hidden)tick();if(loadAgain){loadAgain=false;setTimeout(load,0);}}
+ });
+ $('reload').addEventListener('click',load);window.addEventListener('storage',e=>{if(e.key==='skygo_session'||e.key==='apex_token'){clearSensitive();user=null;$('currentEmail').textContent='';$('currentEmail').hidden=true;$('openEmail').disabled=true;$('emailAlerts').disabled=true;if(loading||emailBusy||prefsBusy)loadAgain=true;else load();}if(e.key==='apex_set_notif')devicePrefs();});window.addEventListener('focus',browserState);window.addEventListener('pagehide',clearSensitive);devicePrefs();load();
+})();
