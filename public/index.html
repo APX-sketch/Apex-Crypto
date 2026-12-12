@@ -412,7 +412,30 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 <link href="notification-toast.css?v=inbox-4" rel="stylesheet"/><link href="platform-elegant.css?v=elegant-8" rel="stylesheet"/>
 <script defer="" src="account-theme.js?v=final-20261211-3"></script><style>#balStat,#valNote,#marketSourceNote{display:none!important}</style><link href="platform-experience.css?v=experience-12" rel="stylesheet"/>
 <script src="platform-experience.js?v=experience-12"></script>
-<link href="display-ui.css?v=20261212-1" rel="stylesheet"/><script src="display-ui.js?v=20261212-1"></script></head>
+<style id="home-market-final">/* Home market: logo + adjacent name | centered price | change. */
+body .cmp-tbl{table-layout:fixed!important;width:100%!important}
+body .cmp-tbl th:first-child,body .cmp-tbl td:first-child{width:49%!important}
+body .cmp-tbl th:nth-child(2),body .cmp-tbl td:nth-child(2){width:29%!important;text-align:center!important}
+body .cmp-tbl th:nth-child(3),body .cmp-tbl td:nth-child(3){width:22%!important;text-align:center!important}
+body .cmp-tbl th,body .cmp-tbl td{padding-inline:8px!important}
+body .cmp-tbl .coin{display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:7px!important;min-width:0!important}
+body .cmp-tbl .coin>.axic{flex:0 0 28px!important;width:28px!important;height:28px!important}
+body .cmp-tbl .coin-real-image{width:28px!important;height:28px!important;object-fit:contain}
+body .cmp-tbl .home-name{display:flex!important;flex-direction:column!important;flex:1 1 0!important;min-width:0!important;gap:3px!important}
+body .cmp-tbl .pair-title{display:block!important;direction:ltr!important;font-size:12px!important;line-height:1.4!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}
+body .cmp-tbl .pair-title span{display:inline!important}
+body .cmp-tbl .home-coin-meta{display:flex!important;flex-direction:column!important;gap:2px!important;min-width:0!important;max-width:100%!important}
+body .cmp-tbl .coin-name,body .cmp-tbl .home-volume{display:block!important;min-width:0!important;max-width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;font-size:10px!important;line-height:1.35!important}
+html[lang^="en"] body .cmp-tbl .coin{direction:ltr!important;text-align:left!important}
+html[lang^="en"] body .cmp-tbl .home-name,html[lang^="en"] body .cmp-tbl .home-coin-meta{align-items:flex-start!important;text-align:left!important}
+html[lang^="en"] body .cmp-tbl .pair-title,html[lang^="en"] body .cmp-tbl .coin-name,html[lang^="en"] body .cmp-tbl .home-volume{text-align:left!important;direction:ltr!important}
+html[dir="rtl"] body .cmp-tbl .home-name,html[dir="rtl"] body .cmp-tbl .home-coin-meta{align-items:flex-start!important;text-align:right!important}
+body .cmp-tbl td:nth-child(2) .px,body .cmp-tbl td:nth-child(2) .price-unit{display:block!important;text-align:center!important;direction:ltr!important;white-space:nowrap!important}
+body .cmp-tbl td .px{font-size:12.5px!important;padding-inline:0!important}
+body .cmp-tbl .price-unit{font-size:10px!important;margin-top:3px!important;color:var(--muted)}
+body .cmp-tbl .pc{font-size:11px!important;padding-inline:5px!important}
+body #supFab{display:flex!important}body #supDot{display:none!important}
+</style></head>
 <body>
 <!-- ===== HEADER ===== -->
 <div class="hdr">
@@ -488,9 +511,9 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 </div>
 <div class="cmp"><table class="cmp-tbl">
 <thead><tr>
-<th style="text-align:start"><div class="market-sort-group"><button class="market-sort" data-market-sort="name" type="button">الاسم ↕</button><button class="market-sort" data-market-sort="volume" type="button">الحجم ↕</button></div></th>
-<th style="text-align:end">السعر</th>
-<th style="text-align:end">التغير 24س</th>
+<th style="text-align:start"><div class="market-sort-group"><button class="market-sort" data-home-label="name" data-market-sort="name" type="button">الاسم ↕</button><button class="market-sort" data-home-label="volume" data-market-sort="volume" type="button">الحجم ↕</button></div></th>
+<th data-home-label="price" style="text-align:end">السعر</th>
+<th data-home-label="change" style="text-align:end">التغير 24س</th>
 </tr></thead>
 <tbody aria-busy="true" id="cmpBody"><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr><tr aria-hidden="true" class="apex-skeleton"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr></tbody>
 </table></div>
@@ -526,24 +549,8 @@ table.cmp-tbl td .pc{font-size:12px;font-weight:800;direction:ltr;padding:2px 7p
 <button class="sr-rescan" data-pro-event-click="p3-20">إعادة المسح</button>
 </div>
 </div>
-<style>
-/* ===== زر «الساحة» — يفتح صفحة كاملة (سحب للأعلى) ===== */
-.feedfab{position:fixed;left:12px;bottom:calc(68px + env(safe-area-inset-bottom));z-index:31;
-  display:flex;align-items:center;gap:9px;padding:7px 13px 7px 9px;border-radius:999px;border:1px solid rgba(224,166,21,.32);
-  background:linear-gradient(135deg,rgba(34,29,16,.96),rgba(17,20,25,.97));color:var(--txt);font-family:inherit;cursor:pointer;
-  box-shadow:0 10px 26px rgba(0,0,0,.45);backdrop-filter:blur(8px);max-width:calc(100% - 26px)}
-.feedfab .fi{width:26px;height:26px;border-radius:9px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
-  background:linear-gradient(135deg,var(--gold1),var(--gold2));box-shadow:0 4px 12px rgba(224,166,21,.3)}
-.feedfab .fi svg{width:15px;height:15px;stroke:#231a02;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.feedfab .ft{display:flex;flex-direction:column;align-items:flex-start;line-height:1.2;min-width:0}
-.feedfab .ft b{font-size:11.5px;font-weight:900}
-.feedfab .ft small{font-size:9.5px;color:var(--muted);font-weight:700;white-space:nowrap}
-.feedfab .fu{width:15px;height:15px;stroke:var(--gold2);fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
-.feedfab:active{transform:scale(.96)}
-a.feedfab{text-decoration:none;color:var(--txt)}
-html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}
-</style>
-<a aria-hidden="true" aria-label="" class="feedfab" hidden="" href="square.html" id="feedFab" inert="" style="display:none!important" tabindex="-1"></a>
+
+
 <!-- ===== PROFILE DRAWER ===== -->
 <div class="scrim" data-pro-event-click="p3-21" id="scrim"></div>
 <div class="drawer" id="drawer">
@@ -783,7 +790,7 @@ html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity 
 .sup-in button{border:0;border-radius:50%;width:44px;height:44px;background:linear-gradient(135deg,var(--gold1),var(--gold2));cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center}
 .sup-in button svg{width:20px;height:20px;stroke:#231a02;fill:none;stroke-width:2}
 </style>
-<button aria-label="الأخبار" class="sup-fab" data-display-ar-aria-label="الأخبار" data-display-ar-title="الأخبار" data-pro-event-click="p3-83" id="supFab" title="الأخبار"><svg viewbox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"></path></svg><span class="dot" id="supDot"></span></button>
+<button aria-label="الأخبار" class="sup-fab" data-pro-event-click="p3-83" id="supFab" title="الأخبار" type="button"><svg viewbox="0 0 24 24"><path d="M4 19V9M9 19V5M14 19v-7M19 19v-4"></path></svg><span class="dot" hidden="" id="supDot" style="display:none!important"></span></button>
 <div class="sup-panel" id="supPanel">
 <div class="sup-head">
 <button class="bk" data-pro-event-click="p3-84">›</button>
@@ -798,8 +805,8 @@ html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity 
 </div>
 <div class="toast" id="toast"></div>
 <div id="mxBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:98;background:linear-gradient(90deg,#1b3a2b,#12251b);color:var(--txt);border-bottom:1px solid var(--green);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;font-size:13px;font-weight:700;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.5)"></div>
-<script src="index-ui-main.js?v=experience-12"></script>
+<script src="index-ui-main.js?v=home-news-en-20261212-2"></script>
 <!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
-<script src="index-ui-events.js?v=professional-3"></script><script src="passkeys-client.js?v=elegant-8"></script><script src="notification-toast.js?v=experience-12"></script><script src="home-market-layout.js?v=experience-12"></script>
+<script src="index-ui-events.js?v=home-news-en-20261212-2"></script><script src="passkeys-client.js?v=elegant-8"></script><script src="notification-toast.js?v=experience-12"></script><script src="home-market-layout.js?v=experience-12"></script>
 <script src="account-balance-client.js?v=final-20261211-3"></script></body>
 </html>

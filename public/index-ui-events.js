@@ -80,7 +80,7 @@ document.querySelectorAll('[data-pro-event-click="p3-79"]').forEach(function(el)
 document.querySelectorAll('[data-pro-event-click="p3-80"]').forEach(function(el){el.addEventListener('click',function(event){closeSheet('shHelp')});});
 document.querySelectorAll('[data-pro-event-click="p3-81"]').forEach(function(el){el.addEventListener('click',function(event){openSupport()});});
 document.querySelectorAll('[data-pro-event-click="p3-82"]').forEach(function(el){el.addEventListener('click',function(event){toast(t('supportMsg'))});});
-document.querySelectorAll('[data-pro-event-click="p3-83"]').forEach(function(el){el.addEventListener('click',function(event){openSupport()});});
+document.querySelectorAll('[data-pro-event-click="p3-83"]').forEach(function(el){el.addEventListener('click',function(event){event.preventDefault();location.href='square.html'});});
 document.querySelectorAll('[data-pro-event-click="p3-84"]').forEach(function(el){el.addEventListener('click',function(event){closeSupport()});});
 document.querySelectorAll('[data-pro-event-click="p3-85"]').forEach(function(el){el.addEventListener('click',function(event){sendSupport()});});
  document.addEventListener('click',function(event){const el=event.target.closest('[data-ui-action]');if(!el)return;const action=el.dataset.uiAction,value=el.dataset.uiValue;

@@ -569,7 +569,13 @@ function catSyms(cat){
 const pxPrev={};   /* آخر سعر لكل عملة (مرجع الحركة اللحظية) */
 const HOME_NAMES={BTC:'Bitcoin',ETH:'Ethereum',BNB:'BNB',SOL:'Solana',XRP:'XRP',DOGE:'Dogecoin',ADA:'Cardano',TRX:'TRON',TON:'Toncoin',APX:'Apex Coin',SHIB:'Shiba Inu',PEPE:'Pepe',AVAX:'Avalanche',LINK:'Chainlink',DOT:'Polkadot',LTC:'Litecoin',BCH:'Bitcoin Cash'};
 function homeCoinName(d,b){return d.name&&d.name!==b?d.name:(HOME_NAMES[b]||d.name||b);}
-function homeVolume(v,q){const n=Number(v);return 'حجم '+(Number.isFinite(n)&&n>0?n.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:2}):'—')+' '+q;}
+function homeMarketEnglish(){return /^en(?:-|$)/i.test(document.documentElement.lang||'');}
+function homeMarketLabels(){
+ const en=homeMarketEnglish(),labels={name:en?'Name ↕':'الاسم ↕',volume:en?'Volume ↕':'الحجم ↕',price:en?'Price':'السعر',change:en?'24h Change':'التغير 24س'};
+ document.querySelectorAll('[data-home-label]').forEach(el=>{const v=labels[el.dataset.homeLabel];if(v&&el.textContent!==v)el.textContent=v;});
+ const news=document.getElementById('supFab');if(news){news.title=en?'News':'الأخبار';news.setAttribute('aria-label',en?'News':'الأخبار');}
+}
+function homeVolume(v,q){const n=Number(v);return (homeMarketEnglish()?'Volume ':'حجم ')+(Number.isFinite(n)&&n>0?n.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:2}):'—')+' '+q;}
 function rowHtml(sym){
  const d=mktMap[sym];if(!d)return '';const b=d.base||sym.replace(/USDT$/,''),q=d.quote||'USDT',price=Number(d.c),chg=Number(d.P)||0,up=chg>=0;
  const logo='<span class="axic"><img class="coin-real-image" src="/api/coin-logo/'+encodeURIComponent(b)+'" alt="'+escH(b)+'" width="28" height="28" loading="lazy" decoding="async"></span>';
@@ -869,6 +875,7 @@ function applyLang(code){
   // pages), and persist so every other page picks up the same language.
   if(window.APEX_I18N)window.APEX_I18N.apply(code);
   renderLangList();
+  homeMarketLabels();renderMarkets();
 }
 function renderLangList(){
   var q=(($('langSearch')&&$('langSearch').value)||'').trim().toLowerCase();
@@ -1136,28 +1143,12 @@ initAll();
 
 ;
 
-/* السحب للأعلى من حافة الأسفل يفتح «الساحة» كصفحة كاملة (مثل بينانس) */
-(function(){
-  var armed=false,sy=0;
-  function open(){
-    try{sessionStorage.setItem('sq_from','app');}catch(e){}
-    document.documentElement.classList.add('sq-leaving');
-    setTimeout(function(){location.href='square.html';},140);
-  }
-  document.addEventListener('touchstart',function(e){
-    armed=false;
-    if(e.touches.length!==1)return;
-    if(e.touches[0].clientY<window.innerHeight-110)return;
-    if(e.target.closest('input,textarea,select,canvas,[contenteditable="true"],[data-noswipe]'))return;
-    armed=true;sy=e.touches[0].clientY;
-  },{passive:true});
-  document.addEventListener('touchmove',function(e){
-    if(!armed||e.touches.length!==1)return;
-    if(sy-e.touches[0].clientY>64){armed=false;open();}
-  },{passive:true});
-  document.addEventListener('touchend',function(){armed=false;},{passive:true});
-})();
+/* Upward swipe navigation removed. News opens only from the yellow button. */
 
 window.addEventListener('apex:display-currency',()=>{const body=$('cmpBody');if(body)updateMarketRows(body,catSyms(activeCat).filter(s=>mktMap[s]));});
 document.addEventListener('error',e=>{if(e.target.matches?.('#cmpBody .coin-real-image'))e.target.style.visibility='hidden';},true);
 $('cmpBody').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){const row=e.target.closest('tr[data-ui-value]');if(row){e.preventDefault();location.href=row.dataset.uiValue;}}});
+
+// Also covers language changes made by the shared settings page, without polling.
+new MutationObserver(function(){homeMarketLabels();renderMarkets();}).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
+homeMarketLabels();
