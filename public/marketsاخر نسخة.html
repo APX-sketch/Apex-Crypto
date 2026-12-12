@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<script src="guest-session.js"></script>
+<link rel="stylesheet" href="guest-session.css">
+
+<script src="markets-account-bootstrap.js?v=markets-elegant-9"></script>
+<meta charset="UTF-8">
+<script src="api-config.js"></script>
+<script src="i18n.js"></script>
+<script src="apx-coin.js"></script>
+<script src="apx-ico.js?v=pairs-7"></script>
+<script src="apx-favorites.js?v=pairs-7"></script>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Apex — الأسواق</title>
+<style>
+:root{
+  --bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;
+  --txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;
+  --green:#0ecb81;--red:#f6465d;
+}
+html[data-theme=light]{--bg:#f6f8fb;--panel:#ffffff;--panel2:#eef1f6;--border:#e2e7ef;--txt:#0d1421;--muted:#6b7686;}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);color:var(--txt);
+  max-width:480px;margin:0 auto;padding-bottom:76px;min-height:100vh;position:relative;overflow-x:hidden}
+.hdr{display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 14px 10px;
+  background:linear-gradient(135deg,#1b1f24,#0f1216);position:sticky;top:0;z-index:20;border-bottom:1px solid var(--border)}
+html[data-theme=light] .hdr{background:linear-gradient(135deg,#ffffff,#eef1f6)}
+.hdr .ttl{font-size:18px;font-weight:900}
+.hsearch{flex:1;display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--border);
+  border-radius:11px;padding:0 12px;height:38px}
+.hsearch svg{width:16px;height:16px;stroke:var(--muted);fill:none;stroke-width:2}
+.hsearch input{flex:1;background:none;border:0;color:var(--txt);font-family:inherit;font-size:13px;outline:none}
+.hsearch input::placeholder{color:#5c6675}
+.icobtn{width:38px;height:38px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+  background:var(--panel2);border:1px solid var(--border);border-radius:11px;cursor:pointer;color:var(--txt)}
+.icobtn svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9}
+</style>
+</head>
+<body>
+<style>
+/* ===== التبويبات العلوية (الفئات) ===== */
+.cats{display:flex;gap:4px;padding:10px 12px 2px;overflow-x:auto;scrollbar-width:none}
+.cats::-webkit-scrollbar{display:none}
+.cat{flex:0 0 auto;padding:7px 4px;background:none;border:0;color:var(--muted);font-size:15px;
+  font-weight:800;cursor:pointer;position:relative;white-space:nowrap;font-family:inherit}
+.cat.active{color:var(--txt)}
+.cat.active::after{content:"";position:absolute;bottom:-3px;right:50%;transform:translateX(50%);
+  width:60%;height:3px;border-radius:3px;background:linear-gradient(90deg,var(--gold1),var(--gold2))}
+.cat+.cat{margin-right:14px}
+/* ===== التبويبات الفرعية ===== */
+.subs{display:flex;gap:8px;padding:12px;overflow-x:auto;scrollbar-width:none}
+.subs::-webkit-scrollbar{display:none}
+.sub{flex:0 0 auto;padding:7px 14px;border-radius:999px;background:var(--panel);border:1px solid var(--border);
+  color:var(--muted);font-size:12.5px;font-weight:800;cursor:pointer;white-space:nowrap;transition:.15s;font-family:inherit}
+.sub.active{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;border-color:transparent}
+/* ===== شريط الترتيب ===== */
+.sortbar{display:flex;align-items:center;padding:8px 16px;color:var(--muted);font-size:11.5px;
+  font-weight:800;border-bottom:1px solid var(--border);background:var(--panel2);position:sticky;top:60px;z-index:10}
+.sortbar .sg{display:flex;align-items:center;gap:12px}
+.sortbar .sg.r{margin-right:auto;flex-direction:row-reverse;gap:14px}
+.sortopt{display:inline-flex;align-items:center;gap:3px;cursor:pointer;user-select:none;transition:.12s}
+.sortopt.on{color:var(--gold2)}
+.sortopt .ar{font-size:9px;opacity:.9;line-height:1}
+.sortopt.on .ar{color:var(--gold2)}
+/* ===== القائمة ===== */
+.mlist{padding:2px 0}
+.mrow{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer}
+.mrow:active{background:var(--panel2)}
+.mrow .fav{flex:0 0 auto;width:26px;height:26px;display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:8px}
+.mrow .fav svg{width:18px;height:18px;stroke:var(--muted);fill:none;stroke-width:1.8;transition:.15s}
+.mrow .fav.on svg{stroke:var(--gold2);fill:var(--gold2)}
+.mrow img{width:30px;height:30px;border-radius:50%;flex:0 0 auto;background:var(--panel2)}
+.mrow .apxlogo{width:30px;height:30px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:16px;color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2))}
+.mrow .cico{width:30px;height:30px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;color:#0b1016;background:linear-gradient(135deg,#3a4b5f,#5a708c);overflow:hidden}
+.mrow .nm{flex:0 1 auto;min-width:0;max-width:44%}
+.mrow .nm b{font-size:14px;font-weight:800;display:block;white-space:nowrap}
+.mrow .nm b .tag{font-size:10px;color:var(--muted);font-weight:700;margin-right:3px}
+.mrow .nm span{font-size:11px;color:var(--muted);direction:ltr;display:block}
+.mrow .mpx{flex:1;text-align:center;direction:ltr;font-size:14px;font-weight:800;border-radius:6px;padding:1px 4px}
+.mrow .mpc{flex:0 0 auto;min-width:76px;text-align:center;direction:ltr;font-size:12.5px;font-weight:800;padding:4px 8px;border-radius:8px}
+.pc.up{color:#04180f;background:linear-gradient(90deg,#0ecb81,#0a9d64)}
+.pc.dn{color:#fff;background:linear-gradient(90deg,#f6465d,#c62b40)}
+@keyframes pxFlashUp{0%{background:rgba(14,203,129,.28)}100%{background:transparent}}
+@keyframes pxFlashDn{0%{background:rgba(246,70,93,.28)}100%{background:transparent}}
+.px.up{color:var(--green);animation:pxFlashUp .7s ease-out}
+.px.dn{color:var(--red);animation:pxFlashDn .7s ease-out}
+.px.eq{color:var(--txt)}
+.empty{padding:54px 24px;text-align:center;color:var(--muted)}
+.empty .big{font-size:40px;margin-bottom:10px}
+.empty b{display:block;color:var(--txt);font-size:15px;margin-bottom:6px}
+.empty p{font-size:12.5px;line-height:1.7}
+/* ===== شريط التنقل السفلي ===== */
+.bnav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;
+  display:grid;grid-template-columns:repeat(5,1fr);background:#0f1216;border-top:1px solid var(--border);
+  padding:8px 0 calc(8px + env(safe-area-inset-bottom));z-index:30}
+html[data-theme=light] .bnav{background:#ffffff}
+.bnav a{display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--muted);text-decoration:none;font-size:10px;font-weight:700}
+.bnav a svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8}
+.bnav a.active{color:var(--gold2)}
+.bnav a.sq svg{fill:none}
+/* ===== التمويل التقليدي ===== */
+.tf-grp{font-size:11px;font-weight:900;color:var(--muted);padding:12px 16px 4px;letter-spacing:.3px}
+.tf-ico{width:30px;height:30px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-size:17px;background:var(--panel2)}
+/* ===== أسواق التوقع ===== */
+.pm-wrap{padding:12px}
+.pm-card{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:14px;margin-bottom:12px}
+.pm-q{font-size:14px;font-weight:800;line-height:1.5;margin-bottom:12px}
+.pm-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:12px;font-weight:700}
+.pm-bar{height:7px;border-radius:7px;background:var(--red);overflow:hidden;margin-bottom:12px}
+.pm-bar i{display:block;height:100%;background:var(--green);border-radius:7px}
+.pm-btns{display:flex;gap:10px}
+.pm-btns button{flex:1;border:0;border-radius:12px;font-family:inherit;font-weight:900;font-size:13px;padding:12px 0;cursor:pointer}
+.pm-yes{background:rgba(14,203,129,.15);color:var(--green);border:1px solid rgba(14,203,129,.4)!important}
+.pm-no{background:rgba(246,70,93,.15);color:var(--red);border:1px solid rgba(246,70,93,.4)!important}
+.pm-btns button:active{transform:scale(.97)}
+/* ===== الخيارات ===== */
+.opt-top{display:flex;gap:8px;padding:12px;flex-wrap:wrap}
+.opt-seg{display:flex;gap:6px;background:var(--panel2);border-radius:10px;padding:4px}
+.opt-seg button{border:0;background:none;color:var(--muted);font-family:inherit;font-weight:800;font-size:12px;padding:7px 14px;border-radius:8px;cursor:pointer}
+.opt-seg button.on{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02}
+.opt-exp{display:flex;gap:7px;overflow-x:auto;padding:0 12px 6px;scrollbar-width:none}
+.opt-exp::-webkit-scrollbar{display:none}
+.opt-exp button{flex:0 0 auto;border:1px solid var(--border);background:var(--panel);color:var(--muted);font-family:inherit;font-weight:800;font-size:11.5px;padding:7px 12px;border-radius:999px;cursor:pointer;white-space:nowrap}
+.opt-exp button.on{border-color:var(--gold2);color:var(--gold2);background:rgba(224,166,21,.08)}
+.opt-head{display:grid;grid-template-columns:1fr 84px 1fr;font-size:10px;font-weight:900;color:var(--muted);padding:8px 14px;border-bottom:1px solid var(--border);text-align:center}
+.opt-head .c{color:var(--green)}.opt-head .p{color:var(--red)}
+.opt-row{display:grid;grid-template-columns:1fr 84px 1fr;align-items:center;border-bottom:1px solid var(--border)}
+.opt-cell{padding:11px 10px;cursor:pointer;font-size:12.5px;font-weight:800;font-variant-numeric:tabular-nums;text-align:center;transition:background .12s}
+.opt-cell:active{background:var(--panel2)}
+.opt-cell.call{text-align:start;color:var(--green);background:linear-gradient(90deg,rgba(14,203,129,.07),transparent)}
+.opt-cell.put{text-align:end;color:var(--red);background:linear-gradient(270deg,rgba(246,70,93,.07),transparent)}
+.opt-cell small{display:block;font-size:9.5px;color:var(--muted);font-weight:700;margin-top:2px}
+.opt-strike{text-align:center;font-size:12.5px;font-weight:900;background:var(--panel2);padding:11px 0}
+.opt-strike.atm{color:var(--gold2)}
+/* ===== طبقة منبثقة ===== */
+.mdl{position:fixed;inset:0;z-index:999;display:none;background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
+.mdl.on{display:block}
+.mdl-sheet{position:absolute;left:0;right:0;bottom:0;max-width:480px;margin:0 auto;background:var(--panel);border-top-left-radius:22px;border-top-right-radius:22px;padding:20px 18px calc(26px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.4)}
+.mdl-grip{width:42px;height:4px;border-radius:4px;background:var(--border);margin:0 auto 16px}
+.mdl-h{font-size:17px;font-weight:900;margin-bottom:4px}
+.mdl-sub{font-size:12px;color:var(--muted);margin-bottom:16px;line-height:1.6}
+.mdl-amt{display:flex;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--border);border-radius:14px;padding:13px 15px;margin-bottom:12px}
+.mdl-amt input{flex:1;background:none;border:0;color:var(--txt);font-family:inherit;font-size:20px;font-weight:900;outline:none;min-width:0}
+.mdl-amt .cur{font-size:13px;font-weight:800;color:var(--muted)}
+.mdl-row{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);padding:6px 2px}
+.mdl-row b{color:var(--txt);font-weight:800}
+.mdl-go{width:100%;border:0;border-radius:14px;font-family:inherit;font-size:15px;font-weight:900;padding:15px 0;margin-top:14px;cursor:pointer;color:#231a02}
+.mdl-go.buy{background:linear-gradient(135deg,var(--gold1),var(--gold2))}
+.mdl-go.yes{background:var(--green);color:#04180f}
+.mdl-go.no{background:var(--red);color:#fff}
+.mdl-x{width:100%;margin-top:9px;background:none;border:0;color:var(--muted);font-family:inherit;font-size:14px;cursor:pointer;padding:6px}
+.mdl-quick{display:flex;gap:8px;margin-bottom:10px}
+.mdl-quick button{flex:1;background:var(--panel2);border:1px solid var(--border);color:var(--txt);font-family:inherit;font-weight:800;font-size:12px;padding:9px 0;border-radius:10px;cursor:pointer}
+</style>
+<style>
+/* Stable, shared column geometry: logo | pair | price | change. */
+.mrow,.sortbar{display:grid;grid-template-columns:30px minmax(0,1fr) 108px 68px;column-gap:8px;padding-inline:12px;align-items:center}
+.mrow{min-height:70px}.mrow>.nm{max-width:none;min-width:0}.mrow>.nm b{direction:ltr;text-align:right;font-size:13px;overflow:hidden;text-overflow:ellipsis}.mrow>.nm>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
+.mrow>.mpx{width:108px;padding:0;text-align:right;direction:ltr;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums;letter-spacing:0}
+.mrow>.mpx .price-value{display:block}.mrow>.mpx .price-unit{display:block;font-size:10px;color:var(--muted);margin-top:3px;font-weight:600}
+.mrow>.mpc{width:68px;min-width:0;padding:6px 3px;font-size:11.5px;font-variant-numeric:tabular-nums}
+.sortbar>.sort-name{grid-column:2}.sortbar>.sort-price{grid-column:3;justify-self:end}.sortbar>.sort-change{grid-column:4;justify-self:center}
+.quotes{display:flex;gap:7px;padding:8px 12px 10px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}.quotes::-webkit-scrollbar{display:none}
+.quote-filter{flex:0 0 auto;border:1px solid var(--border);background:var(--panel);color:var(--muted);border-radius:8px;padding:7px 12px;font-family:inherit;font-weight:700;font-size:12px;cursor:pointer}.quote-filter.active{color:var(--gold2);border-color:var(--gold2);background:rgba(224,166,21,.09)}
+.market-stats{padding:8px 12px;color:var(--muted);font-size:11px;line-height:1.7}.mrow:focus-visible{outline:1px solid var(--gold2);outline-offset:-2px}
+@media(max-width:360px){.mrow,.sortbar{grid-template-columns:26px minmax(0,1fr) 100px 62px;column-gap:6px}.mrow>.mpx{width:100px;font-size:12px}.mrow>.mpc{width:62px;font-size:11px}.mrow>.nm b{font-size:12px}.mrow>.axic{max-width:26px;max-height:26px}}
+</style>
+<style>
+.mrow>.nm{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:5px;overflow:hidden}
+.mrow>.nm>b{width:100%;margin:0;text-align:right;line-height:1.35;direction:ltr}
+.mrow>.nm>.coin-volume{display:block;width:100%;text-align:right;direction:rtl;line-height:1.4;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow>.nm>.coin-volume bdi{direction:ltr;unicode-bidi:isolate}
+</style>
+<link rel="stylesheet" href="markets-elegant.css?v=markets-elegant-9">
+<!-- HEADER -->
+<div class="hdr">
+  <div class="ttl">الأسواق</div>
+  <div class="hsearch">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
+    <input id="q" type="text" placeholder="ابحث عن عملة..." autocomplete="off">
+  </div>
+</div>
+<!-- CATEGORY TABS -->
+<div class="cats" id="cats">
+  <button class="cat active" data-c="fav">المفضلة</button>
+  <button class="cat" data-c="crypto">العملات الرقمية</button>
+  <button class="cat" data-c="tradfi">التمويل التقليدي</button>
+  <button class="cat" data-c="predict">توقع</button>
+  <button class="cat" data-c="copy">نسخ</button>
+</div>
+<!-- SUB TABS (crypto only) -->
+<div class="subs" id="subs">
+  <button class="sub active" data-s="spot">التداول الفوري</button>
+  <button class="sub" data-s="usdt">USDT</button>
+  <button class="sub" data-s="usdm">USD-M</button>
+  <button class="sub" data-s="coinm">COIN-M</button>
+  <button class="sub" data-s="options">الخيارات</button>
+</div>
+<!-- SORT BAR -->
+<div class="sortbar" id="sortbar">
+<div class="sort-name"><button type="button" class="sortopt" data-k="name" aria-label="ترتيب حسب الاسم">الاسم <i class="ar">↕</i></button><span class="sort-divider" aria-hidden="true">/</span><button type="button" class="sortopt" data-k="vol" aria-label="ترتيب حسب حجم التداول">الحجم <i class="ar">↕</i></button></div>
+<button type="button" class="sortopt sort-price" data-k="price">آخر سعر <i class="ar">↕</i></button>
+<button type="button" class="sortopt sort-change" data-k="chg">التغير 24س <i class="ar">↕</i></button>
+</div>
+<!-- LIST -->
+<div class="mlist" id="mktBody"></div>
+<!-- BOTTOM NAV (التعدين أُزيل، أُضيف Square) -->
+<nav class="bnav">
+  <a href="index.html"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span>الرئيسية</span></a>
+  <a href="markets.html" class="active"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"/></svg><span>الأسواق</span></a>
+  <a href="trading.html"><svg viewBox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"/></svg><span>التداول</span></a>
+  <a href="futures.html"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M8 14l3-3 3 3 4-5"/></svg><span>عقود آجلة</span></a>
+  <a href="wallet.html"><svg viewBox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM16 13h.01"/></svg><span>المحفظة</span></a>
+</nav>
+<!-- طبقة منبثقة عامة (توقع / خيارات) -->
+<div class="mdl" id="mdl">
+  <div class="mdl-sheet" id="mdlSheet"></div>
+</div>
+<div class="toast" id="toast" style="position:fixed;bottom:90px;left:50%;transform:translate(-50%,20px);background:#20272f;color:#fff;padding:12px 18px;border-radius:12px;font-size:13px;font-weight:700;opacity:0;transition:.3s;z-index:1000;pointer-events:none;border:1px solid var(--border);max-width:88%;text-align:center"></div>
+
+
+<!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
+
+
+<style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
+
+<script src="markets-page.js?v=markets-elegant-9"></script>
+<script src="market-list-cleanup.js?v=pairs-7"></script></body>
+</html>

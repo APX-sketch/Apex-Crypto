@@ -17,3 +17,28 @@ body{font-family:Tahoma,'Segoe UI',Arial,sans-serif;background:var(--bg)}
 .bnav{background:var(--bg);border-top:1px solid var(--border);box-shadow:none}.bnav a{font-weight:500}.bnav a.active{color:var(--gold2)}.bnav svg{width:21px;height:21px}.empty{color:var(--muted)}
 @media(max-width:360px){.sortbar,.mrow{grid-template-columns:26px minmax(0,1fr) 92px 62px;column-gap:6px;padding-inline:10px}.mrow>.mpx{width:92px;font-size:11px}.mrow>.mpc{width:62px;font-size:10px}.mrow>.nm>b{font-size:11px}.mrow>.nm>.coin-volume{font-size:9px}.mrow>.axic,.mrow>.cico,.mrow>.apxlogo,.mrow>img{width:26px!important;height:26px!important}.sortopt{font-size:9px}.sortbar .sort-name{gap:3px}.cats{gap:17px}.hdr{gap:10px}.hdr .ttl{font-size:17px}}
 @media(prefers-reduced-motion:reduce){.sub,.cat,.px,.mrow{animation:none!important;transition:none!important}}
+
+/* Pair / name + volume, while keeping all price columns aligned. */
+.mrow>.nm>.pair-title{display:flex;align-items:center;justify-content:flex-end;direction:ltr;gap:0;overflow:hidden;white-space:nowrap}
+.pair-base{font-weight:700;color:var(--txt)}.pair-quote{color:var(--muted);font-weight:400;font-size:11px}
+.leverage-badge{flex:0 0 auto;font-size:9px;line-height:1.2;margin-left:5px;padding:2px 3px;border:1px solid #63532d;border-radius:3px;color:#d3b56e;background:#292419;font-weight:500}
+.mrow>.nm>.coin-meta{display:flex;align-items:center;justify-content:flex-end;gap:5px;direction:ltr;min-width:0;width:100%;color:var(--muted);font-size:9px;line-height:1.5;overflow:hidden}
+.coin-meta>.coin-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.coin-meta>.coin-volume{flex:0 0 auto;direction:rtl;white-space:nowrap;font-size:9px}.coin-meta>.coin-volume bdi{direction:ltr;unicode-bidi:isolate}
+.mrow>.mpx .price-unit{display:block;color:#8993a1;font-weight:400;font-size:9px;white-space:nowrap}
+.mrow>.mpc.up{background:#155c47;color:#effff8;box-shadow:none;border:1px solid #1b6952;background-image:none}
+.mrow>.mpc.dn{background:#823443;color:#fff4f6;box-shadow:none;border:1px solid #91404f;background-image:none}
+.axic{display:flex;align-items:center;justify-content:center;border-radius:50%;overflow:hidden;background:transparent}.coin-real-image{width:100%;height:100%;object-fit:contain;font-size:0;color:transparent}
+html[data-theme=light] .mrow>.mpx .price-unit{color:#697586}
+@media(max-width:360px){.pair-quote{font-size:10px}.leverage-badge{font-size:8px;margin-left:3px}.mrow>.nm>.coin-meta,.coin-meta>.coin-volume{font-size:8px;gap:3px}}
+
+.mrow .nm .pair-base{color:var(--txt);font-size:13px;font-weight:700}
+.mrow .nm .pair-quote{color:var(--muted);font-size:11px;font-weight:400}
+.mrow .nm .leverage-badge{font-size:9px;color:#d3b56e;line-height:1.2}
+.mrow .nm .coin-name{font-size:9px;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
+.mrow .nm .coin-volume{font-size:9px}
+.mrow>.nm>.coin-meta{white-space:normal;overflow:visible;align-items:center}
+@media(max-width:360px){.mrow .nm .pair-base{font-size:11px}.mrow .nm .pair-quote{font-size:10px}.mrow .nm .leverage-badge{font-size:8px}.mrow .nm .coin-name,.mrow .nm .coin-volume{font-size:8px}}
+
+/* Narrow phones: keep full coin names readable instead of splitting letters. */
+@media(max-width:360px){.mrow>.nm>.coin-meta{flex-direction:column;align-items:flex-end;gap:1px}.mrow .nm .coin-name{white-space:nowrap;overflow-wrap:normal;font-size:9px;max-width:100%;overflow:hidden;text-overflow:ellipsis}.coin-meta>.coin-volume{font-size:8px}}
