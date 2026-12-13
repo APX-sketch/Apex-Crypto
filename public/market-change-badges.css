@@ -1,0 +1,30 @@
+/* Soft 24h change badges only; prices, candles and order buttons are untouched. */
+:root{
+ --change-green-text:#4ade80;--change-green-bg:rgba(34,197,94,.16);--change-green-edge:rgba(74,222,128,.08);
+ --change-red-text:#fb7185;--change-red-bg:rgba(244,63,94,.16);--change-red-edge:rgba(251,113,133,.08);
+}
+html[data-theme="light"]{
+ --change-green-text:#15803d;--change-green-bg:rgba(34,197,94,.10);--change-green-edge:rgba(21,128,61,.08);
+ --change-red-text:#be123c;--change-red-bg:rgba(244,63,94,.10);--change-red-edge:rgba(190,18,60,.08);
+}
+html{
+ --change-up-text:var(--change-green-text);--change-up-bg:var(--change-green-bg);--change-up-edge:var(--change-green-edge);
+ --change-down-text:var(--change-red-text);--change-down-bg:var(--change-red-bg);--change-down-edge:var(--change-red-edge);
+}
+html[data-cpref="reverse"]{
+ --change-up-text:var(--change-red-text);--change-up-bg:var(--change-red-bg);--change-up-edge:var(--change-red-edge);
+ --change-down-text:var(--change-green-text);--change-down-bg:var(--change-green-bg);--change-down-edge:var(--change-green-edge);
+}
+/* Specificity also overrides the old global reverse-colour rules. */
+html body :is(.pc,.mpc).up{
+ color:var(--change-up-text)!important;background:var(--change-up-bg)!important;
+ box-shadow:inset 0 0 0 1px var(--change-up-edge)!important;
+}
+html body :is(.pc,.mpc):is(.dn,.down){
+ color:var(--change-down-text)!important;background:var(--change-down-bg)!important;
+ box-shadow:inset 0 0 0 1px var(--change-down-edge)!important;
+}
+html body :is(.pc,.mpc):is(.up,.dn,.down){
+ background-image:none!important;border-color:transparent!important;text-shadow:none!important;
+ font-variant-numeric:tabular-nums;
+}
