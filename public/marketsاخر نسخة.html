@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+
+<html dir="rtl" lang="ar">
 <head>
 <script src="guest-session.js"></script>
-<link rel="stylesheet" href="guest-session.css">
-
+<link href="guest-session.css" rel="stylesheet"/>
 <script src="markets-account-bootstrap.js?v=markets-redo-11"></script>
-<meta charset="UTF-8">
+<meta charset="utf-8"/>
 <script src="api-config.js"></script>
 <script src="i18n.js"></script>
 <script src="apx-coin.js"></script>
 <script src="apx-favorites.js?v=pairs-7"></script>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" name="viewport"/>
 <title>Apex — الأسواق</title>
 <style>
 :root{
@@ -36,9 +36,9 @@ html[data-theme=light] .hdr{background:linear-gradient(135deg,#ffffff,#eef1f6)}
   background:var(--panel2);border:1px solid var(--border);border-radius:11px;cursor:pointer;color:var(--txt)}
 .icobtn svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9}
 </style>
-<link rel="stylesheet" href="platform-experience.css?v=experience-12">
+<link href="platform-experience.css?v=experience-12" rel="stylesheet"/>
 <script src="platform-experience.js?v=experience-12"></script>
-</head>
+<link href="display-ui.css?v=20261212-1" rel="stylesheet"/><script src="display-ui.js?v=20261212-1"></script></head>
 <body>
 <style>
 /* ===== التبويبات العلوية (الفئات) ===== */
@@ -174,59 +174,54 @@ html[data-theme=light] .bnav{background:#ffffff}
 .mrow>.nm>.coin-volume{display:block;width:100%;text-align:right;direction:rtl;line-height:1.4;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mrow>.nm>.coin-volume bdi{direction:ltr;unicode-bidi:isolate}
 </style>
-<link rel="stylesheet" href="markets-elegant.css?v=experience-12">
+<link href="markets-elegant.css?v=experience-12" rel="stylesheet"/>
 <!-- HEADER -->
 <div class="hdr">
-  <div class="ttl">الأسواق</div>
-  <div class="hsearch">
-    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
-    <input id="q" type="text" placeholder="ابحث عن عملة..." autocomplete="off">
-  </div>
+<div class="ttl">الأسواق</div>
+<div class="hsearch">
+<svg viewbox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4-4"></path></svg>
+<input autocomplete="off" id="q" placeholder="ابحث عن عملة..." type="text"/>
+</div>
 </div>
 <!-- CATEGORY TABS -->
 <div class="cats" id="cats">
-  <button class="cat active" data-c="fav">المفضلة</button>
-  <button class="cat" data-c="crypto">العملات الرقمية</button>
-  <button class="cat" data-c="tradfi">التمويل التقليدي</button>
-  <button class="cat" data-c="predict">توقع</button>
-  <button class="cat" data-c="copy">نسخ</button>
+<button class="cat active" data-c="fav">المفضلة</button>
+<button class="cat" data-c="crypto">العملات الرقمية</button>
+<button class="cat" data-c="tradfi">التمويل التقليدي</button>
+<button class="cat" data-c="predict">توقع</button>
+<button class="cat" data-c="copy">نسخ</button>
 </div>
 <!-- SUB TABS (crypto only) -->
 <div class="subs" id="subs">
-  <button class="sub active" data-s="spot">التداول الفوري</button>
-  <button class="sub" data-s="usdt">USDT</button>
-  <button class="sub" data-s="usdm">USD-M</button>
-  <button class="sub" data-s="coinm">COIN-M</button>
-  <button class="sub" data-s="options">الخيارات</button>
+<button class="sub active" data-s="spot">التداول الفوري</button>
+<button class="sub" data-s="usdt">USDT</button>
+<button class="sub" data-s="usdm">USD-M</button>
+<button class="sub" data-s="coinm">COIN-M</button>
+<button class="sub" data-s="options">الخيارات</button>
 </div>
 <!-- SORT BAR -->
 <div class="sortbar" id="sortbar">
-<div class="sort-name"><button type="button" class="sortopt" data-k="name" aria-label="ترتيب حسب الاسم">الاسم <i class="ar">↕</i></button><span class="sort-divider" aria-hidden="true">/</span><button type="button" class="sortopt" data-k="vol" aria-label="ترتيب حسب حجم التداول">الحجم <i class="ar">↕</i></button></div>
-<button type="button" class="sortopt sort-price" data-k="price">آخر سعر <i class="ar">↕</i></button>
-<button type="button" class="sortopt sort-change" data-k="chg">التغير 24س <i class="ar">↕</i></button>
+<div class="sort-name"><button aria-label="ترتيب حسب الاسم" class="sortopt" data-k="name" type="button">الاسم <i class="ar">↕</i></button><span aria-hidden="true" class="sort-divider">/</span><button aria-label="ترتيب حسب حجم التداول" class="sortopt" data-k="vol" type="button">الحجم <i class="ar">↕</i></button></div>
+<button class="sortopt sort-price" data-k="price" type="button">آخر سعر <i class="ar">↕</i></button>
+<button class="sortopt sort-change" data-k="chg" type="button">التغير 24س <i class="ar">↕</i></button>
 </div>
 <!-- LIST -->
-<div class="mlist" id="mktBody" aria-busy="true"><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div class="apex-skeleton sk-market" aria-hidden="true"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div></div>
+<div aria-busy="true" class="mlist" id="mktBody"><div aria-hidden="true" class="apex-skeleton sk-market"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div aria-hidden="true" class="apex-skeleton sk-market"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div aria-hidden="true" class="apex-skeleton sk-market"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div aria-hidden="true" class="apex-skeleton sk-market"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div aria-hidden="true" class="apex-skeleton sk-market"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div aria-hidden="true" class="apex-skeleton sk-market"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div><div aria-hidden="true" class="apex-skeleton sk-market"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div><div><i class="sk sk-price"></i><i class="sk sk-sub"></i></div><i class="sk sk-badge"></i></div></div>
 <!-- BOTTOM NAV (التعدين أُزيل، أُضيف Square) -->
 <nav class="bnav">
-  <a href="index.html"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg><span>الرئيسية</span></a>
-  <a href="markets.html" class="active"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"/></svg><span>الأسواق</span></a>
-  <a href="trading.html"><svg viewBox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"/></svg><span>التداول</span></a>
-  <a href="futures.html"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M8 14l3-3 3 3 4-5"/></svg><span>عقود آجلة</span></a>
-  <a href="wallet.html"><svg viewBox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM16 13h.01"/></svg><span>المحفظة</span></a>
+<a href="index.html"><svg viewbox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"></path></svg><span>الرئيسية</span></a>
+<a class="active" href="markets.html"><svg viewbox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"></path></svg><span>الأسواق</span></a>
+<a href="trading.html"><svg viewbox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"></path></svg><span>التداول</span></a>
+<a href="futures.html"><svg viewbox="0 0 24 24"><path d="M3 3v18h18M8 14l3-3 3 3 4-5"></path></svg><span>عقود آجلة</span></a>
+<a href="wallet.html"><svg viewbox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM16 13h.01"></path></svg><span>المحفظة</span></a>
 </nav>
 <!-- طبقة منبثقة عامة (توقع / خيارات) -->
 <div class="mdl" id="mdl">
-  <div class="mdl-sheet" id="mdlSheet"></div>
+<div class="mdl-sheet" id="mdlSheet"></div>
 </div>
 <div class="toast" id="toast" style="position:fixed;bottom:90px;left:50%;transform:translate(-50%,20px);background:#20272f;color:#fff;padding:12px 18px;border-radius:12px;font-size:13px;font-weight:700;opacity:0;transition:.3s;z-index:1000;pointer-events:none;border:1px solid var(--border);max-width:88%;text-align:center"></div>
-
-
 <!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
-
-
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-
 <script src="markets-page.js?v=experience-12"></script>
 <script src="market-list-cleanup.js?v=pairs-7"></script><script src="notification-toast.js?v=experience-12"></script></body>
 </html>

@@ -17,8 +17,8 @@
   // السبب: وجود خادمين على نفس قاعدة البيانات كان يُسبّب split-brain؛
   // فحص الصحة هنا كان يُوقِظ الخادم الآخر النائم فيطمس البيانات.
   // بتوجيه الاثنين إلى apex-crypto-1 لن تُوقِظ الصفحة الخادم الآخر أبداً.
-  var PRIMARY = 'https://apex-crypto-5wqj.onrender.com';     // الخادم الوحيد (الكاتب)
-  var BACKUP  = 'https://apex-crypto-5wqj.onrender.com';     // نفسه (لا خادم ثانٍ)
+  var PRIMARY = 'https://apex-crypto-1.onrender.com';     // الخادم الوحيد (الكاتب)
+  var BACKUP  = 'https://apex-crypto-1.onrender.com';     // نفسه (لا خادم ثانٍ)
   var LOCAL_DEV = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && ['http:', 'https:'].includes(location.protocol);
   var HERE    = location.origin;                          // الخادم الذي قدّم الصفحة
   var KNOWN   = [PRIMARY, BACKUP, HERE];
@@ -217,3 +217,40 @@
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })(window);
+
+/* Scoped compression before upload; unrelated requests and financial actions pass through. */
+(function(){
+ 'use strict';if(window.__APEX_UPLOAD_COMPRESSION__||!window.fetch)return;window.__APEX_UPLOAD_COMPRESSION__=true;
+ const send=window.fetch.bind(window);
+ const profiles={document:{edge:2000,qualities:[.84,.80,.76,.72],target:450*1024},news:{edge:1200,qualities:[.68,.60,.52,.46],target:180*1024}};
+ async function compress(value,kind){
+  if(!/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)||value.length>16000000)throw Error('unsupported_upload_image');
+  const comma=value.indexOf(','),binary=atob(value.slice(comma+1)),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  const blob=new Blob([bytes],{type:value.slice(5,value.indexOf(';'))});let image,objectURL;
+  try{
+   if(window.createImageBitmap)image=await createImageBitmap(blob,{imageOrientation:'from-image'});
+   else{objectURL=URL.createObjectURL(blob);image=await new Promise((resolve,reject)=>{const el=new Image();el.onload=()=>resolve(el);el.onerror=()=>reject(Error('invalid_upload_image'));el.src=objectURL;});}
+   const width=image.width||image.naturalWidth,height=image.height||image.naturalHeight;if(!width||!height||width*height>24000000)throw Error('upload_image_dimensions');
+   const p=profiles[kind],edges=kind==='document'?[p.edge]:[p.edge,960,800];
+   for(const edge of edges){const scale=Math.min(1,edge/Math.max(width,height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(height*scale));const ctx=canvas.getContext('2d');if(!ctx)throw Error('image_compression_unavailable');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    for(const quality of p.qualities){const encoded=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));if(encoded&&encoded.size<=p.target){const buffer=new Uint8Array(await encoded.arrayBuffer());let text='';for(let i=0;i<buffer.length;i+=32768)text+=String.fromCharCode(...buffer.subarray(i,i+32768));return 'data:image/jpeg;base64,'+btoa(text);}}
+    canvas.width=canvas.height=1;
+   }
+   throw Error('upload_image_too_detailed');
+  }finally{image?.close?.();if(objectURL)URL.revokeObjectURL(objectURL);}
+ }
+ window.fetch=async function(input,init){
+  let url;try{url=new URL(typeof input==='string'?input:input.url,location.href);}catch(_){return send(input,init);}
+  const origins=[location.origin,window.APEX?.PRIMARY,window.APEX?.BACKUP].filter(Boolean);
+  if(!origins.includes(url.origin)||String(init?.method||input?.method||'GET').toUpperCase()!=='POST')return send(input,init);
+  const identity=['/api/auth/register','/api/auth/reverify'].includes(url.pathname),news=['/api/square/posts','/api/admin/square/official'].includes(url.pathname);
+  if(!identity&&!news)return send(input,init);
+  let text=init?.body;if(typeof text!=='string'&&typeof Request!=='undefined'&&input instanceof Request){const type=input.headers.get('Content-Type')||'';if(!/application\/json/i.test(type))return send(input,init);text=await input.clone().text();}
+  if(typeof text!=='string')return send(input,init);let body;try{body=JSON.parse(text);}catch(_){return send(input,init);}
+  const key=identity?'idImage':'image',value=body?.[key];if(typeof value!=='string'||!value.startsWith('data:image/'))return send(input,init);
+  if(init?.signal?.aborted)throw new DOMException('Aborted','AbortError');
+  body[key]=await compress(value,identity?'document':'news');
+  if(init?.signal?.aborted)throw new DOMException('Aborted','AbortError');
+  return send(input,{...init,body:JSON.stringify(body)});
+ };
+})();
