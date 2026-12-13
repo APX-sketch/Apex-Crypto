@@ -53,7 +53,7 @@
     state = 'guest'; location.replace(location.pathname + '?guest=1');
   }
   if (state === 'pending' && original) {
-    var controller = new AbortController(); var timer = setTimeout(function () { controller.abort(); }, 1200000);
+    var controller = new AbortController(); var timer = setTimeout(function () { controller.abort(); }, 12000);
     original('/api/auth/me', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', signal: controller.signal })
       .then(function (res) {
         if (res.status === 401 || res.status === 403) { invalidate(); return null; }

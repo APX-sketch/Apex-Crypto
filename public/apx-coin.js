@@ -16,5 +16,5 @@
  function ticker(){return {symbol:'APXUSDT',lastPrice:String(config.price||0),priceChangePercent:String(config.chg||0),priceChange:String(Number(config.price||0)*Number(config.chg||0)/100),highPrice:String(config.high||config.price||0),lowPrice:String(config.low||config.price||0),volume:String(config.vol||0),quoteVolume:String((config.vol||0)*(config.price||0)),marketDataMode:config.marketDataMode,asOf:config.asOf};}
  root.APX={BASE:'APX',SYM:'APXUSDT',is:s=>String(s).toUpperCase()==='APXUSDT',cfg:()=>({...config}),live:()=>Number(config.price)||0,hold,ticker,klines,klinesReady:iv=>bars.has(iv),orders:n=>request('/api/apx/orders?limit='+Math.min(200,Number(n)||50),true),history:n=>request('/api/apx/history?limit='+Math.min(5000,Number(n)||500)),onChange:f=>{if(typeof f==='function')listeners.add(f);return ()=>listeners.delete(f);},refresh,
  refreshDepth,depth:(limit)=>{if(Date.now()-depthAt>850)refreshDepth(limit);return {...depthCache,bids:depthCache.bids.map(x=>x.slice()),asks:depthCache.asks.map(x=>x.slice())};}};
- refresh();setInterval(()=>{if(!document.hidden)refresh();},1500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+ refresh();setInterval(()=>{if(!document.hidden)refresh();},20000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 })(window);
