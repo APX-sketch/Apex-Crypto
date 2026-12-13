@@ -1,0 +1,30 @@
+/* Centered RTL news pages; existing colours and content order retained. */
+html{width:100%;min-height:100%;background:var(--bg,#0b0e11);overflow-x:clip}
+body{width:min(100%,480px);max-width:480px;margin:0 auto!important;margin-inline:auto!important;float:none!important;inset:auto!important;min-height:100dvh;overflow-x:clip}
+body>.hdr,body>.feed,body>.chips,body>.trends,body>.tagbar{width:100%;min-width:0;max-width:100%}
+.hdr:has(.hsearch){display:grid;grid-template-columns:32px minmax(0,1fr) 36px 36px;gap:10px;align-items:center;padding-top:calc(12px + env(safe-area-inset-top));padding-inline:14px}
+.hdr:has(.hsearch)>.bkbtn{grid-column:1;grid-row:1}
+.hdr:has(.hsearch)>.brand{grid-column:2;grid-row:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hdr:has(.hsearch)>.statlink{grid-row:1}
+.hdr:has(.hsearch)>.hsearch{grid-column:1 / -1;grid-row:2;width:100%;min-width:0}
+.hsearch input{width:100%;min-width:0;max-width:100%}.hsearch svg{flex:none}
+.feed,.post,.phead,.who,.ptext{min-width:0}.ptext{overflow-wrap:anywhere}.pimg{width:100%;max-width:100%;height:auto;object-fit:contain}
+.bnav{left:50%;right:auto;width:min(100%,480px);max-width:480px;transform:translateX(-50%)}
+.fab{left:calc(50% - min(50vw,240px) + 20px);right:auto;transform:none}
+.toast{max-width:min(calc(100vw - 28px),452px);white-space:normal;line-height:1.6;text-align:center}
+.mask>.sheet{width:min(100%,480px);max-width:480px}.sheet{overflow-wrap:anywhere}.attachrow{flex-wrap:wrap}.image-compression-note{font-size:11px;color:var(--muted);line-height:1.7;margin:8px 0}
+.hdr,.wrap,.hero,.card{min-width:0}.hdr .hd{min-width:0}.wrap{max-width:100%}
+@media(prefers-reduced-motion:reduce){body{animation:none!important}.sheet,.menu,.sw-pulse{animation:none!important}}
+
+/* Final overrides also beat the legacy body styles on narrow screens. */
+*,*::before,*::after{box-sizing:border-box}
+body{position:relative;translate:none}
+body>.hdr,body>.feed,body>.chips,body>.trends,body>.tagbar,body>.wrap{margin-inline:auto}
+.hdr:has(.hsearch)>.statlink:nth-of-type(3){grid-column:3}.hdr:has(.hsearch)>.statlink:nth-of-type(4){grid-column:4}
+.bnav{inset-inline:auto;left:50%;right:auto;translate:none;transform:translateX(-50%)}
+.fab{inset-inline:auto;left:calc(50% - min(50vw,240px) + 20px);right:auto;translate:none;transform:none}
+.mask{width:100%;justify-content:center}.mask>.sheet{margin-inline:auto;min-width:0;max-height:88dvh}
+.toast{left:50%;right:auto;transform:translateX(-50%)}
+.pimg{display:block;margin-inline:auto;min-height:180px;max-height:420px;object-fit:contain}
+.hdr .hd{flex:1;text-align:center}.hdr:has(.hsearch) .brand{text-align:start}
+@media(max-width:340px){.hdr:has(.hsearch){gap:8px;padding-inline:10px}.hdr .brand{font-size:18px}}
