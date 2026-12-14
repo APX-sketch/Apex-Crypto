@@ -28,7 +28,7 @@ function quoteCcy(){return cur.q||splitSym(cur.s).quote||'USDT';}
 let lastTickPx=null;/* آخر سعر لتلوين التحديث */
 let cur=SYMBOLS[0], iv='15m', mark=0, side='buy', otype='limit';
 let chartLoadId=0;
-const CHART_HISTORY_BARS=5000;
+const CHART_HISTORY_BARS=500;
 const CHART_DEFAULT_SPACING=7;
 let chartFit=true;   /* true = اضبط العرض تلقائياً مرة واحدة (أول تحميل/تبديل زوج أو مدة)؛ غير ذلك نحافظ على تكبير المستخدم */
 
@@ -119,34 +119,46 @@ function buildTabs(){
 function pickSym(el){applySymByIndex(+el.dataset.i);}
 function applySymByIndex(i){
   if(i<0||i>=SYMBOLS.length)return;
-  cur=SYMBOLS[i];saveLastSym(cur.s);mark=0;lastTickPx=null;tape=[];lastCandle=null;if($('tape'))$('tape').innerHTML='';
+  cur=SYMBOLS[i];saveLastSym(cur.s);mark=0;lastTickPx=null;tape=[];lastCandle=null;lastKRaw=null;lastKData=null;if($('tape'))$('tape').innerHTML='';
   [].slice.call(document.querySelectorAll('.symtab')).forEach(function(x){x.classList.toggle('on',+x.dataset.i===i);});
   $('pairName').innerHTML=cur.b+'<small>/'+quoteCcy()+'</small>';updatePairSub();$('chartLd').style.display='flex';statsFromTicker=false;$('hi').textContent='--';$('lo').textContent='--';$('vol').textContent='--';
   var on=document.querySelector('.symtab.on');if(on&&on.scrollIntoView)on.scrollIntoView({inline:'center',block:'nearest'});
   chartFit=true;stopFeed();startFeed();loadKlines();updateBalDisplay();renderPending();if(typeof loadPerf==='function')loadPerf();if(typeof aiReset==='function'){aiReset();if($('aiChat')&&$('aiChat').classList.contains('on'))openAiChat();}
   if(typeof curCView!=='undefined'&&curCView!=='price'){try{switchCView(curCView);}catch(e){}}}
-function pickIv(el){[...document.querySelectorAll('.ivtab')].forEach(x=>x.classList.remove('on'));el.classList.add('on');iv=el.dataset.v;$('chartLd').style.display='flex';lastCandle=null;chartFit=true;loadKlines();}
+function pickIv(el){[...document.querySelectorAll('.ivtab')].forEach(x=>x.classList.remove('on'));el.classList.add('on');iv=el.dataset.v;$('chartLd').style.display='flex';lastCandle=null;lastKRaw=null;lastKData=null;chartFit=true;loadKlines();}
 
 /* ===== التغذية الحية من سيرفرك ===== */
 let timers=[];
-function stopFeed(){timers.forEach(t=>clearInterval(t));timers=[];}
-function startFeed(){pollTicker();pollDepth();
+const publicFlights=new Map(),publicFresh=new Map(),publicRetry=new Map();
+async function publicRead(kind,url,symbol,interval,ttl=10000){
+ if(document.hidden||cur.s!==symbol||(interval&&iv!==interval))return null;
+ const key=kind+'|'+symbol+'|'+(interval||'');if(publicFlights.has(key))return publicFlights.get(key).promise;
+ if(Date.now()<(publicRetry.get(key)||0))return null;const cached=publicFresh.get(key);if(cached&&Date.now()-cached.at<ttl)return cached.data;
+ const ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),12000);
+ const promise=(async()=>{try{const r=await fetch(url,{headers:{Accept:'application/json'},signal:ctl.signal,cache:'no-cache'});if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();publicFresh.set(key,{at:Date.now(),data});publicRetry.delete(key);if(publicFresh.size>80)publicFresh.delete(publicFresh.keys().next().value);return data;}catch(e){if(e.name!=='AbortError')publicRetry.set(key,Date.now()+30000);return null;}finally{clearTimeout(timeout);publicFlights.delete(key);}})();publicFlights.set(key,{ctl,promise});return promise;
+}
+function abortPublic(){for(const f of publicFlights.values())f.ctl.abort();}
+function chartVisible(){const el=$('chart');if(!el||document.hidden||!el.getClientRects().length)return false;const r=el.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;}
+function bookVisible(){const el=$('sheet');if(el?.classList.contains('on'))return true;const book=$('mkBook'),depth=$('mkDepth');return [book,depth].some(e=>{if(!e||!e.getClientRects().length)return false;const r=e.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight;});}
+
+function stopFeed(){timers.forEach(t=>clearInterval(t));timers=[];abortPublic();if(historyController)historyController.abort();clearTimeout(historyRetryTimer);}
+function startFeed(){if(document.hidden||timers.length)return;pollTicker();if(bookVisible())pollDepth();
   /* توفير باندويث (حد Render 5GB): فترات أطول + توقّف عند إخفاء التبويب.
      كان: عمق 2.5ث، تايمر 5ث، شموع 5ث — صار: 5ث / 10ث / 15ث */
   timers.push(setInterval(function(){if(!document.hidden)pollTicker();},10000));
-  timers.push(setInterval(function(){if(!document.hidden)pollDepth();},10000));
-  timers.push(setInterval(function(){if(!document.hidden)syncLastCandles();},15000));
+  timers.push(setInterval(function(){if(!document.hidden&&bookVisible())pollDepth();},10000));
+  timers.push(setInterval(function(){if(chartVisible())syncLastCandles();},15000));
   /* عملة APX: تحديث السعر والشمعة كل 3 ثوانٍ (حركة هادئة) */
-  timers.push(setInterval(function(){if(!document.hidden&&window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());if(typeof syncLastCandles==='function')syncLastCandles();}},1000));
+  timers.push(setInterval(function(){if(!document.hidden&&window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());}},1000));
   /* سجل عمليات APX المباشر (Order History) — تحديث دوري من السيرفر */
   timers.push(setInterval(function(){if(document.hidden)return;if(window.APX&&APX.is(cur.s)&&typeof loadApxOrders==='function')loadApxOrders();},10000));
   /* مراقبة أوامر APX المعلّقة دائماً (حتى وأنت على زوج آخر) */
   timers.push(setInterval(checkApxPending,2000));
-  timers.push(setInterval(function(){if(!document.hidden&&window.APX&&APX.is(cur.s))pollDepth();},1000));}
+  timers.push(setInterval(function(){if(!document.hidden&&bookVisible()&&window.APX&&APX.is(cur.s))pollDepth();},1000));}
 async function pollTicker(){
+  if(document.hidden)return;const requestedSymbol=cur.s;
   if(window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());setConn(!!APX.cfg().asOf&&Date.now()-APX.cfg().asOf<=30000);return;}
-  try{const r=await fetch(API_BASE+'/api/ticker?symbol='+cur.s,{headers:{'Accept':'application/json'}});
-    if(!r.ok)throw 0;const d=await r.json();updateTicker(d);setConn(true);}catch(e){setConn(false);}
+  try{const d=await publicRead('ticker',API_BASE+'/api/ticker?symbol='+requestedSymbol,requestedSymbol,null);if(!d||document.hidden||cur.s!==requestedSymbol)return;updateTicker(d);setConn(true);}catch(e){setConn(false);}
 }
 function updateTicker(d){
   const last=parseFloat(d.lastPrice!=null?d.lastPrice:d.c);
@@ -176,9 +188,9 @@ var symTick={};
 
 /* ===== دفتر الأوامر ===== */
 async function pollDepth(){
-  if(window.APX&&APX.is(cur.s)){const sym=cur.s;const book=APX.refreshDepth?await APX.refreshDepth(20):APX.depth(20);if(cur.s!==sym)return;lastBook=book;if($('sheet').classList.contains('on'))renderBook();if(typeof renderMkt==='function'&&(curMkt==='book'||curMkt==='depth'))renderMkt();return;}
-  try{const r=await fetch(API_BASE+'/api/depth?symbol='+cur.s+'&limit=12',{headers:{'Accept':'application/json'}});
-    if(!r.ok)throw 0;lastBook=await r.json();if($('sheet').classList.contains('on'))renderBook();if(typeof renderMkt==='function'&&(curMkt==='book'||curMkt==='depth'))renderMkt();}catch(e){}
+  if(document.hidden||!bookVisible())return;const requestedSymbol=cur.s;
+  if(window.APX&&APX.is(cur.s)){const sym=cur.s;const book=await publicRead('depth',API_BASE+'/api/apx/depth?limit=20',sym,null);if(!book||document.hidden||cur.s!==sym)return;lastBook=book;if($('sheet').classList.contains('on'))renderBook();if(typeof renderMkt==='function'&&(curMkt==='book'||curMkt==='depth'))renderMkt();return;}
+  try{const d=await publicRead('depth',API_BASE+'/api/depth?symbol='+requestedSymbol+'&limit=12',requestedSymbol,null);if(!d||document.hidden||cur.s!==requestedSymbol)return;lastBook=d;if($('sheet').classList.contains('on'))renderBook();if(typeof renderMkt==='function'&&(curMkt==='book'||curMkt==='depth'))renderMkt();}catch(e){}
 }
 function renderBook(){
   const notice=$('apxSheetSimNotice');if(notice){notice.hidden=!(window.APX&&APX.is(cur.s));notice.textContent=apxDepthNotice();}
@@ -363,22 +375,34 @@ function rsi(arr,p){const o=[];if(arr.length<=p)return o;let g=0,l=0;
   for(let i=p+1;i<arr.length;i++){const d=arr[i].close-arr[i-1].close;const gg=d>0?d:0,ll=d<0?-d:0;
     ag=(ag*(p-1)+gg)/p;al=(al*(p-1)+ll)/p;o.push({time:arr[i].time,value:al===0?100:100-100/(1+ag/al)});}
   return o;}
-async function loadKlines(){
-  if(!candleSeries){setTimeout(loadKlines,600);return;}
+let historyLoading=false,historyController=null,historyRetryTimer=null,historyFailures=0,historyEnded=false,historyChart=null,historyGesture=0,historyConsumed=0,historyPageKey='',historySeriesKey='';
+function bindHistory(){if(!lwChart||historyChart===lwChart)return;historyChart=lwChart;
+ const wrap=$('chart');['wheel','touchstart','pointerdown'].forEach(type=>wrap?.addEventListener(type,()=>{historyGesture++;},{passive:true}));
+ lwChart.timeScale().subscribeVisibleLogicalRangeChange(range=>{if(!range||range.from>25||historyGesture===historyConsumed||historyLoading||!chartVisible()||!lastKRaw?.length||historyEnded)return;historyConsumed=historyGesture;loadKlines(true);});
+}
+async function loadKlines(older=false){
+  if(document.hidden||!chartVisible())return;
+  const seriesKey=cur.s+'|'+iv;if(historySeriesKey!==seriesKey){historyController?.abort();historyLoading=false;historyEnded=false;historyPageKey='';historySeriesKey=seriesKey;}
+  if(historyLoading||(older&&(!lastKRaw?.length||historyEnded)))return;
+  const endTime=older?Number(lastKRaw[0][0])-1:null,pageKey=seriesKey+'|'+(endTime??'latest');
+  if(older&&historyPageKey===pageKey)return;historyLoading=true;historyController=new AbortController();const requestController=historyController;const historyTimeout=setTimeout(()=>requestController.abort(),15000);
+
+  if(!candleSeries){historyLoading=false;clearTimeout(historyTimeout);return;}
   const requestId=++chartLoadId,requestedSymbol=cur.s,requestedInterval=iv;
-  statsFromTicker=false;
-  var _apxPending=!!(window.APX&&APX.is(cur.s)&&typeof APX.klinesReady==='function'&&!APX.klinesReady(iv));
+  if(!older)statsFromTicker=false;
   try{let raw;
-    if(window.APX&&APX.is(cur.s)){raw=APX.klines(requestedInterval,CHART_HISTORY_BARS);}
-    else{const r=await fetch(API_BASE+'/api/klines?symbol='+requestedSymbol+'&interval='+requestedInterval+'&limit='+CHART_HISTORY_BARS,{headers:{'Accept':'application/json'}});
+    {const route=window.APX&&APX.is(requestedSymbol)?'/api/apx/klines':'/api/klines';const r=await fetch(API_BASE+route+'?symbol='+requestedSymbol+'&interval='+requestedInterval+'&limit='+CHART_HISTORY_BARS+(older?'&endTime='+endTime:''),{headers:{'Accept':'application/json'},signal:requestController.signal});
     if(!r.ok)throw 0;raw=await r.json();}
     if(requestId!==chartLoadId||cur.s!==requestedSymbol||iv!==requestedInterval)return;
-    if(!Array.isArray(raw)||!raw.length)throw new Error('empty_history');
+    if(!Array.isArray(raw))throw Error('invalid_history');
+    if(older){raw=raw.filter(k=>Number(k[0])<=endTime);const seen=new Set(lastKRaw.map(k=>Number(k[0]))),added=raw.filter(k=>!seen.has(Number(k[0])));historyConsumed=historyGesture;historyPageKey=pageKey;if(!added.length){historyEnded=true;return;}raw=added.concat(lastKRaw);}
+    if(!raw.length)throw Error('empty_history');
     raw=Array.from(new Map(raw.filter(k=>Array.isArray(k)&&k.length>=6&&k.slice(0,6).every(v=>Number.isFinite(Number(v)))).map(k=>[Number(k[0]),k])).values()).sort((a,b)=>Number(a[0])-Number(b[0]));
     if(!raw.length)throw new Error('empty_history');
     /* احفظ تكبير المستخدم الحالي قبل إعادة ضبط البيانات حتى لا يرجع الشارت لحجمه */
     var _savedRange=null;
     try{if(!chartFit&&lwChart)_savedRange=lwChart.timeScale().getVisibleLogicalRange();}catch(e){}
+    const addedCount=older?raw.length-lastKRaw.length:0;
     const data=raw.map(k=>({time:Math.floor(k[0]/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4]}));
     lastKData=data;lastKRaw=raw;
     candleSeries.setData(data);renderApxEntryMarkers();lastCandle=data[data.length-1];applyPriceFormat(lastCandle&&lastCandle.close);
@@ -391,7 +415,7 @@ async function loadKlines(){
     if(typeof applySub==='function')applySub();
     if(typeof updateLegend==='function')updateLegend();
     /* تعبئة إحصاءات 24س من الشموع (احتياطي إن لم يوفّرها التيكر) */
-    fillStatsFromKlines(raw);
+    if(!older)fillStatsFromKlines(raw);
     /* ثبّت التكبير: اضبط العرض تلقائياً مرة واحدة فقط، وبعدها حافظ على تكبير المستخدم */
     if(chartFit){
       const width=$('chart').clientWidth||390,visibleBars=Math.max(25,Math.min(100,Math.floor((width-65)/CHART_DEFAULT_SPACING)));
@@ -399,13 +423,13 @@ async function loadKlines(){
       lwChart.timeScale().setVisibleLogicalRange({from:data.length-visibleBars,to:data.length+2});
       chartFit=false;
     }
-    else if(_savedRange){try{lwChart.timeScale().setVisibleLogicalRange(_savedRange);}catch(e){}}
-    $('chartLd').style.display='none';
+    else if(_savedRange){try{lwChart.timeScale().setVisibleLogicalRange(older?{from:_savedRange.from+addedCount,to:_savedRange.to+addedCount}:_savedRange);}catch(e){}}
+    $('chartLd').style.display='none';historyFailures=0;bindHistory();loadPerf();
     /* عند أول فتح لـAPX: شموع السيرفر توصل غير متزامنة — أعد التحميل لحين وصولها حتى لا يحتاج المستخدم يضغط زر الفريم */
-    if(_apxPending&&window.APX&&APX.is(cur.s)){setTimeout(function(){if(requestId===chartLoadId&&cur.s===requestedSymbol&&iv===requestedInterval)loadKlines();},700);}
   }catch(e){if(requestId!==chartLoadId||cur.s!==requestedSymbol||iv!==requestedInterval)return;
     $('chartLd').textContent=(window.APX&&APX.is(cur.s))?'جارٍ تحميل شموع APX المحفوظة من السيرفر…':'تعذّر جلب الشموع من Binance — جارٍ إعادة المحاولة';
-    setTimeout(function(){if(requestId===chartLoadId&&cur.s===requestedSymbol&&iv===requestedInterval)loadKlines();},_apxPending?700:4000);}
+    if(!older){historyFailures++;clearTimeout(historyRetryTimer);historyRetryTimer=setTimeout(()=>{if(requestId===chartLoadId&&cur.s===requestedSymbol&&iv===requestedInterval&&!document.hidden)loadKlines();},Math.min(60000,10000*2**Math.min(historyFailures-1,3)));}
+  }finally{clearTimeout(historyTimeout);if(requestId===chartLoadId){historyLoading=false;historyController=null;}}
 }
 /* حساب أعلى/أدنى/حجم آخر 24 ساعة من الشموع */
 function fillStatsFromKlines(raw){
@@ -422,6 +446,7 @@ function fmtVol(v){v=+v;if(!isFinite(v)||v<=0)return '0';return v>=1e9?(v/1e9).t
 /* تحديث حي: حرّك الشمعة الأخيرة مع كل سعر جديد من سيرفرك */
 function tickCandle(price){
   if(!candleSeries||!lastCandle||!isFinite(price))return;
+  if(lastKRaw?.length){const k=lastKRaw[lastKRaw.length-1];if(Math.floor(Number(k[0])/1000)===lastCandle.time){k[4]=String(price);k[2]=String(Math.max(Number(k[2]),price));k[3]=String(Math.min(Number(k[3]),price));}}
   lastCandle.close=price;
   if(price>lastCandle.high)lastCandle.high=price;
   if(price<lastCandle.low)lastCandle.low=price;
@@ -429,13 +454,12 @@ function tickCandle(price){
 }
 /* كل فترة نعيد قراءة آخر شمعتين من سيرفرك لالتقاط شمعة جديدة */
 async function syncLastCandles(){
-  if(!candleSeries||!lastCandle)return;
+  if(!chartVisible()||!candleSeries||!lastCandle||historyLoading)return;
   const tailSymbol=cur.s,tailInterval=iv;
   try{let raw;
-    if(window.APX&&APX.is(cur.s)){raw=APX.klines(iv,2);}
-    else{const r=await fetch(API_BASE+'/api/klines?symbol='+cur.s+'&interval='+iv+'&limit=2',{headers:{'Accept':'application/json'}});
-    if(!r.ok)return;raw=await r.json();}
+    {const route=window.APX&&APX.is(tailSymbol)?'/api/apx/klines':'/api/klines';raw=await publicRead('tail',API_BASE+route+'?symbol='+tailSymbol+'&interval='+tailInterval+'&limit=2',tailSymbol,tailInterval);if(!raw)return;}
     if(cur.s!==tailSymbol||iv!==tailInterval||!lastCandle||!Array.isArray(raw))return;
+    lastKRaw=Array.from(new Map((lastKRaw||[]).concat(raw).map(k=>[Number(k[0]),k])).values()).sort((a,b)=>Number(a[0])-Number(b[0]));lastKData=lastKRaw.map(k=>({time:Math.floor(k[0]/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4]}));
     raw.forEach(k=>{const c={time:Math.floor(k[0]/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4]};if(c.time>=lastCandle.time){candleSeries.update(c);lastCandle=c;if(volSeries)volSeries.update({time:c.time,value:+k[5],color:apxVol(c.close>=c.open)});}});
   }catch(e){}
 }
@@ -1364,16 +1388,9 @@ function updateLegend(){var el=$('maLegend');if(!el)return;var ov=curOverlay;var
   else txt='<span style="color:var(--mut)">بلا مؤشر سعري</span>';
   el.innerHTML=txt;}
 /* ===== (3) صف أداء السعر (اليوم/7/30/90/180/سنة) ===== */
-async function loadPerf(){var w=$('perfRow');if(!w)return;var sym=cur.s;
-  var periods=[['اليوم',1],['7ي',7],['30ي',30],['90ي',90],['180ي',180],['سنة',365]];
-  try{var raw;
-    if(window.APX&&APX.is(sym)){raw=APX.klines('1d',370);}
-    else{var r=await fetch(API_BASE+'/api/klines?symbol='+sym+'&interval=1d&limit=370',{headers:{'Accept':'application/json'}});if(!r.ok)throw 0;raw=await r.json();}
-    if(!Array.isArray(raw)||raw.length<2)throw 0;
-    if(cur.s!==sym)return;var n=raw.length;var lastC=+raw[n-1][4];
-    var cells=periods.map(function(pp){var days=pp[1];var idx=n-1-days;if(idx<0)idx=0;var base;if(days===1){base=+raw[n-1][1];}else{base=+raw[idx][4];}var pct=base>0?((lastC-base)/base*100):0;var cls=pct>=0?'up':'down';return '<div class="perf-cell"><span class="perf-lbl">'+pp[0]+'</span><span class="perf-val '+cls+'">'+(pct>=0?'+':'')+pct.toFixed(2)+'%</span></div>';}).join('');
-    w.innerHTML=cells;
-  }catch(e){w.innerHTML=periods.map(function(pp){return '<div class="perf-cell"><span class="perf-lbl">'+pp[0]+'</span><span class="perf-val">--</span></div>';}).join('');}}
+async function loadPerf(){const w=$('perfRow');if(!w)return;const periods=[['اليوم',1],['7ي',7],['30ي',30],['90ي',90],['180ي',180],['سنة',365]];
+ const raw=iv==='1d'?lastKRaw:null;
+ w.innerHTML=periods.map(([label,days])=>{let value='--',cls='';if(raw&&raw.length>days){const last=Number(raw.at(-1)[4]),base=Number(days===1?raw.at(-1)[1]:raw[raw.length-1-days][4]);if(base>0){const pct=(last/base-1)*100;value=(pct>=0?'+':'')+pct.toFixed(2)+'%';cls=pct>=0?'up':'down';}}return '<div class="perf-cell"><span class="perf-lbl">'+label+'</span><span class="perf-val '+cls+'">'+value+'</span></div>';}).join('');}
 /* ===== (4) تبويبات السوق (قائمة الطلب/المخطط/التداولات/الشبكة) ===== */
 function pickMkt(k){curMkt=k;var tabs=document.querySelectorAll('.mkt-tab');[].slice.call(tabs).forEach(function(e){e.classList.toggle('on',e.dataset.mk===k);});
   var map={book:'mkBook',depth:'mkDepth',trades:'mkTrades',grid:'mkGrid'};for(var key in map){var el=$(map[key]);if(el)el.style.display=(key===k)?'':'none';}
@@ -1529,3 +1546,8 @@ function renderApxEntryMarkers(){
 function apxDepthNotice(){return lastBook?.stale?'محاكاة متوقفة — سعر BTC الحي غير متاح':'دفتر محاكاة متحرك — الأسعار والكميات وهمية، وليست أوامر حقيقية';}
 function apxDepthBadge(){if(!(window.APX&&APX.is(cur.s)))return '';return '<div class="apx-sim-notice" role="note">'+apxDepthNotice()+'</div>';}
 document.addEventListener('click',function(event){const row=event.target.closest('[data-book-price]');if(!row)return;const price=Number(row.dataset.bookPrice);if(price>0&&Number.isFinite(price))fillPrice(price);});
+
+// Pause public feeds while hidden; account/order semantics are not changed.
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopFeed();else{startFeed();if(!lastKRaw?.length)loadKlines();}});
+window.addEventListener('pagehide',stopFeed);window.addEventListener('pageshow',()=>{if(!document.hidden)startFeed();});
+let chartWakeTimer;document.addEventListener('scroll',()=>{clearTimeout(chartWakeTimer);chartWakeTimer=setTimeout(()=>{if(chartVisible()&&!lastKRaw?.length)loadKlines();if(bookVisible())pollDepth();},180);},{passive:true,capture:true});

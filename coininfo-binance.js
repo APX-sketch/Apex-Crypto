@@ -23,11 +23,12 @@ export function normalizeBinanceCoin(row,ticker,symbol,at,stale=false){
     links,source:'Binance',metadataEndpoint:URL_INFO,updatedAt:at,stale,
     note:'بيانات Binance العامة؛ الحقول غير المتاحة لا يتم تقديرها.'};
 }
-export function createBinanceCoinInfo({fetchImpl=fetch,tickerFetch=binanceFetch,ttlMs=300000}={}){
-  let snapshot=null,pending=null;const tickers=new Map(),inflight=new Map();
+export function createBinanceCoinInfo({fetchImpl=fetch,tickerFetch=binanceFetch,ttlMs=3600000}={}){
+  let snapshot=null,pending=null,retryAt=0;const tickers=new Map(),inflight=new Map();
   async function metadata(){
     if(snapshot&&Date.now()-snapshot.at<ttlMs)return {...snapshot,stale:false};
     if(pending)return pending;
+    if(Date.now()<retryAt){if(snapshot&&Date.now()-snapshot.at<Math.max(ttlMs,3600000))return {...snapshot,stale:true};throw Error('metadata_retry_later');}
     pending=(async()=>{
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
       try{
@@ -38,8 +39,8 @@ export function createBinanceCoinInfo({fetchImpl=fetch,tickerFetch=binanceFetch,
         while(true){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>4000000){await reader.cancel();throw new Error('metadata too large');}chunks.push(Buffer.from(value));}
         const payload=JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if(payload.code!=='000000'||!Array.isArray(payload.data)||!payload.data.length)throw new Error('invalid metadata');
-        snapshot={rows:payload.data,at:Date.now()};return {...snapshot,stale:false};
-      }catch(e){if(snapshot&&Date.now()-snapshot.at<3600000)return {...snapshot,stale:true};throw e;}
+        retryAt=0;snapshot={rows:payload.data,at:Date.now()};return {...snapshot,stale:false};
+      }catch(e){retryAt=Date.now()+60000;if(snapshot&&Date.now()-snapshot.at<Math.max(ttlMs,3600000))return {...snapshot,stale:true};throw e;}
       finally{clearTimeout(timer);}
     })().finally(()=>pending=null);return pending;
   }
@@ -47,7 +48,7 @@ export function createBinanceCoinInfo({fetchImpl=fetch,tickerFetch=binanceFetch,
     const hit=tickers.get(symbol);if(hit&&Date.now()-hit.at<30000)return hit.data;
     if(inflight.has(symbol))return inflight.get(symbol);
     if(inflight.size>=16)return null;
-    const work=(async()=>{try{const data=await tickerFetch('/api/v3/ticker/24hr','symbol='+encodeURIComponent(symbol),{allowAlt:false});
+    const work=(async()=>{try{const data=await tickerFetch('/api/v3/ticker/24hr','symbol='+encodeURIComponent(symbol),{allowAlt:false,cacheMs:30000});
       if(tickers.size>=256)tickers.delete(tickers.keys().next().value);tickers.set(symbol,{at:Date.now(),data});return data;
     }catch(_){return null;}})().finally(()=>inflight.delete(symbol));inflight.set(symbol,work);return work;
   }
@@ -56,7 +57,7 @@ export function createBinanceCoinInfo({fetchImpl=fetch,tickerFetch=binanceFetch,
     // Only match an exact base/quote pair; no symbol-name guesses or wrapped-token substitutions.
     let row=exact;
     if(!row){
-      const exchange=await tickerFetch('/api/v3/exchangeInfo','symbol='+encodeURIComponent(symbol),{allowAlt:false});
+      const exchange=await tickerFetch('/api/v3/exchangeInfo','symbol='+encodeURIComponent(symbol),{allowAlt:false,cacheMs:21600000});
       const pair=exchange?.symbols?.find(x=>x.symbol===symbol);
       if(pair){const source=info.rows.find(x=>x.baseAsset===pair.baseAsset&&x.quoteAsset==='USDT')||info.rows.find(x=>x.baseAsset===pair.baseAsset);
         if(source)row={...source,symbol,baseAsset:pair.baseAsset,quoteAsset:pair.quoteAsset};}

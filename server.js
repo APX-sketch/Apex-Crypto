@@ -22,6 +22,7 @@ import { createHmac, createHash, createSign, randomBytes, randomInt, timingSafeE
 import zlib from 'node:zlib';
 
 import { PriceCache } from './lib/priceCache.js';
+import { createSqlTransferMeter } from './lib/sql-transfer-meter.js';
 import { compressUploadImage } from './lib/upload-image-policy.js';
 import { createBandwidthTools, cachePublicResponses } from './lib/bandwidth-control.js';
 import { PortfolioStore } from './lib/portfolio.js';
@@ -30,7 +31,7 @@ import { BinanceProxy } from './lib/binanceProxy.js';
 import { createHistoryLoader } from './market-history.js';
 import { createBinanceCoinInfo } from './coininfo-binance.js';
 import { installPasskeyRoutes } from './passkeys-server.js';
-import { getActiveSource } from './lib/binanceHosts.js';
+import { getActiveSource, getExternalCacheStats } from './lib/binanceHosts.js';
 import { Store, publicUser } from './lib/store.js';
 import { ApxStore } from './lib/apxStore.js';
 import { initMailer, sendMail, sendTransferAlert, sendOtp, sendEmailChangeOtp, isMailerConfigured, getMailLog, getMailStats } from './lib/mailer.js';
@@ -276,19 +277,27 @@ initMailer({
 // ---- APX platform coin central store (price / history / big-order alerts) ----
 // كاش شموع BTC لكل فاصل زمني (يستخدم لبذر شكل شارت APX مثل BTC تماماً)
 let _apxBtcKl = {};
+const _apxSeedAt=new Map();
 const apx = new ApxStore(join(__dirname, 'data', 'apex-apx.json'), {
   bigOrder: Number(process.env.APX_BIG_ORDER || 5000),
   btcKlines: (iv) => _apxBtcKl[iv] || null,
 });
 let _apxPersistTail=Promise.resolve();
-function persistApxSnapshot(){
+let _apxMarketSavedAt=0,_apxBackgroundPending=null;
+const APX_MARKET_SAVE_MS=300000;
+function persistApxSnapshot({background=false}={}){
+ // Background market ticks do not enqueue full JSON snapshots every second.
+ // Explicit durable callers keep their existing immediate write semantics.
+ if(background){if(_apxBackgroundPending)return _apxBackgroundPending;if(Date.now()-_apxMarketSavedAt<APX_MARKET_SAVE_MS)return Promise.resolve();}
  const task=_apxPersistTail.then(async()=>{
   if(PERSIST_RO||_restoreInProgress)throw Error('apx_storage_unavailable');
   const snapshot=JSON.stringify(apx.data),hash=_persistHash(snapshot);
   if(_lastSnapshotHash['apex-apx.json']===hash)return;
   await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-apx.json',snapshot,Date.now()]);
-  _lastSnapshotHash['apex-apx.json']=hash;
- });_apxPersistTail=task.catch(()=>{});return task;
+  _lastSnapshotHash['apex-apx.json']=hash;_apxMarketSavedAt=Date.now();
+ });_apxPersistTail=task.catch(()=>{});
+ if(background){_apxBackgroundPending=task;task.finally(()=>{if(_apxBackgroundPending===task)_apxBackgroundPending=null;}).catch(()=>{});}
+ return task;
 }
 import mysql from 'mysql2/promise';
 import * as ledger from './lib/ledger.js';
@@ -335,6 +344,8 @@ const pool = mysql.createPool({
   ssl: { rejectUnauthorized: true }
   
 });
+
+const sqlTransferMeter=createSqlTransferMeter(pool);
 
 // ============================================================
 // مزامنة الأرصدة إلى جدول wallets في MySQL
@@ -518,7 +529,7 @@ async function snapshotDataToDb(force) {
   if (PERSIST_RO) return;
   try {
     for (const f of PERSIST_FILES) {
-      if(f==='apex-apx.json'){await persistApxSnapshot();continue;}
+      if(f==='apex-apx.json'){await persistApxSnapshot({background:!force});continue;}
       const p = join(DATA_DIR, f);
       if (!existsSync(p)) continue;
       let content = '';
@@ -738,6 +749,8 @@ async function updateSafeguard() {
     await _ensureSafeguardTable();
     const [rows] = await pool.query('SELECT users, total_balance, v FROM kv_safeguard WHERE k = ?', [SAFEGUARD_KEY]);
     const cur = rows && rows.length ? rows[0] : null;
+    // Preserve every changed financial snapshot, skip identical full-payload re-upload.
+    if(cur&&String(cur.v)===content)return;
     // نحدّث فقط إذا كان الجديد أغنط أو مساوياً (عدد مستخدمين ثم إجمالي)
     if (!cur || users > Number(cur.users) || (users === Number(cur.users) && total >= (Number(cur.total_balance) || 0))) {
       await pool.query(
@@ -2379,7 +2392,7 @@ app.use((req, res, next) => {
 app.use(cachePublicResponses());
 app.get('/api/admin/bandwidth', requireAdmin, (req,res)=>{
   res.setHeader('Cache-Control','no-store');
-  res.json({ok:true,...bandwidthTools.snapshot(),market:markets.stats(),prices:prices.stats()});
+  res.json({ok:true,...bandwidthTools.snapshot(),market:markets.stats(),prices:prices.stats(),sqlTransfers:sqlTransferMeter.snapshot(),externalMarket:getExternalCacheStats()});
 });
 // ---- Public price endpoints (served from OUR cache) ----
 app.get('/api/prices', (req, res) => {
@@ -2442,7 +2455,7 @@ bproxy.get = (path, params={}, ttl=0) => {
   let minimum=0;
   if(path==='/api/v3/klines')minimum=Number(params.limit)<=2?5000:(params.endTime!=null?86400000:300000);
   else if(path==='/api/v3/depth')minimum=5000;
-  else if(path==='/api/v3/ticker/24hr'||path==='/api/v3/ticker/price')minimum=30000;
+  else if(path==='/api/v3/ticker/24hr'||path==='/api/v3/ticker/price')minimum=10000;
   else if(path==='/api/v3/exchangeInfo')minimum=6*3600000;
   return originalPublicProxyGet(path,params,Math.max(Number(ttl)||0,minimum));
 };
@@ -2507,7 +2520,7 @@ setInterval(_apxSampleBtc, 5000).unref();
 setInterval(async () => {
   try {
     const btc=prices.get('BTCUSDT');
-    if (_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {const btcPrice=Number(btc.price??btc.c);if(btcPrice>0){apx.tick({price:btcPrice});await persistApxSnapshot();}}
+    if (_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {const btcPrice=Number(btc.price??btc.c);if(btcPrice>0){apx.tick({price:btcPrice});await persistApxSnapshot({background:true});}}
   } catch (e) { console.error('[APX] market persistence failed:',e.message); }
 }, 1000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
@@ -2527,7 +2540,7 @@ async function _apxWarmBtcKl() {
   } finally { _apxWarmBusy = false; _apxWarmAt = Date.now(); }
 }
 // No eager external warm-up on process boot.
-setInterval(_apxWarmBtcKl, 60 * 60 * 1000).unref();
+// Automatic cross-interval BTC candle warm-up removed. Candles are fetched on chart demand only.
 const VALID_SYMBOL = /^[A-Z0-9]{4,20}$/;
 const VALID_INTERVAL = new Set([
   '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h',
@@ -2574,12 +2587,12 @@ app.get('/api/klines', async (req, res) => {
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
   const interval = String(req.query.interval || '1m');
   if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
-  let limit = Number(req.query.limit) || 1000;
-  limit = Math.min(MAX_DEEP, Math.max(1, Math.floor(limit)));
+  let limit = Number(req.query.limit) || 500;
+  limit = Math.min(500, Math.max(1, Math.floor(limit)));
   const endTime = req.query.endTime == null ? undefined : Number(req.query.endTime);
   if (endTime != null && (!Number.isSafeInteger(endTime) || endTime < 0)) return res.status(400).json({ error: 'bad_end_time' });
   try {
-    if (limit > 1000) { return res.json(await deepKlines(symbol, interval, limit, endTime)); }
+    res.setHeader("X-Candle-Page-Limit","500");
     const ttl = limit <= 2 ? 5000 : (endTime!=null ? 86400000 : 300000);
     const params={symbol,interval,limit};if(endTime!=null)params.endTime=endTime;
     res.json(await bproxy.get('/api/v3/klines', params, ttl));
@@ -6083,18 +6096,29 @@ app.get('/api/apx/history', (req, res) => {
 app.get('/api/apx/klines', async (req, res) => {
   const interval = String(req.query.interval || '15m');
   if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
-  const limit = Math.min(MAX_DEEP, Math.max(1, Math.floor(Number(req.query.limit) || 5000)));
-  try{const bars=apx.klines(interval,limit);
+  const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit) || 500)));
+  try{
+    // Preserve BTC-shaped APX seed, on demand for the opened interval only.
+    if(!_apxBtcKl[interval]||Date.now()-(_apxSeedAt.get(interval)||0)>=300000){
+      try{const seed=await bproxy.get('/api/v3/klines',{symbol:'BTCUSDT',interval,limit:500},300000);
+        if(Array.isArray(seed)&&seed.length)_apxBtcKl[interval]=seed;
+      }catch(_){}finally{_apxSeedAt.set(interval,Date.now());}
+    }
+    const bars=apx.klines(interval,limit);
     if(PERSIST_RO)return res.status(503).json({error:'apx_storage_unavailable'});
-    await persistApxSnapshot();res.setHeader('Cache-Control','no-store');res.json(bars);
+    // Reading candles must not trigger a full database snapshot write.
+    const end=req.query.endTime==null?null:Number(req.query.endTime);
+    if(end!=null&&(!Number.isSafeInteger(end)||end<0))return res.status(400).json({error:'bad_end_time'});
+    const page=end==null?bars:apx.klines(interval,Math.min(MAX_DEEP,20000)).filter(k=>Number(k[0])<=end).slice(-limit);
+    res.setHeader('Cache-Control','private, max-age=10');res.json(page);
   }catch(_){res.status(503).json({error:'apx_storage_unavailable'});} 
 });
 // A logged-in user reports an APX buy; the server decides if it is "big"
 // (>= APX_BIG_ORDER USDT) and, if so, records an admin notification. The email
 // is taken from the authenticated session, never trusted from the client body.
-app.post('/api/apx/notify', requireUser, (req, res) => {
+app.post('/api/apx/notify', requireUser, async (req, res) => {
   const b = req.body || {};
-  res.json(apx.notify({ side: b.side, qty: b.qty, price: b.price, value: b.value, email: req.user.email }));
+  try{const result=apx.notify({ side: b.side, qty: b.qty, price: b.price, value: b.value, email: req.user.email });await persistApxSnapshot();res.json(result);}catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });
 // APX execution is blocked by the emergency gate until server-side settlement exists.
 app.post('/api/apx/trade', requireUser, (req, res) => {
@@ -6126,23 +6150,23 @@ app.get('/api/admin/apx/holdings', requireAdmin, walletReportReady, (req, res) =
 });
 // إدارة يدوية لرصيد مستخدم من APX (ضبط لقيمة محددة أو إضافة/خصم)
 // body: { email, qty, mode: 'set' | 'add' }
-app.post('/api/admin/apx/holding', requireAdmin, (req, res) => {
+app.post('/api/admin/apx/holding', requireAdmin, async (req, res) => {
   const b = req.body || {};
   const email = String(b.email || '').trim().toLowerCase();
   if (!email) return res.status(400).json({ ok: false, error: 'bad_email' });
   const n = Number(b.qty);
   if (!isFinite(n)) return res.status(400).json({ ok: false, error: 'bad_qty' });
-  const qty = (b.mode === 'add') ? apx.addHold(email, n) : apx.setHold(email, n);
-  res.json({ ok: true, email, qty, usdt: +(qty * apx.config().price).toFixed(2) });
+  try{const qty = (b.mode === 'add') ? apx.addHold(email, n) : apx.setHold(email, n);await persistApxSnapshot();
+  res.json({ ok: true, email, qty, usdt: +(qty * apx.config().price).toFixed(2) });}catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });
-app.post('/api/admin/apx', requireAdmin, (req, res) => {
-  res.json({ ok: true, config: apx.update(req.body || {}) });
+app.post('/api/admin/apx', requireAdmin, async (req, res) => {
+  try{const config=apx.update(req.body || {});await persistApxSnapshot();res.json({ ok: true, config });}catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });
 app.get('/api/admin/apx/notifications', requireAdmin, (req, res) => {
   res.json(apx.notifications({ unreadOnly: req.query.unread === '1' }));
 });
-app.post('/api/admin/apx/notifications/read', requireAdmin, (req, res) => {
-  res.json(apx.markRead((req.body && req.body.ids) || null));
+app.post('/api/admin/apx/notifications/read', requireAdmin, async (req, res) => {
+  try{const result=apx.markRead((req.body && req.body.ids) || null);await persistApxSnapshot();res.json(result);}catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });
 
 // ============================================================
