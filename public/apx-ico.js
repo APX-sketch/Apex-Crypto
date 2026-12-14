@@ -1,10 +1,124 @@
-/* Image-only coin logos shared across platform pages. */
-(function(root){'use strict';
- const sources={"AAVE": ["https://coin-images.coingecko.com/coins/images/12645/large/aave-token-round.png?1720472354", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/aave.png"], "ADA": ["https://coin-images.coingecko.com/coins/images/975/large/cardano.png?1696502090", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/ada.png"], "ALGO": ["https://coin-images.coingecko.com/coins/images/4380/large/download.png?1696504978", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/algo.png"], "APT": ["https://coin-images.coingecko.com/coins/images/26455/large/Aptos-Network-Profile-Picture_%281%29.png?1788259511", "https://assets.coincap.io/assets/icons/apt@2x.png"], "ARB": ["https://coin-images.coingecko.com/coins/images/16547/large/arb.jpg?1721358242", "https://assets.coincap.io/assets/icons/arb@2x.png"], "ATOM": ["https://coin-images.coingecko.com/coins/images/1481/large/cosmos_hub.png?1696502525", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/atom.png"], "AVAX": ["https://coin-images.coingecko.com/coins/images/12559/large/Avalanche_Circle_RedWhite_Trans.png?1696512369", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/avax.png"], "AXS": ["https://coin-images.coingecko.com/coins/images/13029/large/axie_infinity_logo.png?1696512817", "https://assets.coincap.io/assets/icons/axs@2x.png"], "BCH": ["https://coin-images.coingecko.com/coins/images/780/large/bitcoin-cash-circle.png?1696501932", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/bch.png"], "BNB": ["https://coin-images.coingecko.com/coins/images/825/large/bnb-icon2_2x.png?1696501970", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/bnb.png"], "BTC": ["https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png?1696501400", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/btc.png"], "BUSD": ["https://assets.coincap.io/assets/icons/busd@2x.png"], "CHZ": ["https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/chz.png", "https://assets.coincap.io/assets/icons/chz@2x.png"], "CRV": ["https://coin-images.coingecko.com/coins/images/12124/large/Curve.png?1696511967", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/crv.png"], "DOGE": ["https://coin-images.coingecko.com/coins/images/5/large/dogecoin.png?1696501409", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/doge.png"], "DOT": ["https://coin-images.coingecko.com/coins/images/12171/large/polkadot.jpg?1766533446", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/dot.png"], "DYDX": ["https://assets.coincap.io/assets/icons/dydx@2x.png"], "EGLD": ["https://assets.coincap.io/assets/icons/egld@2x.png"], "ENS": ["https://coin-images.coingecko.com/coins/images/19785/large/ENS.jpg?1727872989", "https://assets.coincap.io/assets/icons/ens@2x.png"], "ETC": ["https://coin-images.coingecko.com/coins/images/453/large/ethereum-classic-logo.png?1696501717", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/etc.png"], "ETH": ["https://coin-images.coingecko.com/coins/images/279/large/ethereum.png?1696501628", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/eth.png"], "FDUSD": ["https://coin-images.coingecko.com/coins/images/31079/large/FDUSD_icon_black.png?1731097953", "https://assets.coincap.io/assets/icons/fdusd@2x.png"], "FIL": ["https://coin-images.coingecko.com/coins/images/12817/large/filecoin.png?1696512609", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/fil.png"], "FLOW": ["https://assets.coincap.io/assets/icons/flow@2x.png"], "FTM": ["https://assets.coincap.io/assets/icons/ftm@2x.png"], "GALA": ["https://assets.coincap.io/assets/icons/gala@2x.png"], "GRT": ["https://coin-images.coingecko.com/coins/images/13397/large/Graph_Token.png?1696513159", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/grt.png"], "IMX": ["https://assets.coincap.io/assets/icons/imx@2x.png"], "INJ": ["https://coin-images.coingecko.com/coins/images/12882/large/Other_200x200.png?1738782212", "https://assets.coincap.io/assets/icons/inj@2x.png"], "JUP": ["https://coin-images.coingecko.com/coins/images/34188/large/jup.png?1704266489", "https://assets.coincap.io/assets/icons/jup@2x.png"], "LDO": ["https://coin-images.coingecko.com/coins/images/13573/large/Lido_DAO.png?1696513326", "https://assets.coincap.io/assets/icons/ldo@2x.png"], "LINK": ["https://coin-images.coingecko.com/coins/images/877/large/Chainlink_Logo_500.png?1760023405", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/link.png"], "LTC": ["https://coin-images.coingecko.com/coins/images/2/large/litecoin.png?1696501400", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/ltc.png"], "MANA": ["https://coin-images.coingecko.com/coins/images/878/large/decentraland-mana.png?1696502010", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/mana.png"], "MATIC": ["https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/matic.png", "https://assets.coincap.io/assets/icons/matic@2x.png"], "NEAR": ["https://coin-images.coingecko.com/coins/images/10365/large/near.jpg?1696510367", "https://assets.coincap.io/assets/icons/near@2x.png"], "OP": ["https://coin-images.coingecko.com/coins/images/25244/large/Token.png?1774456081", "https://assets.coincap.io/assets/icons/op@2x.png"], "ORDI": ["https://coin-images.coingecko.com/coins/images/30162/small/ordi.png?1696529082"], "PEPE": ["https://coin-images.coingecko.com/coins/images/29850/large/pepe-token.jpeg?1696528776", "https://assets.coincap.io/assets/icons/pepe@2x.png"], "POL": ["https://coin-images.coingecko.com/coins/images/32440/large/pol.png?1759114181", "https://assets.coincap.io/assets/icons/pol@2x.png"], "PYTH": ["https://coin-images.coingecko.com/coins/images/31924/large/pyth.png?1701245725", "https://assets.coincap.io/assets/icons/pyth@2x.png"], "RENDER": ["https://coin-images.coingecko.com/coins/images/11636/large/rndr.png?1696511529", "https://assets.coincap.io/assets/icons/render@2x.png"], "RNDR": ["https://assets.coincap.io/assets/icons/rndr@2x.png"], "RUNE": ["https://coin-images.coingecko.com/coins/images/6595/large/THORChain_RUNE_Token.png?1782452363", "https://assets.coincap.io/assets/icons/rune@2x.png"], "SAND": ["https://coin-images.coingecko.com/coins/images/12129/large/sandbox_logo.jpg?1696511971", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/sand.png"], "SEI": ["https://coin-images.coingecko.com/coins/images/28205/large/SEI_2x.png?1794394439", "https://assets.coincap.io/assets/icons/sei@2x.png"], "SHIB": ["https://coin-images.coingecko.com/coins/images/11939/large/shiba.png?1696511800", "https://assets.coincap.io/assets/icons/shib@2x.png"], "SNX": ["https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/snx.png", "https://assets.coincap.io/assets/icons/snx@2x.png"], "SOL": ["https://coin-images.coingecko.com/coins/images/4128/large/solana.png?1718769756", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/sol.png"], "SUI": ["https://coin-images.coingecko.com/coins/images/26375/large/sui-ocean-square.png?1727791290", "https://assets.coincap.io/assets/icons/sui@2x.png"], "TIA": ["https://coin-images.coingecko.com/coins/images/31967/large/tia.jpg?1696530772", "https://assets.coincap.io/assets/icons/tia@2x.png"], "TRX": ["https://coin-images.coingecko.com/coins/images/1094/large/photo_2026-04-13_09-59-16.png?1776048311", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/trx.png"], "TUSD": ["https://coin-images.coingecko.com/coins/images/3449/large/tusd.png?1696504140", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/tusd.png"], "UNI": ["https://coin-images.coingecko.com/coins/images/12504/large/uniswap-logo.png?1720676669", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/uni.png"], "USDC": ["https://coin-images.coingecko.com/coins/images/6319/large/USDC.png?1769615602", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/usdc.png"], "USDT": ["https://coin-images.coingecko.com/coins/images/325/large/Tether.png?1696501661", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/usdt.png"], "WLD": ["https://coin-images.coingecko.com/coins/images/31069/large/worldcoin.jpeg?1696529903", "https://assets.coincap.io/assets/icons/wld@2x.png"], "XLM": ["https://coin-images.coingecko.com/coins/images/100/large/fmpFRHHQ_400x400.jpg?1735231350", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/xlm.png"], "XRP": ["https://coin-images.coingecko.com/coins/images/44/large/xrp-symbol-white-128.png?1696501442", "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/xrp.png"], "APX": ["icon.svg"]};
- const norm=b=>String(b||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,20);
- function html(b,size){const coin=norm(b),s=Math.min(128,Math.max(12,Number(size)||30)),urls=sources[coin]||['https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/'+coin.toLowerCase()+'.png','https://assets.coincap.io/assets/icons/'+coin.toLowerCase()+'@2x.png'];
- return '<span class="ax-wrap" style="display:inline-flex;align-items:center;justify-content:center;width:'+s+'px;height:'+s+'px;flex:0 0 auto;border-radius:50%;overflow:hidden"><img class="ax-img" data-coin="'+coin+'" data-source="0" src="'+urls[0]+'" alt="" aria-label="شعار '+coin+'" style="width:100%;height:100%;object-fit:contain" decoding="async"></span>';}
- function into(el,b,size){if(!el)return;const coin=norm(b);if(el.dataset.ico===coin&&el.querySelector('.ax-img'))return;el.innerHTML=html(coin,size);el.dataset.ico=coin;}
- document.addEventListener('error',e=>{const img=e.target;if(!img.classList?.contains('ax-img'))return;const coin=norm(img.dataset.coin),urls=sources[coin]||['https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@0.18.1/128/color/'+coin.toLowerCase()+'.png','https://assets.coincap.io/assets/icons/'+coin.toLowerCase()+'@2x.png'],next=Number(img.dataset.source||0)+1;if(next<urls.length){img.dataset.source=String(next);img.src=urls[next];}else{img.hidden=true;img.parentElement.setAttribute('aria-label','شعار '+coin+' غير متاح');}},true);
- root.APXICO={html,into,ready:into,fallback:(b,s)=>html(b,s)};
-})(window);
+/* =====================================================================
+ *  Apex Coin Icon  —  أيقونة عملة ثابتة لا تختفي أبداً
+ * ---------------------------------------------------------------------
+ *  لماذا كانت تختفي؟ حين تفشل صورة الإنترنت أو يُعاد بناء العنصر عند كل
+ *  تحديث سعر، يظهر فراغ لحظي (الإطار يبقى بدون صورة). الحل ثلاثي:
+ *   1) الأيقونة دائماً <span> داخل الصورة (لا فراغ مطلقاً): تدرّج لوني
+ *      ثابت مشتق من رمز العملة + أول حرف — يُرسم محلياً بلا أي طلب شبكة.
+ *   2) الصورة الحقيقية تُركَّب فوقها وتبقى مخفية حتى تُحمَّل فعلاً
+ *      (onload)، فما بقى فيه لحظة "فراغ" بين الحذف والإظهار.
+ *   3) الرمز الذي فشلت صورته مرتين يُحفظ محلياً (localStorage) فلا يُطلب
+ *      مرة أخرى أبداً — حتى بعد إعادة فتح الصفحة.
+ *  الاستخدام:  APXICO.html('BTC')         → نص HTML للأيقونة
+ *              APXICO.into(el, 'BTC')     → يضبط أيقونة عنصر موجود
+ *              APXICO.ready(el, 'BTC')    → يضمن أن العنصر يحتوي أيقونة
+ *  اختياري: <script src="apx-ico.js"></script> قبل سكربت الصفحة.
+ * ===================================================================== */
+(function (root) {
+  'use strict';
+  var LS_KEY = 'apex_ico_bad_v2';
+  var BAD = {};
+  try { BAD = JSON.parse(root.localStorage.getItem(LS_KEY) || '{}') || {}; } catch (e) { BAD = {}; }
+
+  var GOOD = {};
+  var MEM = {};                 // رمز -> نص HTML جاهز
+
+  var CDN = 'https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@1a63530be6e374711a8554f31b17e4cb92c25fa5/128/color/';
+  var ALT = 'https://assets.coincap.io/assets/icons/';
+
+  function norm(b) {
+    return String(b == null ? '' : b).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  }
+
+  /* لون ثابت لكل رمز — نفس الرمز يعطي نفس اللون دائماً */
+  function hue(b) {
+    var h = 0;
+    for (var i = 0; i < b.length; i++) { h = (h * 31 + b.charCodeAt(i)) >>> 0; }
+    return h % 360;
+  }
+
+  function fallback(b, size) {
+    var s = size || 30;
+    var h1 = hue(b), h2 = (h1 + 42) % 360;
+    var ch = b.slice(0, 1) || '?';
+    return '<span class="ax-ico" style="width:' + s + 'px;height:' + s + 'px;border-radius:50%;' +
+      'display:flex;align-items:center;justify-content:center;flex:0 0 auto;' +
+      'font-weight:900;font-size:' + Math.round(s * 0.44) + 'px;color:#fff;' +
+      'letter-spacing:.5px;user-select:none;' +
+      'background:linear-gradient(135deg,hsl(' + h1 + ',58%,42%),hsl(' + h2 + ',66%,30%));' +
+      'box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);">' + ch + '</span>';
+  }
+
+  /* نص HTML للأيقونة: دائرة الحرف مطموسة (opacity:0) والصورة فوقها.
+     عند نجاح التحميل تُظهر الصورة نفسها فيبقى الشكل مستقراً بلا وميض. */
+  function html(b, size) {
+    var sym = norm(b);
+    var s = size || 30;
+    if (MEM[sym + '|' + s]) return MEM[sym + '|' + s];
+    var out;
+    if(sym==='APX'){out='<span class="ax-ico apx-brand-icon" role="img" aria-label="APX" data-ico="APX" style="width:'+s+'px;height:'+s+'px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;background:#000;color:#fcd535;font:900 '+Math.round(s*.66)+'px/1 Arial,sans-serif">A</span>';MEM[sym+'|'+s]=out;return out;}
+    if (!sym || BAD[sym]) {
+      out = fallback(sym, s);
+    } else {
+      out =
+        '<span class="ax-wrap" style="position:relative;width:' + s + 'px;height:' + s + 'px;flex:0 0 auto;display:inline-block;vertical-align:middle">' +
+          '<span class="ax-bg" style="position:absolute;inset:0;border-radius:50%;overflow:hidden;opacity:1">' + fallback(sym, s) + '</span>' +
+          '<img class="ax-img" alt="' + sym + '" data-sym="' + sym + '" src="' + CDN + sym.toLowerCase() + '.png" ' +
+            'referrerpolicy="no-referrer" crossorigin="anonymous" ' +
+            'loading="eager" decoding="async" ' +
+            'style="position:absolute;inset:0;width:' + s + 'px;height:' + s + 'px;border-radius:50%;' +
+            'object-fit:cover;opacity:0;transition:opacity .18s linear" ' +
+            '>' +
+        '</span>';
+    }
+    MEM[sym + '|' + s] = out;
+    return out;
+  }
+
+  function _ok(img) {
+    var sym = img.getAttribute('data-sym') || '';
+    GOOD[sym] = 1;
+    img.style.opacity = '1';
+    var bg = img.previousElementSibling;
+    if (bg) bg.style.opacity = '0';
+    var wrap = img.parentNode;
+    if (wrap) { wrap.dataset.state = 'img'; }
+  }
+
+  function _err(img) {
+    var sym = img.getAttribute('data-sym') || '';
+    if (!img.dataset.alt) {
+      img.dataset.alt = '1';
+      img.src = ALT + String(sym).toLowerCase() + '@2x.png';
+      img.setAttribute('referrerpolicy', 'no-referrer');
+      return;
+    }
+    BAD[sym] = 1;
+    MEM = {};
+    try { root.localStorage.setItem(LS_KEY, JSON.stringify(BAD)); } catch (e) {}
+    var bg = img.previousElementSibling;
+    if (bg) bg.style.opacity = '1';
+    img.style.display = 'none';
+    var wrap = img.parentNode;
+    if (wrap) { wrap.dataset.state = 'fallback'; }
+  }
+
+  /* يضمن أن عنصراً موجوداً يعرض أيقونة الرمز (بلا إعادة بناء ما هو سليم) */
+  function into(el, b, size) {
+    if (!el) return;
+    var sym = norm(b);
+    if (el.dataset && el.dataset.ico === sym && el.querySelector('.ax-wrap,.ax-ico')) return;
+    el.innerHTML = html(sym, size);
+    if (el.dataset) el.dataset.ico = sym;
+  }
+
+  root.document.addEventListener('load',function(e){if(e.target.matches?.('.ax-img'))_ok(e.target);},true);
+  root.document.addEventListener('error',function(e){if(e.target.matches?.('.ax-img'))_err(e.target);},true);
+  root.APXICO = {
+    html: html, into: into, ready: into,
+    fallback: fallback,
+    isBad: function (b) { return !!BAD[norm(b)]; },
+    markBad: function (b) { BAD[norm(b)] = 1; MEM = {}; try { root.localStorage.setItem(LS_KEY, JSON.stringify(BAD)); } catch (e) {} },
+    _ok: _ok, _err: _err
+  };
+})(typeof window !== 'undefined' ? window : this);

@@ -28,3 +28,5 @@ html body :is(.pc,.mpc):is(.up,.dn,.down){
  background-image:none!important;border-color:transparent!important;text-shadow:none!important;
  font-variant-numeric:tabular-nums;
 }
+
+.apx-brand-icon{display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:none!important;background:#000!important;background-image:none!important;color:#fcd535!important;border-radius:50%!important;font-family:Arial,sans-serif!important;font-weight:900!important;font-size:20px!important;line-height:1!important;text-shadow:none!important;box-shadow:none!important}

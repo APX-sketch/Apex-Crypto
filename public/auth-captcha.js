@@ -1,0 +1,8 @@
+/* External script only. Turnstile must also pass server verification. */
+(function(){'use strict';let token='',widget=null,config=null,loadPromise;
+const action=/Landing\.html$|register\.html$/i.test(location.pathname)?'register':'login';
+function notice(text){const el=document.getElementById('captchaStatus');if(el)el.textContent=text;}
+function loadWidget(){if(window.turnstile)return Promise.resolve();if(!loadPromise)loadPromise=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';s.async=true;s.addEventListener('load',resolve,{once:true});s.addEventListener('error',reject,{once:true});document.head.append(s);});return loadPromise;}
+const ready=(async()=>{try{const r=await fetch('/api/auth/security-config',{cache:'no-store',credentials:'same-origin'});if(!r.ok)throw Error();config=await r.json();if(!config.captchaConfigured||!config.siteKey){notice('التحقق الأمني غير مفعّل على السيرفر. يلزم إعداد مفاتيح الكابتشا.');return;}await loadWidget();widget=turnstile.render('#authCaptcha',{sitekey:config.siteKey,action,theme:'auto',size:'flexible',callback:t=>{token=t;notice('اكتمل التحقق الأمني.');},'expired-callback':()=>{token='';notice('انتهى التحقق؛ أكمله مجدداً.');},'error-callback':()=>{token='';notice('تعذّر التحقق الأمني. أعد المحاولة.');}});notice('أكمل التحقق الأمني قبل المتابعة.');}catch(_){notice('تعذّر تحميل التحقق الأمني. تحقق من الاتصال وأعد تحميل الصفحة.');}})();
+window.AuthCaptcha=Object.freeze({ready,getToken:()=>token,getConfig:()=>config,reset:()=>{token='';if(widget!==null&&window.turnstile)turnstile.reset(widget);}});
+})();
