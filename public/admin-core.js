@@ -131,11 +131,14 @@ async function sendNotify(){
 
 async function api(path,opts){
   opts=opts||{};opts.headers=Object.assign({'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},opts.headers||{});
-  const r=await fetch(path,opts);
-  if(r.status===401){adminLogout();throw new Error('unauthorized');}
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(d.error||'error');
-  return d;
+  const controller=new AbortController(),external=opts.signal;
+  const relay=()=>controller.abort();if(external?.aborted)relay();else external?.addEventListener('abort',relay,{once:true});
+  const timeout=setTimeout(relay,25000);
+  try{const r=await fetch(path,{...opts,signal:controller.signal,cache:opts.cache||'no-store'});
+    if(r.status===401){adminLogout();throw new Error('unauthorized');}
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||'error');return d;
+  }finally{clearTimeout(timeout);external?.removeEventListener('abort',relay);}
 }
 /* ---- استعادة حساب ---- */
 var RC_EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -403,7 +406,7 @@ async function confirm2fa(){
     TOKEN=d.token;localStorage.setItem('apex_admin_token',TOKEN);startApp();
   }catch(e){btn.disabled=false;btn.textContent='تأكيد';lerr('خطأ في الاتصال');}
 }
-function adminLogout(){TOKEN='';localStorage.removeItem('apex_admin_token');if(POLL)clearInterval(POLL);$('app').style.display='none';$('loginWrap').style.display='flex';resetLoginUI();}
+function adminLogout(){ADMIN_LIVE.stop();TOKEN='';localStorage.removeItem('apex_admin_token');if(POLL)clearInterval(POLL);$('app').style.display='none';$('loginWrap').style.display='flex';resetLoginUI();}
 
 /* ============ تصدير PDF شامل (مستخدمون + أرصدة + عملات مشتراة + أوامر معلّقة + معاملات) ============ */
 async function exportFullPDF(){
@@ -501,10 +504,107 @@ $('apass').addEventListener('keydown',e=>{if(e.key==='Enter')adminLogin();});
 $('setupCode')&&$('setupCode').addEventListener('keydown',e=>{if(e.key==='Enter')confirmSetup();});
 $('verifyCode')&&$('verifyCode').addEventListener('keydown',e=>{if(e.key==='Enter')confirm2fa();});
 
+/* Automatic read-only updates: Bearer SSE, batched active-tab refresh and polling fallback. */
+const ADMIN_LIVE = (() => {
+  let running=false, connected=false, controller=null, retry=null, pulse=null, debounce=null;
+  let retryMs=2000, lastMessage=0, lastRun=0, busy=false, needAll=false, generation=0;
+  const dirty=new Set();
+  const pageGroups={overview:['accounts','money','alerts'], requests:['accounts'],users:['accounts','money'],
+    liquidity:['money','orders'],orders:['orders','money'],apx:['apx','orders'],commission:['commission','orders'],
+    'wallet-fees':['money'],finance:['money','orders'],moneyflow:['money','orders'],square:['square','accounts'],
+    reports:['accounts','money','orders'],logs:['logs','money','accounts'],backup:['backup'],security:['security'],
+    support:['support'],recover:['recover'],notifications:['notifications','accounts']};
+  function editing() {
+    const el=document.activeElement;
+    return !!(document.querySelector('.modal.on') || (el && el.matches('input,textarea,select,[contenteditable="true"]')));
+  }
+  function request(groups=['all']) {
+    if (!running) return; for(const g of groups) dirty.add(g);
+    if (!debounce) debounce=setTimeout(()=>{debounce=null;flush();},Math.max(450,3000-(Date.now()-lastRun)));
+  }
+  async function flush() {
+    if(!running||document.hidden||!TOKEN||busy||editing())return;
+    if(!dirty.size&&!needAll)return;
+    const groups=new Set(dirty);dirty.clear();if(needAll){groups.add('all');needAll=false;}
+    const all=groups.has('all'), pg=document.querySelector('.page.on')?.id?.replace(/^pg-/,'')||'overview';
+    const relevant=all||(pageGroups[pg]||[]).some(g=>groups.has(g));
+    const calls=[];const add=f=>{if(typeof f==='function')calls.push(Promise.resolve().then(f));};
+    busy=true;lastRun=Date.now();
+    if(all||['accounts','orders','support','security','alerts'].some(g=>groups.has(g)))add(refreshStats);
+    if(relevant)switch(pg){
+      case 'overview': add(refreshHealth);add(loadRecent);add(loadAdminAlerts);break;
+      case 'requests':add(loadRequests);break;
+      case 'users':add(loadUsers);break;
+      case 'liquidity':add(loadLiquidity);add(loadAudit);add(loadDaily);break;
+      case 'orders':add(loadOrders);add(loadAlerts);break;
+      case 'apx':add(axLoadNotif);add(axLoadHoldings);break;
+      case 'commission':add(loadCommission);break;
+      case 'wallet-fees':add(loadWalletFeeDashboard);break;
+      case 'finance':add(loadFinance);break;
+      case 'moneyflow':add(loadMoneyFlow);break;
+      case 'square':add(loadSquarePosts);add(loadVerifyUsers);break;
+      case 'reports':add(loadReports);break;
+      case 'logs':add(loadLogs);break;
+      case 'backup':add(loadBackups);break;
+      case 'security':add(loadSecurity);break;
+      case 'support':add(loadChats);if(CURCHAT)add(renderChat);break;
+      case 'recover':add(loadRecoveryAudit);break;
+      case 'notifications':add(()=>window.APEX_ADMIN_NOTIFICATIONS?.refresh?.());break;
+    }
+    try{await Promise.allSettled(calls);}finally{busy=false;if(dirty.size||needAll)request([]);}
+  }
+  function disconnect(){controller?.abort();controller=null;connected=false;}
+  async function connect() {
+    if(!running||document.hidden||controller||!TOKEN)return;
+    const token=TOKEN, gen=generation, own=new AbortController();controller=own;
+    try {
+      const res=await fetch('/api/admin/live',{headers:{Authorization:'Bearer '+token,Accept:'text/event-stream'},cache:'no-store',signal:own.signal});
+      if(res.status===401||res.status===403){if(running&&gen===generation&&TOKEN===token)adminLogout();return;}
+      if(!res.ok||!res.body)throw Error('live_unavailable');
+      if(!running||gen!==generation)return;
+      connected=true;retryMs=2000;lastMessage=Date.now();needAll=true;request();
+      const reader=res.body.getReader(), decoder=new TextDecoder();let buffer='';
+      while(running&&gen===generation){
+        const {value,done}=await reader.read();if(done)break;lastMessage=Date.now();
+        buffer+=decoder.decode(value,{stream:true}).replace(/\r/g,'');
+        if(buffer.length>65536)throw Error('invalid_live_frame');
+        let end;while((end=buffer.indexOf('\n\n'))>=0){
+          const frame=buffer.slice(0,end);buffer=buffer.slice(end+2);
+          const lines=frame.split('\n'),data=lines.filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n');
+          if(data){try{const d=JSON.parse(data);request(Array.isArray(d.groups)?d.groups:['all']);}catch(_) {request();}}
+        }
+      }
+    } catch(_) {} finally {
+      own.abort();if(controller===own){controller=null;connected=false;}
+      if(running&&gen===generation&&!document.hidden){clearTimeout(retry);retry=setTimeout(connect,retryMs+Math.floor(Math.random()*700));retryMs=Math.min(30000,retryMs*2);}
+    }
+  }
+  function stop(){running=false;generation++;disconnect();clearTimeout(retry);clearTimeout(debounce);clearInterval(pulse);retry=debounce=pulse=null;dirty.clear();needAll=false;}
+  function start(){stop();running=true;lastRun=0;retryMs=2000;needAll=true;request();connect();
+    let lastSafety=Date.now();pulse=setInterval(()=>{
+      if(!running||document.hidden)return;
+      if(connected&&Date.now()-lastMessage>65000){disconnect();connect();}
+      const period=connected?60000:15000;
+      if(Date.now()-lastSafety>=period){lastSafety=Date.now();request();}
+      if(dirty.size||needAll)request([]);
+    },3000);
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(!running)return;
+    if(document.hidden){clearTimeout(retry);retry=null;disconnect();}
+    else{needAll=true;request();connect();}
+  });
+  window.addEventListener('online',()=>{if(running){clearTimeout(retry);connect();request();}});
+  window.addEventListener('pagehide',stop);
+  window.addEventListener('pageshow',e=>{if(e.persisted&&TOKEN&&$('app')?.style.display==='block')start();});
+  window.addEventListener('storage',e=>{if(e.key==='apex_admin_token'&&e.newValue!==TOKEN)adminLogout();});
+  document.addEventListener('focusout',()=>{if(running&&(dirty.size||needAll))request([]);});
+  return {start,stop,request};
+})();
+
 function startApp(){
   $('loginWrap').style.display='none';$('app').style.display='block';
-  refreshAll();
-  POLL=setInterval(()=>{refreshStats();if($('pg-overview').classList.contains('on')){refreshHealth();loadAdminAlerts();}if($('pg-requests').classList.contains('on'))loadRequests();if($('pg-liquidity').classList.contains('on')){loadLiquidity();loadAudit();loadDaily();}if($('pg-orders').classList.contains('on')){loadOrders();loadAlerts();}if($('pg-commission').classList.contains('on'))loadCommission();if($('pg-security').classList.contains('on'))loadSecurity();if($('pg-support').classList.contains('on'))loadChats();if($('pg-finance').classList.contains('on'))loadFinance();if($('pg-moneyflow').classList.contains('on'))loadMoneyFlow();},6000);
+  if(POLL)clearInterval(POLL);POLL=null;ADMIN_LIVE.start();
 }
 function nav(pg){
   document.querySelectorAll('.navi').forEach(n=>n.classList.toggle('on',n.dataset.pg===pg));
@@ -528,6 +628,7 @@ function nav(pg){
   if(pg==='security')loadSecurity();
   if(pg==='support')loadChats();
   if(pg==='recover'){rcReset();loadRecoveryAudit();}
+  ADMIN_LIVE.request();
 }
 async function refreshAll(){await refreshStats();refreshHealth();loadRecent();loadAdminAlerts();}
 function toggleNav(){var s=$('sideNav'),sc=$('navScrim');if(!s)return;var open=!s.classList.contains('open');s.classList.toggle('open',open);if(sc)sc.classList.toggle('on',open);}
@@ -706,7 +807,7 @@ function fmtBytes(n){n=Number(n)||0;if(n<1024)return n+' B';if(n<1048576)return 
 function backupLabel(l){var m={'auto':'تلقائي','auto-boot':'تلقائي (إقلاع)','manual':'يدوي','pre-restore':'قبل استعادة'};return m[l]||esc(l||'—');}
 async function loadBackups(){
   try{var d=await api('/api/admin/backups');var items=d.items||[];
-    if(!items.length){$('backupTable').innerHTML='<div class="empty">لا توجد نسخ بعد — ستُنشأ تلقائياً، أو اضغط (نسخة احتياطية الآن)</div>';return;}
+    if(!items.length){$('backupTable').innerHTML='<div class="empty">لا توجد نسخ بعد — اضغط «نسخة احتياطية الآن» لإنشاء نسخة يدوية.</div>';return;}
     $('backupTable').innerHTML='<table><thead><tr><th>#</th><th>النوع</th><th>التاريخ</th><th>الحجم</th><th></th></tr></thead><tbody>'+
       items.map(function(b){return '<tr><td style="direction:ltr">'+b.id+'</td><td>'+backupLabel(b.label)+'</td><td style="color:var(--muted)">'+fmtTime(b.createdAt)+'</td><td style="direction:ltr;color:var(--muted)">'+fmtBytes(b.size)+'</td><td class="acts"><button class="btn ghost sm" data-admin-click="restoreBackup('+b.id+')">استعادة</button></td></tr>';}).join('')+'</tbody></table>';
   }catch(e){$('backupTable').innerHTML='<div class="empty">تعذّر تحميل النسخ</div>';}
@@ -716,7 +817,7 @@ async function createBackupNow(){
   try{await api('/api/admin/backups',{method:'POST',body:JSON.stringify({label:'manual'})});toast('✓ تم حفظ النسخة الاحتياطية');loadBackups();}catch(e){toast('تعذّر أخذ النسخة');}
 }
 async function restoreBackup(id){
-  if(!confirm('استعادة هذه النسخة ستستبدل كل البيانات الحالية (الأرصدة والعملات والأوامر) ويُعاد تشغيل الخادم. متابعة؟'))return;
+  if(!confirm('استعادة هذه النسخة ستستبدل كل البيانات الحالية ويُعاد تشغيل الخادم. لن تُنشأ نسخة أمان تلقائياً؛ خذ نسخة يدوية أولاً إذا أردت الاحتفاظ بالحالة الحالية. متابعة؟'))return;
   toast('جارٍ الاستعادة… سيُعاد التشغيل');
   try{await api('/api/admin/backups/'+id+'/restore',{method:'POST',body:JSON.stringify({})});}catch(e){}
   // الخادم يُعاد تشغيله بعد الاستجابة؛ ننتظر ثم نعيد التحميل
@@ -1041,7 +1142,7 @@ async function walletReportApi(path){const c=new AbortController(),timer=setTime
 function loadWalletFeeDashboard(){if(!walletFeeDashboard)walletFeeDashboard=WalletOperationView.create($('walletFeeDashboard'),{admin:true,api:walletReportApi});return walletFeeDashboard.refresh();}
 $('walletFeesNav').addEventListener('click',()=>nav('wallet-fees'));
 $('walletFeesNav').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();nav('wallet-fees');}});
-setInterval(()=>{if(TOKEN&&!document.hidden&&$('pg-wallet-fees').classList.contains('on'))loadWalletFeeDashboard();},30000);
+// Wallet-fee refresh is managed by ADMIN_LIVE (keeps current filters and page).
 
 /* ---- platform commission (trading-fee revenue) ---- */
 function comSrc(s){return ({spot:'سبوت',futures:'عقود',trade:'تداول',withdraw:'سحب'})[s]||esc(s||'تداول');}

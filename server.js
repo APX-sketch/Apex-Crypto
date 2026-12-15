@@ -1,3 +1,4 @@
+import {DirtyPersistence,fingerprint} from './lib/dirty-persistence.js';
 import {createAuthSecurity} from './auth-security.js';
 import {createWalletReadModel,isAdministrativeRecord,isAdministrativeNotice,userNotifications} from './lib/wallet-read-model.js';
 import { simulatedApxDepth } from './lib/apx-simulated-depth.js';
@@ -9,6 +10,7 @@ import {adminInbox, pruneExpiredAdminNotifications, deleteAdminNotification, ADM
 // Hardened with rate limiting, security headers (helmet) and CORS.
 
 import express from 'express';
+import { createAdminLive } from './lib/admin-live-server.js';
 import { installFutures } from './lib/futures-router.js';
 import { createTradingAiRouter } from './lib/trading-ai-router.js';
 import { installTradingCatalog } from './lib/trading-catalog-service.js';
@@ -18,7 +20,7 @@ import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, watch, statSync } from 'node:fs';
 import { createHmac, createHash, createSign, randomBytes, randomInt, timingSafeEqual, scryptSync } from 'node:crypto';
 import zlib from 'node:zlib';
 
@@ -160,11 +162,7 @@ const PERSIST_FILES = [
 const MARKET_VOLATILE_FILES = []; // لا نستثني أي ملف من الأمان
 const MARKET_THROTTLE_MS = 5 * 60 * 1000;
 const _marketLastSave = {};
-function _persistHash(s) {
-  let h = 2166136261 >>> 0; s = String(s);
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return (h >>> 0).toString(16) + ':' + s.length;
-}
+function _persistHash(s) {return fingerprint(s);}
 function _persistDbConfig() {
   return {
     host: process.env.DB_HOST, port: process.env.DB_PORT,
@@ -173,6 +171,7 @@ function _persistDbConfig() {
   };
 }
 const _lastSnapshotHash = {};
+const _snapshotBaseline=new Map();
 let _restoreInProgress = false;
 
 // ============================================================
@@ -226,7 +225,7 @@ async function restoreDataFromDb() {
     mkdirSync(DATA_DIR, { recursive: true });
     conn = await mysql.createConnection(_persistDbConfig());
     await conn.query('CREATE TABLE IF NOT EXISTS kv_store (k VARCHAR(190) PRIMARY KEY, v LONGTEXT, updated_at BIGINT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
-    const [rows] = await conn.query('SELECT k, v FROM kv_store');
+    const [rows] = await conn.query('SELECT k, v FROM kv_store WHERE k IN ('+PERSIST_FILES.map(()=>'?').join(',')+')',PERSIST_FILES);
     let restored = 0;
     for (const r of rows) {
       if (PERSIST_FILES.indexOf(r.k) < 0) continue;
@@ -248,6 +247,7 @@ async function restoreDataFromDb() {
           if (!curIsEmpty) console.warn('[persist] استُعيدت نسخة أغنى من القاعدة بدل الملف الفقير:', r.k);
         } catch (e) {}
       }
+      _snapshotBaseline.set(r.k,incoming);
       _lastSnapshotHash[r.k] = _persistHash(shouldRestore ? incoming : (cur || incoming));
     }
     console.log('[persist] استُعيد من قاعدة البيانات:', restored, 'ملف');
@@ -261,10 +261,11 @@ async function restoreDataFromDb() {
 await restoreDataFromDb();
 
 const store = new Store(join(__dirname, 'data', 'apex-data.json'));
+const adminLive = createAdminLive({ isAuthorized: req => store.isAdminToken(bearer(req)) });
 let futuresService = null;
 const _walletLedgerWrites=new Set();
 async function persistPlatformSnapshot(){
-  const save=async()=>{if(futuresService?.failed)throw Error('futures_reconciliation_required');const c=JSON.stringify(store.db);await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',c,Date.now()]);_lastSnapshotHash['apex-data.json']=_persistHash(c);};
+  const save=async()=>{if(futuresService?.failed)throw Error('futures_reconciliation_required');const c=JSON.stringify(store.db);const h=_persistHash(c);if(_lastSnapshotHash['apex-data.json']===h)return;await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',c,Date.now()]);_lastSnapshotHash['apex-data.json']=_persistHash(c);_snapshotBaseline.set('apex-data.json',c);};
   return futuresService?futuresService.snapshotWrite(save):save();
 }
 
@@ -285,7 +286,7 @@ const apx = new ApxStore(join(__dirname, 'data', 'apex-apx.json'), {
 });
 let _apxPersistTail=Promise.resolve();
 let _apxMarketSavedAt=0,_apxBackgroundPending=null;
-const APX_MARKET_SAVE_MS=300000;
+const APX_MARKET_SAVE_MS=Math.max(300000,Number(process.env.APX_MARKET_SAVE_MS)||900000);
 function persistApxSnapshot({background=false}={}){
  // Background market ticks do not enqueue full JSON snapshots every second.
  // Explicit durable callers keep their existing immediate write semantics.
@@ -295,7 +296,7 @@ function persistApxSnapshot({background=false}={}){
   const snapshot=JSON.stringify(apx.data),hash=_persistHash(snapshot);
   if(_lastSnapshotHash['apex-apx.json']===hash)return;
   await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-apx.json',snapshot,Date.now()]);
-  _lastSnapshotHash['apex-apx.json']=hash;_apxMarketSavedAt=Date.now();
+  _lastSnapshotHash['apex-apx.json']=hash;_snapshotBaseline.set('apex-apx.json',snapshot);_apxMarketSavedAt=Date.now();
  });_apxPersistTail=task.catch(()=>{});
  if(background){_apxBackgroundPending=task;task.finally(()=>{if(_apxBackgroundPending===task)_apxBackgroundPending=null;}).catch(()=>{});}
  return task;
@@ -368,7 +369,9 @@ const WALLET_CUR_RE = /^[A-Z0-9]{2,12}$/;
 const _lastWalletSync = {}; // تهدئة مزامنة القراءة: مرة كل 60ث لكل مستخدم
 let walletsUqState = 0; // 0 = لم يُفحص، 1 = موجود، 2 = تعذّر إضافته
 
-async function ensureWalletsUnique() {
+let _walletUniqueFlight=null;
+async function ensureWalletsUnique(){if(walletsUqState)return walletsUqState===1;if(!_walletUniqueFlight)_walletUniqueFlight=ensureWalletsUniqueOnce();return _walletUniqueFlight;}
+async function ensureWalletsUniqueOnce() {
   if (walletsUqState) return walletsUqState === 1;
   try {
     const [idx] = await pool.query(
@@ -407,18 +410,20 @@ async function ensureWalletsUnique() {
 //    تُنشئ صفاً جديداً → صفوف مكرّرة وتضخيم في التقارير.
 //  • نكتب القيمة الحالية لكل عملة (upsert)، ثم نصفّر أي عملة لم تبق
 //    موجودة حتى لا تبقى "عملات شبح" في الجدول.
+const _walletMirrorCache=new Map();
 async function walletsMirrorUser(uid, balances) {
   if (PERSIST_RO) return;
   const userId = Number(uid);
   if (!Number.isFinite(userId) || !userId) return;
   try {
-    await ensureWalletsUnique();
+    if(!await ensureWalletsUnique())throw Error('wallet_unique_required');
     const entries = Object.entries(balances || {})
       .map(function (kv) { return [String(kv[0]).toUpperCase().slice(0, 12), Number(kv[1]) || 0]; })
       .filter(function (e) { return WALLET_CUR_RE.test(e[0]) && Number.isFinite(e[1]); });
 
+    const old=_walletMirrorCache.get(String(uid));const next=new Map(entries.map(([c,a])=>[c,a>0?+a.toFixed(8):0]));
     for (const [cur, amt] of entries) {
-      const val = amt > 0 ? +amt.toFixed(8) : 0;
+      const val = amt > 0 ? +amt.toFixed(8) : 0;if(old&&old.get(cur)===val)continue;
       await pool.query(
         'INSERT INTO wallets (user_id, currency, balance, locked_balance, updated_at) VALUES (?, ?, ?, 0, NOW()) ' +
         'ON DUPLICATE KEY UPDATE balance = VALUES(balance), updated_at = NOW()',
@@ -426,13 +431,14 @@ async function walletsMirrorUser(uid, balances) {
       );
     }
     const keep = entries.map(function (e) { return e[0]; });
-    if (keep.length) {
+    const membershipChanged=!old||[...old.keys()].sort().join('|')!==keep.slice().sort().join('|');
+    if(membershipChanged){if (keep.length) {
       await pool.query(
         'UPDATE wallets SET balance = 0, updated_at = NOW() WHERE user_id = ? AND currency NOT IN (?)',
         [userId, keep]);
     } else {
       await pool.query('UPDATE wallets SET balance = 0, updated_at = NOW() WHERE user_id = ?', [userId]);
-    }
+    }}_walletMirrorCache.set(String(uid),next);
   } catch (err) {
     console.error('Error in walletsMirrorUser:', err && err.message);
   }
@@ -509,9 +515,7 @@ async function flushWalletMirrorUnlocked() {
             const pData = join(DATA_DIR, 'apex-data.json');
             const cData = readFileSync(pData, 'utf8');
             if (cData && cData.trim()) {
-              persistPlatformSnapshot().then(function () {
-                _lastSnapshotHash['apex-data.json'] = _persistHash(cData);
-              }).catch(function () {});
+              persistPlatformSnapshot().catch(function (e) {console.warn('[persist-financial]',e.message);});
             }
           }
         } catch (e) {}
@@ -524,12 +528,14 @@ async function flushWalletMirrorUnlocked() {
 // ---- حفظ لقطة دورية من ملفات data/ إلى قاعدة البيانات (دائم) ----
 // يرفع كل ملف تغيّر فقط (بمقارنة بصمة)؛ فالأرصدة والعملات والأوامر
 // تُحفظ خلال ثوانٍ من أي تغيير ثم تُستعاد بالكامل عند الإقلاع.
-async function snapshotDataToDb(force) {
+let _checkpointTail=Promise.resolve();
+function snapshotDataToDb(force,selected=PERSIST_FILES){const job=_checkpointTail.then(()=>snapshotDataToDbUnlocked(force,selected));_checkpointTail=job.catch(()=>{});return job;}
+async function snapshotDataToDbUnlocked(force, selected=PERSIST_FILES) {
   if (_restoreInProgress) return;
   // المثيل للقراءة فقط لا يكتب أي لقطة (منع split-brain)
   if (PERSIST_RO) return;
   try {
-    for (const f of PERSIST_FILES) {
+    for (const f of selected) {
       if(f==='apex-apx.json'){await persistApxSnapshot({background:!force});continue;}
       const p = join(DATA_DIR, f);
       if (!existsSync(p)) continue;
@@ -543,35 +549,35 @@ async function snapshotDataToDb(force) {
         if (since < MARKET_THROTTLE_MS) continue;
       }
       const h = _persistHash(content);
-      if (!force && _lastSnapshotHash[f] === h) continue;
+      if (_lastSnapshotHash[f] === h) continue;
       // حارس مانع للطمس: لا تستبدل صفّاً غنيّاً بمحتوى فارغ/أصغر بكثير
-      try {
-        const [er] = await pool.query('SELECT v FROM kv_store WHERE k = ?', [f]);
-        const existing = er && er.length ? er[0].v : null;
-        if (_snapshotWouldWipe(existing, content)) {
-          console.warn('[persist] رُفضت لقطة قد تطمس بيانات غنيّة:', f,
-            '(DB=' + (existing == null ? 0 : String(existing).length) + ' → جديد=' + content.length + ')');
-          continue;
-        }
-      } catch (e) { /* إن فشلت القراءة نتابع بحذر */ }
+      const existing=_snapshotBaseline.get(f);
+      if(_snapshotWouldWipe(existing,content)){console.warn('[persist] rejected destructive snapshot',f);continue;}
       if(f==='apex-data.json'){await persistPlatformSnapshot();continue;}
       await pool.query(
         'INSERT INTO kv_store (k, v, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE v=VALUES(v), updated_at=VALUES(updated_at)',
         [f, content, Date.now()]);
-      _lastSnapshotHash[f] = h;
+      _lastSnapshotHash[f] = h;_snapshotBaseline.set(f,content);
       if (f === 'apex-apx.json') _marketLastSave[f] = Date.now();
       // سطر مختصر: اسم الملف فقط (بدون بايتات) لتوفير مساحة السجلات على الخطة المجانية
       console.log('[persist] ~', f);
     }
-  } catch (e) { console.warn('[persist] تعذّر حفظ اللقطة:', e.message); }
+  } catch (e) { console.warn('[persist] تعذّر حفظ اللقطة:', e.message);throw e; }
 }
 // لقطة دورية كل 30 ثانية (الحفظ الفوري عند تغير الرصيد يغطي اللحظات الحرجة)
-setInterval(function () { snapshotDataToDb(false); }, 30000);
+const dirtyPersistence=new DirtyPersistence({flush:keys=>snapshotDataToDb(false,keys),delayMs:Math.max(1000,Number(process.env.PERSIST_DEBOUNCE_MS)||5000)});
+store.onSave=()=>{if(!PERSIST_RO)dirtyPersistence.mark('apex-data.json');adminLive.fileChanged('apex-data.json');};
+// Directory watcher observes atomic rename writes. A local metadata-only fallback catches missed events.
+mkdirSync(DATA_DIR,{recursive:true});
+let persistenceWatcher=null;try{persistenceWatcher=watch(DATA_DIR,(event,name)=>{if(name&&PERSIST_FILES.includes(String(name))){dirtyPersistence.mark(String(name));adminLive.fileChanged(name);}});persistenceWatcher.unref?.();}catch(e){console.warn('[persist-watch] using metadata fallback',e.code||'unavailable');}
+const _fileTimes=new Map();
+function findDirtyFiles(){for(const f of PERSIST_FILES){try{const stat=statSync(join(DATA_DIR,f)),stamp=stat.mtimeMs+':'+stat.size;if(_fileTimes.get(f)!==stamp){_fileTimes.set(f,stamp);dirtyPersistence.mark(f);}}catch(_){}}}
+findDirtyFiles();const persistenceScan=setInterval(findDirtyFiles,300000);persistenceScan.unref();
 // لقطة نهائية عند إيقاف الخادم (Render يرسل SIGTERM قبل إعادة النشر)
 // ننتظر الحفظ فعلياً قبل الخروج، مع مهلة قصيرة حتى لا يعلّق الإطفاء.
 let _persistFinalDone = false;
 async function _persistFinalSnapshot(sig) {
-  if (_persistFinalDone) return; _persistFinalDone = true;
+  if (_persistFinalDone) return; _persistFinalDone = true;dirtyPersistence.stop();persistenceWatcher?.close();clearInterval(persistenceScan);futuresService?.stop?.();
   if (!PERSIST_RO) {
     try {
       await Promise.race([
@@ -587,13 +593,11 @@ process.on('SIGTERM', function () { _persistFinalSnapshot('SIGTERM'); });
 process.on('SIGINT', function () { _persistFinalSnapshot('SIGINT'); });
 
 // ============================================================
-//  النسخ الاحتياطي التلقائي (AUTO-BACKUP)
-//  غير اللقطة الحيّة (kv_store): هذا يحفظ نسخاً تاريخية مُؤرّخة
-//  كاملة لكل البيانات في جدول kv_backups، تلقائياً كل 6 ساعات
-//  + نسخة يدوية من لوحة الإدارة، مع إمكانية الاستعادة إلى أي نقطة.
+//  النسخ الاحتياطي اليدوي فقط (MANUAL BACKUP)
+//  kv_backups يحتفظ بنسخ تاريخية تُنشأ بطلب الأدمن حصراً.
+//  الحفظ الحي kv_store وحماية الأرصدة تبقيان كما هما.
 // ============================================================
 const BACKUP_KEEP = 7;          // أقصى عدد نسخ محفوظة (توفير مساحة على الخطة المجانية)
-const BACKUP_EVERY_MS = 12 * 60 * 60 * 1000; // كل 12 ساعة
 let _backupTableReady = false;
 
 // ============================================================
@@ -607,6 +611,7 @@ let _backupTableReady = false;
 //  منها تلقائياً لو أقلعنا على حالة فارغة/أضعف بكثير.
 // ============================================================
 let _balCheckReady = false;
+let _previousBalanceCheck=null,_balanceCheckLoaded=false,_balanceCheckSignature=null;
 async function _ensureBalCheckTable() {
   if (_balCheckReady) return;
   await pool.query(
@@ -638,17 +643,16 @@ function balanceSummary() {
   return { users, currencies, total: +total.toFixed(6), zeroUsers, fingerprint };
 }
 // سجّل نقطة مراقبة. status يُحسب بمقارنة أحدث سجل سابق.
-async function recordBalanceCheck(reason) {
+let _balanceCheckTail=Promise.resolve();
+function recordBalanceCheck(reason){const job=_balanceCheckTail.then(()=>recordBalanceCheckUnlocked(reason));_balanceCheckTail=job.catch(()=>{});return job;}
+async function recordBalanceCheckUnlocked(reason) {
   if (PERSIST_RO) return null;
   try {
+    const s=balanceSummary(),signature=JSON.stringify(s);if(reason!=='boot'&&signature===_balanceCheckSignature)return s;
     await _ensureBalCheckTable();
-    const s = balanceSummary();
     // آخر سجل
-    let prev = null;
-    try {
-      const [pr] = await pool.query('SELECT users, total_balance, status FROM balance_checks ORDER BY id DESC LIMIT 1');
-      prev = pr && pr.length ? pr[0] : null;
-    } catch (e) {}
+    if(!_balanceCheckLoaded){const [pr]=await pool.query('SELECT users, total_balance, status FROM balance_checks ORDER BY id DESC LIMIT 1');_previousBalanceCheck=pr[0]||null;_balanceCheckLoaded=true;}
+    const prev=_previousBalanceCheck;
     let status = 'ok', note = '';
     if (prev && Number(prev.users) >= 2) {
       const prevU = Number(prev.users) || 0;
@@ -660,6 +664,7 @@ async function recordBalanceCheck(reason) {
       'INSERT INTO balance_checks (at, reason, users, currencies, total_balance, zero_users, fingerprint, status, note) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [Date.now(), String(reason || 'periodic').slice(0, 40), s.users, s.currencies, s.total, s.zeroUsers, s.fingerprint, status, note.slice(0, 190)]);
+    _previousBalanceCheck={users:s.users,total_balance:s.total,status};_balanceCheckSignature=signature;
     if (status === 'DROP') {
       console.error('[balance-check] تحذير: انخفاض في الأرصدة عند', reason, '→', note);
       try { pushAdminAlert({ kind: 'balance_drop', severity: 'critical', title: 'انخفاض في الأرصدة', body: note }); } catch (e) {}
@@ -683,19 +688,20 @@ async function _ensureBackupTable() {
   await pool.query('CREATE TABLE IF NOT EXISTS kv_backups (id BIGINT AUTO_INCREMENT PRIMARY KEY, created_at BIGINT, label VARCHAR(190), payload LONGTEXT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
   _backupTableReady = true;
 }
-async function createBackup(label) {
+let _backupTail=Promise.resolve();
+function createBackup(label){const job=_backupTail.then(()=>createBackupUnlocked(label));_backupTail=job.catch(()=>{});return job;}
+async function createBackupUnlocked(label) {
   if (PERSIST_RO) return null; // المثيل الاحتياطي لا ينشئ نسخاً
-  await _ensureBackupTable();
   const files = {};
   for (const f of PERSIST_FILES) {
     const p = join(DATA_DIR, f);
     if (!existsSync(p)) continue;
     try { const c = readFileSync(p, 'utf8'); if (c && c.trim() !== '') files[f] = c; } catch (e) {}
   }
-  const payload = JSON.stringify({ v: 1, at: Date.now(), files });
+  await _ensureBackupTable();const payload = JSON.stringify({ v: 1, at: Date.now(), files });
   const [r] = await pool.query(
     'INSERT INTO kv_backups (created_at, label, payload) VALUES (?, ?, ?)',
-    [Date.now(), String(label || 'auto').slice(0, 180), payload]);
+    [Date.now(), String(label || 'manual').slice(0, 180), payload]);
   // الإبقاء على آخر BACKUP_KEEP نسخة فقط
   try {
     const [rows] = await pool.query('SELECT id FROM kv_backups ORDER BY id DESC LIMIT ?, 1', [BACKUP_KEEP]);
@@ -704,9 +710,7 @@ async function createBackup(label) {
   console.log('[backup] أُنشئت نسخة احتياطية #' + (r && r.insertId) + ' (' + Object.keys(files).length + ' ملف)');
   return r && r.insertId;
 }
-// نسخة تلقائية دورية + واحدة بعد الإقلاع بدقيقة
-setTimeout(function () { createBackup('auto-boot').catch(function () {}); }, 60000);
-setInterval(function () { createBackup('auto').catch(function () {}); }, BACKUP_EVERY_MS);
+// Manual-only: no timed, boot or pre-restore backup creation.
 
 // ============================================================
 //  حماية أخيرة (SAFEGUARD): أحدث حالة سليمة + استعادة تلقائية
@@ -719,6 +723,7 @@ setInterval(function () { createBackup('auto').catch(function () {}); }, BACKUP_
 const SAFEGUARD_KEY = 'apex-data.json';
 const SAFEGUARD_MIN_USERS = 1; // أصغر عدد مستخدمين يمكن اعتباره "غنياً"
 let _safeguardReady = false;
+let _safeguardCurrent=null,_safeguardLoaded=false,_safeguardObservedHash=null;
 async function _ensureSafeguardTable() {
   if (_safeguardReady) return;
   await pool.query(
@@ -737,31 +742,36 @@ function _totalInJson(txt) {
   } catch (e) { return 0; }
 }
 // احفظ أحدث دفتر غنيّ (لا نستبدل غنيّاً بفقير أبداً)
-async function updateSafeguard() {
+let _safeguardTail=Promise.resolve();
+function updateSafeguard(){const job=_safeguardTail.then(()=>updateSafeguardUnlocked());_safeguardTail=job.catch(()=>{});return job;}
+async function updateSafeguardUnlocked() {
   if (PERSIST_RO) return;
   try {
     const p = join(DATA_DIR, SAFEGUARD_KEY);
     if (!existsSync(p)) return;
     const content = readFileSync(p, 'utf8');
     if (!content || content.trim() === '') return;
+    const hash=_persistHash(content);if(hash===_safeguardObservedHash)return;
     const users = _countUsersInJson(content);
     const total = _totalInJson(content);
     if (users < SAFEGUARD_MIN_USERS) return; // لا نحفظ دفتراً فارغاً فوق السليم
     await _ensureSafeguardTable();
-    const [rows] = await pool.query('SELECT users, total_balance, v FROM kv_safeguard WHERE k = ?', [SAFEGUARD_KEY]);
-    const cur = rows && rows.length ? rows[0] : null;
+    if(!_safeguardLoaded){const [rows]=await pool.query('SELECT users, total_balance, v FROM kv_safeguard WHERE k = ?',[SAFEGUARD_KEY]);_safeguardCurrent=rows[0]||null;_safeguardLoaded=true;}
+    const cur=_safeguardCurrent;
     // Preserve every changed financial snapshot, skip identical full-payload re-upload.
-    if(cur&&String(cur.v)===content)return;
+    if(cur&&String(cur.v)===content){_safeguardObservedHash=hash;return;}
     // نحدّث فقط إذا كان الجديد أغنط أو مساوياً (عدد مستخدمين ثم إجمالي)
     if (!cur || users > Number(cur.users) || (users === Number(cur.users) && total >= (Number(cur.total_balance) || 0))) {
       await pool.query(
         'INSERT INTO kv_safeguard (k, v, users, total_balance, updated_at) VALUES (?, ?, ?, ?, ?) ' +
         'ON DUPLICATE KEY UPDATE v=VALUES(v), users=VALUES(users), total_balance=VALUES(total_balance), updated_at=VALUES(updated_at)',
         [SAFEGUARD_KEY, content, users, total, Date.now()]);
+      _safeguardCurrent={v:content,users,total_balance:total};
     }
+    _safeguardObservedHash=hash;
   } catch (e) { /* صامت */ }
 }
-setInterval(function () { updateSafeguard().catch(function () {}); }, 60 * 1000);
+setInterval(function () { updateSafeguard().catch(function () {}); }, 15 * 60 * 1000).unref();
 // استعادة تلقائية عند الإقلاع إذا كنا على دفتر فارغ والحفظ غنيّ
 async function autoRecoverFromSafeguard() {
   if (PERSIST_RO) return;
@@ -1099,19 +1109,20 @@ function dbPublicUser(u) {
 // Idempotent schema bootstrap: add the columns / tables the app needs if they
 // are missing. Safe to run on every startup (checks information_schema first,
 // so it never errors on an already-migrated DB).
-async function ensureColumn(table, column, ddl) {
+const _columnChecks=new Map(),_tableColumns=new Map();
+function schemaColumns(table){if(!_tableColumns.has(table)){const job=pool.query('SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?',[table]).then(([rows])=>new Set(rows.map(r=>String(r.COLUMN_NAME??r.column_name).toLowerCase()))).catch(e=>{_tableColumns.delete(table);throw e;});_tableColumns.set(table,job);}return _tableColumns.get(table);}
+async function ensureColumn(table,column,ddl){const key=table+'.'+column;if(_columnChecks.has(key))return _columnChecks.get(key);const job=ensureColumnOnce(table,column,ddl);_columnChecks.set(key,job);return job;}
+async function ensureColumnOnce(table, column, ddl) {
   // Resilient on purpose: one bad column/definition must never abort the whole
   // schema bootstrap (which previously left register/login throwing 500).
   try {
-    const [rows] = await pool.query(
-      'SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
-      [table, column]);
-    if (rows[0] && Number(rows[0].n) === 0) {
+    const columns=await schemaColumns(table);
+    if (!columns.has(column.toLowerCase())) {
       await pool.query('ALTER TABLE `' + table + '` ADD COLUMN ' + ddl);
-      console.log('[schema] added ' + table + '.' + column);
+      columns.add(column.toLowerCase());console.log('[schema] added ' + table + '.' + column);
     }
   } catch (e) {
-    console.warn('[schema] ensureColumn ' + table + '.' + column + ' failed:', e.message);
+    _columnChecks.delete(table+'.'+column);console.warn('[schema] ensureColumn ' + table + '.' + column + ' failed:', e.message);
   }
 }
 async function ensureSchema() {
@@ -2378,6 +2389,8 @@ const strictLimiter = rateLimit({
   message: { error: 'too_many_requests', message: 'Rate limit exceeded.' },
 });
 app.use('/api/', apiLimiter);
+app.use(adminLive.observe);
+app.get('/api/admin/live', requireAdmin, adminLive.stream);
 const authSecurity=createAuthSecurity({pool});
 app.get('/api/auth/security-config',strictLimiter,(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(authSecurity.config());});
 
@@ -2396,7 +2409,7 @@ app.use((req, res, next) => {
 app.use(cachePublicResponses());
 app.get('/api/admin/bandwidth', requireAdmin, (req,res)=>{
   res.setHeader('Cache-Control','no-store');
-  res.json({ok:true,...bandwidthTools.snapshot(),market:markets.stats(),prices:prices.stats(),sqlTransfers:sqlTransferMeter.snapshot(),externalMarket:getExternalCacheStats()});
+  res.json({ok:true,...bandwidthTools.snapshot(),market:markets.stats(),prices:prices.stats(),sqlTransfers:sqlTransferMeter.snapshot(),futuresWorker:futuresService?.stats?.()||null,persistence:{...dirtyPersistence.stats,pendingKeys:dirtyPersistence.keys.size},externalMarket:getExternalCacheStats()});
 });
 // ---- Public price endpoints (served from OUR cache) ----
 app.get('/api/prices', (req, res) => {
@@ -2480,7 +2493,8 @@ futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,mar
  waitLegacy:async()=>{await _walletBootReady;while(_walletLedgerWrites.size)await Promise.allSettled([..._walletLedgerWrites]);},
  spotAvailable:id=>availableBalance(id,'USDT'),
  onCache:(id,snapshot)=>{futuresWallets[id]={USDT:snapshot.walletBalance};},
- onInvalidate:()=>{try{walletSummaryCache.clear();}catch(_){}},
+ onSnapshotPersisted:content=>{_lastSnapshotHash['apex-data.json']=_persistHash(content);_snapshotBaseline.set('apex-data.json',content);},
+ onInvalidate:()=>{try{walletSummaryCache.clear();}catch(_){}adminLive.publish(['orders','money']);},
 });
 // Every platform spot mutator fails closed while an atomic spot/futures commit is active.
 for(const method of ['applyDeltas','debitBalance','setBalances','addDeposit']){
@@ -2524,7 +2538,7 @@ setInterval(_apxSampleBtc, 5000).unref();
 setInterval(async () => {
   try {
     const btc=prices.get('BTCUSDT');
-    if (_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {const btcPrice=Number(btc.price??btc.c);if(btcPrice>0){apx.tick({price:btcPrice});await persistApxSnapshot({background:true});}}
+    if ((visitorFeedsActive()||futuresService?.hasActive())&&_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {const btcPrice=Number(btc.price??btc.c);if(btcPrice>0){apx.tick({price:btcPrice});await persistApxSnapshot({background:true});}}
   } catch (e) { console.error('[APX] market persistence failed:',e.message); }
 }, 1000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
@@ -4423,7 +4437,7 @@ class WalletFinancialService{
   }finally{conn?.release();}
  });}
  mirror(data){for(const saved of data.users){const u=this.store.findUserById(String(saved.id));if(u){u.balances=saved.balances;u.transactions=saved.transactions;}}
-  _lastSnapshotHash['apex-data.json']=_persistHash(JSON.stringify(data));try{this.store._save();}catch(_){}this.onCommit();
+  _lastSnapshotHash['apex-data.json']=_persistHash(JSON.stringify(data));_snapshotBaseline.set('apex-data.json',JSON.stringify(data));try{this.store._save();}catch(_){}this.onCommit();
  }
  async writeLedger(conn,id,currency,units,kind,ref,note,at){const value=units<0n?'-'+walletDecimal(-units):walletDecimal(units);await conn.query('INSERT INTO wx_ledger (user_id,currency,amount,kind,ref,note,created_at) VALUES (?,?,?,?,?,?,?)',[id,currency,value,kind,ref,note,at]);}
 }
@@ -4700,10 +4714,7 @@ async function cleanupAdminNotifications(){
     const cleanup=async()=>{
       if(futuresService?.failed)throw Error('futures_reconciliation_required');
       const removed=pruneExpiredAdminNotifications(store);
-      if(removed){store._save();const snapshot=JSON.stringify(store.db);
-        await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',snapshot,Date.now()]);
-        _lastSnapshotHash['apex-data.json']=_persistHash(snapshot);
-      }
+      if(removed){store._save();dirtyPersistence.mark('apex-data.json');}
     };
     if(futuresService)await futuresService.snapshotWrite(cleanup);else await cleanup();
   }catch(e){console.warn('[admin-notification-retention]',e.message);}
@@ -5179,9 +5190,7 @@ async function notificationWrite(change){
   if(futuresService?.ready)await futuresService.ready;
   const work=async()=>{
     if(futuresService?.failed)throw Error('futures_reconciliation_required');
-    const result=change();store._save();const snapshot=JSON.stringify(store.db);
-    await pool.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',snapshot,Date.now()]);
-    _lastSnapshotHash['apex-data.json']=_persistHash(snapshot);return result;
+    const result=change();store._save();dirtyPersistence.mark('apex-data.json');return result;
   };
   return futuresService?futuresService.snapshotWrite(work):work();
 }
@@ -5722,7 +5731,9 @@ app.get('/api/admin/balance-doctor', requireAdmin, async (req, res) => {
 // ويُنبّه على أي حالة «خلق مال»: زيادة بلا سجل يقابلها، أو رصيد دفتر سالب،
 // أو فروق كبيرة بين المصادر. النتيجة تُحفظ بآخر سجل وتُعرض في balance-doctor.
 const BAL_AUDIT_STATE = { at: 0, findings: [], ok: true };
-async function runBalanceIntegrityAudit() {
+// Hourly integrity audit intentionally retained: detects out-of-process corruption.
+async function runBalanceIntegrityAudit(force=false) {
+
   const out = { at: Date.now(), findings: [], ok: true };
   try {
     const list = (store && store.db && Array.isArray(store.db.users)) ? store.db.users : [];
@@ -6241,11 +6252,7 @@ app.post('/api/admin/backups/:id/restore', requireAdmin, async (req, res) => {
         meta: { backupId: String(req.params.id), fileCount: Object.keys(files).length },
       });
     } catch (e) {}
-    // خذ نسخة أمان من الحالة الراهنة قبل الاستعادة (حتى يمكن التراجع)
-    try {
-      const preId = await createBackup('pre-restore');
-      try { logSecurity(req, { kind: 'backup_created', severity: 'info', detail: 'نسخة أمان تلقائية قبل الاستعادة #' + preId, meta: { id: preId, label: 'pre-restore', beforeRestoreOf: String(req.params.id) } }); } catch (e) {}
-    } catch (e) {}
+    // Manual-only: the admin must explicitly create a backup before restoring if needed.
     _restoreInProgress = true;
     // اكتب محتوى النسخة إلى القرص + kv_store (حتى يُستعاد بعد إعادة التشغيل)
     mkdirSync(DATA_DIR, { recursive: true });

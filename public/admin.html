@@ -473,13 +473,13 @@ tr:last-child td{border-bottom:0}
 </div>
 <!-- BACKUP (auto-backup + point-in-time restore) -->
 <div class="page" id="pg-backup">
-<h2 class="tt">النسخ الاحتياطي التلقائي</h2>
-<div class="psub">تُحفظ كل البيانات (الأرصدة + العملات المشتراة + الأوامر المعلّقة) تلقائياً في قاعدة البيانات كل  6 ساعات. يمكنك أخذ نسخة يدوية الآن، أو الاستعادة إلى أي نسخة سابقة.</div>
+<h2 class="tt">النسخ الاحتياطي اليدوي</h2>
+<div class="psub">النسخ التاريخية تُنشأ فقط عند ضغط «نسخة احتياطية الآن». لا توجد نسخ دورية أو عند الإقلاع أو قبل الاستعادة. الحفظ الحي للأرصدة والأوامر في قاعدة البيانات يبقى مفعّلاً لحماية بيانات المنصة.</div>
 <div class="card" style="max-width:900px">
 <div class="card-h"><b>النسخ المحفوظة</b><div class="sp"></div><button class="btn green sm" data-admin-event="a503">➕ نسخة احتياطية الآن</button><button class="btn ghost sm" data-admin-event="a504">تحديث ↻</button></div>
 <div id="backupTable"></div>
 </div>
-<div class="psub" style="max-width:900px;margin-top:12px">ملاحظة: عند الاستعادة يُعاد تشغيل الخادم لثوانٍ قليلة لتحميل البيانات المستعادة، وتُأخذ نسخة أمان تلقائياً من الحالة الحالية قبل الاستعادة.</div>
+<div class="psub" style="max-width:900px;margin-top:12px">ملاحظة: عند الاستعادة يُعاد تشغيل الخادم لتحميل البيانات المستعادة. لن تُؤخذ نسخة أمان تلقائياً؛ أنشئ نسخة يدوية أولاً إن أردت الاحتفاظ بالحالة الحالية.</div>
 <div class="card" style="max-width:900px;margin-top:16px">
 <div class="card-h"><b>📊 التقرير الإحصائي الأسبوعي</b><div class="sp"></div><button class="btn ghost sm" data-admin-event="a511">معاينة الأرقام</button><button class="btn green sm" data-admin-event="a512">إرسال الآن ✉️</button></div>
 <div class="psub" style="margin:4px 0 10px">يُرسل تلقائياً كل أسبوع إلى بريد الأدمن (اضبط متغيّر البيئة <b style="direction:ltr;display:inline-block">ADMIN_EMAIL</b> على Render). يمكنك الإرسال الآن أو معاينة الأرقام قبل الإرسال.</div>
@@ -711,7 +711,7 @@ tr:last-child td{border-bottom:0}
 </div>
 </div>
 <!--JS-->
-<script src="admin-core.js?v=console-2"></script>
+<script src="admin-core.js?v=live-manual-20261216-1"></script>
 
 </div><script src="admin-notifications.js?v=console-2"></script><script src="admin-events.js?v=console-2"></script><script src="admin-actions.js?v=console-2"></script></body>
 </html>
