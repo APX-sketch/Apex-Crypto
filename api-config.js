@@ -17,8 +17,8 @@
   // السبب: وجود خادمين على نفس قاعدة البيانات كان يُسبّب split-brain؛
   // فحص الصحة هنا كان يُوقِظ الخادم الآخر النائم فيطمس البيانات.
   // بتوجيه الاثنين إلى apex-crypto-1 لن تُوقِظ الصفحة الخادم الآخر أبداً.
-  var PRIMARY = 'https://apex-crypto-5wqj.onrender.com';     // الخادم الوحيد (الكاتب)
-  var BACKUP  = 'https://apex-crypto-5wqj.onrender.com';     // نفسه (لا خادم ثانٍ)
+  var PRIMARY = 'https://apex-crypto-ajs6.onrender.com';     // الخادم الوحيد (الكاتب)
+  var BACKUP  = 'https://apex-crypto-ajs6.onrender.com';     // نفسه (لا خادم ثانٍ)
   var LOCAL_DEV = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && ['http:', 'https:'].includes(location.protocol);
   var HERE    = location.origin;                          // الخادم الذي قدّم الصفحة
   var KNOWN   = [PRIMARY, BACKUP, HERE];
