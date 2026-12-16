@@ -1,0 +1,106 @@
+/* ============================================================
+   Apex — ثبات زر التسجيل عند التكبير / الشاشات القصيرة
+   ملف مستقل: لا يعدّل أي تصميم آخر، ويعمل فقط بعد وسم النموذج
+   بالصنف apex-reg-form عبر register-submit-fix.js
+   ============================================================ */
+
+/* النموذج نفسه يصبح منطقة تمرير داخلية فيبقى الزر في متناوله */
+.apex-reg-form{
+  max-height: min(780px, calc(100vh - 96px));
+  max-height: min(780px, calc(100dvh - 96px));
+  overflow-y: auto !important;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 110px;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* لا يقفز المتصفح إلى حقل فوقه الزر عند الكتابة */
+.apex-reg-form input,
+.apex-reg-form select,
+.apex-reg-form textarea{scroll-margin-bottom: 120px}
+
+/* شريط الزر: يلتصق بأسفل منطقة التمرير ويبقى ظاهراً دائماً */
+.apex-reg-dock{
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, var(--apex-reg-bg, #141920) 62%, transparent);
+}
+
+/* ظل خفيف يفصل الزر عن الحقول التي تمرّ خلفه */
+.apex-reg-dock::before{
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -16px;
+  height: 16px;
+  background: linear-gradient(to top, var(--apex-reg-bg, #141920), transparent);
+  pointer-events: none;
+}
+
+.apex-reg-dock > button,
+.apex-reg-dock > input[type="submit"],
+.apex-reg-dock > a{
+  width: 100%;
+  min-height: 46px;
+  flex: 0 0 auto;
+  margin: 0 !important;
+}
+
+.apex-reg-dock > button:focus-visible,
+.apex-reg-dock > input[type="submit"]:focus-visible,
+.apex-reg-dock > a:focus-visible{
+  outline: 3px solid #4b8bf4;
+  outline-offset: 2px;
+}
+
+/* عند التكبير أو الشاشة القصيرة: البطاقة كلها تبقى داخل الشاشة */
+html.apex-reg-tight .apex-reg-host{
+  display: block !important;
+  min-height: 0 !important;
+  height: auto !important;
+  padding: 6px !important;
+  box-sizing: border-box;
+  align-items: initial !important;
+  justify-content: initial !important;
+}
+
+html.apex-reg-tight .apex-reg-host > .apex-reg-card{margin: 0 auto}
+
+html.apex-reg-tight .apex-reg-card{
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 12px);
+  max-height: calc(100dvh - 12px);
+  overflow: hidden;
+  padding-top: 12px !important;
+  padding-bottom: 0 !important;
+}
+
+html.apex-reg-tight .apex-reg-card > .apex-reg-form{
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+
+html.apex-reg-tight .apex-reg-dock{
+  padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-height: 640px){
+  .apex-reg-dock{padding: 9px 0 calc(9px + env(safe-area-inset-bottom, 0px))}
+  .apex-reg-dock > button,
+  .apex-reg-dock > input[type="submit"],
+  .apex-reg-dock > a{min-height: 44px}
+}
+
+/* احترام تفضيل تقليل الحركة */
+@media (prefers-reduced-motion: reduce){
+  .apex-reg-form{scroll-behavior: auto}
+}
