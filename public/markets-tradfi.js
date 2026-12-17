@@ -1,0 +1,790 @@
+/* ============================================================================
+   Apex — التمويل التقليدي (أسهم أمريكية + هونغ كونغ)
+   صفحة كاملة تُفتح داخل markets.html نفسها عند اختيار تبويب «التمويل التقليدي».
+
+   · تُبنى مرة واحدة عند أول فتح، وتُخفى (لا تُحذف) عند الرجوع — فتح فوري بعدها.
+   · القائمة مُصفّحة: ٦٠ سهماً لكل طلب، والأسعار تُطلب للأسماء الظاهرة فقط.
+   · الشموع تُجلب عند فتح السهم وحده: ٥٠٠ شمعة، والأقدم تُحمّل عند السحب.
+   · لا صندوق محفظة ولا أي كتابة: قراءة أسعار وقوائم فقط.
+   · تحتفظ بنفس الواجهة القديمة (mount / unmount / open / isMounted) حتى تعمل
+     markets-page.js كما هي بلا أي تعديل.
+   ============================================================================ */
+(function () {
+  'use strict';
+
+  var VERSION = 'tfx-3';
+  if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
+
+  var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 12000, QUOTE_MAX = 50;
+  var TOKEN_KEYS = ['apex_token', 'token', 'auth_token', 'apex_user_token'];
+  var INTERVALS = [['1m', '1د'], ['5m', '5د'], ['15m', '15د'], ['1h', '1س'], ['4h', '4س'], ['1d', 'يوم']];
+
+  /* أسماء احتياطية لأسهم أمريكية معروفة (تُستخدم فقط في وضع العرض العام). */
+  var NAMES = {
+    AAPL: 'Apple Inc.', MSFT: 'Microsoft Corp.', NVDA: 'NVIDIA Corp.', TSLA: 'Tesla Inc.',
+    AMZN: 'Amazon.com', GOOGL: 'Alphabet Inc.', META: 'Meta Platforms', NFLX: 'Netflix',
+    AMD: 'Advanced Micro Devices', INTC: 'Intel Corp.', JPM: 'JPMorgan Chase', V: 'Visa Inc.',
+    MA: 'Mastercard', WMT: 'Walmart', DIS: 'Walt Disney', BA: 'Boeing Co.', KO: 'Coca-Cola',
+    PEP: 'PepsiCo', XOM: 'Exxon Mobil', CVX: 'Chevron', COIN: 'Coinbase Global', PLTR: 'Palantir',
+    UBER: 'Uber Technologies', SHOP: 'Shopify', ARM: 'Arm Holdings', AVGO: 'Broadcom',
+    ORCL: 'Oracle Corp.', CRM: 'Salesforce', MSTR: 'Strategy (MicroStrategy)', HOOD: 'Robinhood',
+    COST: 'Costco', NKE: 'Nike', PYPL: 'PayPal', T: 'AT&T', F: 'Ford Motor', GM: 'General Motors',
+    BAC: 'Bank of America', PFE: 'Pfizer', MRK: 'Merck & Co.', LLY: 'Eli Lilly', UNH: 'UnitedHealth',
+    TSM: 'TSMC', BABA: 'Alibaba', NIO: 'NIO Inc.', RIVN: 'Rivian', LCID: 'Lucid Group',
+    SOFI: 'SoFi Technologies', MARA: 'MARA Holdings', RIOT: 'Riot Platforms', SPY: 'SPDR S&P 500 ETF',
+    QQQ: 'Invesco QQQ Trust', IWM: 'iShares Russell 2000', DIA: 'SPDR Dow Jones ETF'
+  };
+
+  var state = {
+    market: 'us', query: '', offset: 0, items: [], counts: { all: 0, us: 0, hk: 0 },
+    done: false, loading: false, booted: false, guest: false, error: '',
+    quotes: {}, prev: {}, visible: {}, sig: '',
+    sym: '', code: '', name: '', mkt: 'us', interval: '1h', bars: [], more: true, loadingBars: false,
+    ind: { ma: true, vol: true }, view: { start: 0, end: 0 }, drag: null
+  };
+
+  var root, listEl, countEl, liveEl, segEl, srchEl, srchInput, sheetEl, canvas, ctx, cvBox, hintEl, ldEl;
+  var statsEl, shCode, shName, shPx, shChg, shAv;
+  var mounted = false, pushed = false, lastCat = '', timer = null, io = null, bodyOverflow = '';
+
+  /* ------------------------------ أدوات ------------------------------ */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function token() {
+    for (var i = 0; i < TOKEN_KEYS.length; i++) {
+      try { var v = localStorage.getItem(TOKEN_KEYS[i]); if (v) return v; } catch (e) { }
+    }
+    return '';
+  }
+  function px(v) {
+    var n = Number(v);
+    if (!isFinite(n) || n <= 0) return '—';
+    var d = n >= 1000 ? 2 : n >= 1 ? 2 : 4;
+    return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  function pct(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return '—';
+    return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+  }
+  function compact(v) {
+    var n = Number(v) || 0;
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return n.toFixed(0);
+  }
+  function dirOf(v) { return v > 0 ? 'up' : v < 0 ? 'dn' : 'eq'; }
+  function monogram(code) {
+    var c = String(code || '?').replace(/[^A-Z0-9]/g, '');
+    return c.slice(0, 2) || '?';
+  }
+  function api(path) {
+    var headers = { Accept: 'application/json' }, t = token();
+    if (t) headers.Authorization = 'Bearer ' + t;
+    return fetch(path, { headers: headers, credentials: 'same-origin', cache: 'no-store' }).then(function (res) {
+      if (res.status === 401) { var e1 = new Error('unauthorized'); e1.code = 401; state.guest = true; throw e1; }
+      return res.json().catch(function () { return {}; }).then(function (body) {
+        if (!res.ok || body.ok === false) {
+          var e2 = new Error(body.error || ('http_' + res.status)); e2.code = res.status; throw e2;
+        }
+        return body;
+      });
+    });
+  }
+
+  /* ------------------------------ البناء ------------------------------ */
+  function build() {
+    if (root) return;
+
+    root = document.createElement('div');
+    root.className = 'tfx';
+    root.id = 'tfxRoot';
+    root.setAttribute('dir', 'rtl');
+    root.setAttribute('role', 'region');
+    root.setAttribute('aria-label', 'التمويل التقليدي — الأسهم');
+    root.innerHTML =
+      '<div class="tfx-h">' +
+        '<button class="tfx-back" type="button" aria-label="رجوع إلى الأسواق">' +
+          '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>' +
+        '<div class="tfx-title"><b>الأسهم</b><span>أسهم أمريكية وهونغ كونغ</span></div>' +
+        '<button class="tfx-act" type="button" aria-label="تحديث الأسعار">' +
+          '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>' +
+      '</div>' +
+      '<div class="tfx-seg" role="tablist">' +
+        '<button type="button" role="tab" data-m="us" class="on">أمريكا <i data-c="us">—</i></button>' +
+        '<button type="button" role="tab" data-m="hk">هونغ كونغ <i data-c="hk">—</i></button>' +
+      '</div>' +
+      '<div class="tfx-srch">' +
+        '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>' +
+        '<input type="search" inputmode="search" autocomplete="off" placeholder="ابحث عن سهم…" aria-label="بحث في الأسهم">' +
+        '<button class="tfx-clear" type="button" aria-label="مسح البحث">✕</button>' +
+      '</div>' +
+      '<div class="tfx-meta"><span class="tfx-cnt">—</span>' +
+        '<span class="tfx-live" data-s="idle"><i></i><span>غير متصل</span></span></div>' +
+      '<div class="tfx-scroll" role="list"></div>';
+    document.body.appendChild(root);
+
+    sheetEl = document.createElement('div');
+    sheetEl.className = 'tfx-sh';
+    sheetEl.id = 'tfxSheet';
+    sheetEl.setAttribute('dir', 'rtl');
+    sheetEl.innerHTML =
+      '<div class="bd" data-x="1"></div>' +
+      '<div class="pane" role="dialog" aria-modal="true" aria-label="شارت السهم">' +
+        '<div class="tfx-grab" aria-hidden="true"><i></i></div>' +
+        '<div class="tfx-sh-h">' +
+          '<div class="tfx-sh-t"><b><span data-code>—</span><em data-mkt>US</em></b><span data-name>—</span></div>' +
+          '<button class="tfx-x" type="button" data-x="1" aria-label="إغلاق">' +
+            '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' +
+        '</div>' +
+        '<div class="tfx-sh-p"><b data-px>—</b><span data-chg class="eq">—</span></div>' +
+        '<div class="tfx-tools" data-tools></div>' +
+        '<div class="tfx-cv"><canvas aria-label="رسم الشموع"></canvas>' +
+          '<div class="ld" hidden>جارٍ تحميل الشموع…</div></div>' +
+        '<dl class="tfx-stats"></dl>' +
+        '<div class="tfx-hint" data-hint></div>' +
+        '<div class="tfx-note">الأسعار تقديرية للعرض · لا تُنفَّذ أي أوامر من هذه الصفحة</div>' +
+      '</div>';
+    document.body.appendChild(sheetEl);
+
+    listEl = root.querySelector('.tfx-scroll');
+    countEl = root.querySelector('.tfx-cnt');
+    liveEl = root.querySelector('.tfx-live');
+    segEl = root.querySelector('.tfx-seg');
+    srchEl = root.querySelector('.tfx-srch');
+    srchInput = srchEl.querySelector('input');
+    canvas = sheetEl.querySelector('canvas');
+    ctx = canvas.getContext('2d');
+    cvBox = sheetEl.querySelector('.tfx-cv');
+    hintEl = sheetEl.querySelector('[data-hint]');
+    ldEl = sheetEl.querySelector('.ld');
+    statsEl = sheetEl.querySelector('.tfx-stats');
+    shCode = sheetEl.querySelector('[data-code]');
+    shName = sheetEl.querySelector('[data-name]');
+    shPx = sheetEl.querySelector('[data-px]');
+    shChg = sheetEl.querySelector('[data-chg]');
+    var mktEl = sheetEl.querySelector('[data-mkt]');
+    shAv = { mkt: mktEl };
+
+    /* شريط أدوات الشارت */
+    var tools = sheetEl.querySelector('[data-tools]');
+    tools.innerHTML = INTERVALS.map(function (p) {
+      return '<button type="button" data-i="' + p[0] + '"' + (p[0] === state.interval ? ' class="on"' : '') + '>' + p[1] + '</button>';
+    }).join('') +
+      '<span class="sp"></span>' +
+      '<button type="button" data-ind="ma" class="on">MA</button>' +
+      '<button type="button" data-ind="vol" class="on">VOL</button>';
+
+    bindEvents();
+  }
+
+  /* ------------------------------ الأحداث ------------------------------ */
+  function bindEvents() {
+    root.querySelector('.tfx-back').addEventListener('click', function () { hide(false); });
+    root.querySelector('.tfx-act').addEventListener('click', function () {
+      state.quotes = {}; state.prev = {};
+      var syms = Object.keys(state.visible);
+      if (state.sym) syms.push(state.sym);
+      loadQuotes(syms);
+      setLive('loading', 'جارٍ التحديث');
+    });
+
+    segEl.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-m]'); if (!b || b.disabled) return;
+      state.market = b.dataset.m;
+      Array.prototype.forEach.call(segEl.querySelectorAll('button'), function (x) {
+        x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b ? 'true' : 'false');
+      });
+      loadList(true);
+    });
+
+    var qTimer = null;
+    srchInput.addEventListener('input', function () {
+      srchEl.classList.toggle('has', !!srchInput.value);
+      clearTimeout(qTimer);
+      var v = srchInput.value.trim();
+      qTimer = setTimeout(function () { state.query = v; loadList(true); }, 260);
+    });
+    srchEl.querySelector('.tfx-clear').addEventListener('click', function () {
+      srchInput.value = ''; srchEl.classList.remove('has'); state.query = ''; loadList(true); srchInput.focus();
+    });
+
+    listEl.addEventListener('click', function (e) {
+      var row = e.target.closest('.tfx-row[data-sym]');
+      if (row) openSymbol(row.dataset.sym);
+    });
+    listEl.addEventListener('click', function (e) {
+      if (e.target.closest('[data-act]')) loadList(true);
+    });
+    listEl.addEventListener('scroll', function () {
+      if (state.done || state.loading || !state.items.length) return;
+      if (listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 320) loadList(false);
+    }, { passive: true });
+    listEl.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var row = e.target.closest('.tfx-row[data-sym]');
+      if (row) { e.preventDefault(); openSymbol(row.dataset.sym); }
+    });
+
+    /* الورقة */
+    sheetEl.addEventListener('click', function (e) {
+      if (e.target.closest('[data-x]')) closeSheet();
+    });
+    sheetEl.querySelector('[data-tools]').addEventListener('click', function (e) {
+      var it = e.target.closest('button[data-i]');
+      if (it) {
+        state.interval = it.dataset.i;
+        Array.prototype.forEach.call(sheetEl.querySelectorAll('[data-i]'), function (b) { b.classList.toggle('on', b === it); });
+        state.bars = []; state.more = true; state.view = { start: 0, end: 0 };
+        loadBars(null);
+        return;
+      }
+      var ind = e.target.closest('button[data-ind]');
+      if (ind) {
+        var k = ind.dataset.ind;
+        state.ind[k] = !state.ind[k];
+        ind.classList.toggle('on', state.ind[k]);
+        draw(); paintStats();
+      }
+    });
+
+    /* سحب الورقة للأسفل للإغلاق */
+    var grab = sheetEl.querySelector('.tfx-grab'), gy = null;
+    grab.addEventListener('pointerdown', function (e) { gy = e.clientY; grab.setPointerCapture(e.pointerId); });
+    grab.addEventListener('pointermove', function (e) {
+      if (gy == null) return;
+      var dy = Math.max(0, e.clientY - gy);
+      sheetEl.querySelector('.pane').style.transform = 'translateY(' + Math.min(dy, 170) + 'px)';
+    });
+    grab.addEventListener('pointerup', function (e) {
+      var dy = gy == null ? 0 : Math.max(0, e.clientY - gy);
+      gy = null;
+      var pane = sheetEl.querySelector('.pane');
+      pane.style.transform = '';
+      if (dy > 74) closeSheet();
+    });
+    grab.addEventListener('pointercancel', function () {
+      gy = null; sheetEl.querySelector('.pane').style.transform = '';
+    });
+
+    bindChart();
+
+    window.addEventListener('popstate', function () {
+      if (sheetEl.classList.contains('on')) {
+        closeSheet();
+        if (pushed) { try { history.pushState({ tfx: 1 }, ''); } catch (e) { } }
+        return;
+      }
+      if (mounted) hide(true);
+    });
+
+    window.addEventListener('resize', function () { if (sheetEl.classList.contains('on')) draw(); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) stopTimer(); else if (mounted) startTimer();
+    });
+
+    /* نعرف آخر تبويب غير التمويل التقليدي لنرجع له عند الإغلاق */
+    var cats = document.getElementById('cats');
+    if (cats) cats.addEventListener('click', function (e) {
+      var b = e.target.closest('.cat');
+      if (b && b.dataset.c && b.dataset.c !== 'tradfi') lastCat = b.dataset.c;
+    }, true);
+  }
+
+  /* ------------------------------ القائمة ------------------------------ */
+  function setLive(stateName, text) {
+    liveEl.dataset.s = stateName;
+    liveEl.lastElementChild.textContent = text;
+  }
+
+  function renderCounts() {
+    var c = state.counts || {};
+    var all = c.all || (c.us || 0) + (c.hk || 0);
+    Array.prototype.forEach.call(segEl.querySelectorAll('i[data-c]'), function (i) {
+      i.textContent = (c[i.dataset.c] || 0) ? String(c[i.dataset.c]) : '—';
+    });
+    countEl.textContent = state.query
+      ? (state.items.length + ' نتيجة من ' + all)
+      : (all ? all + ' سهماً · ' + (c.us || 0) + ' أمريكي · ' + (c.hk || 0) + ' هونغ كونغ' : '—');
+  }
+
+  function skeleton() {
+    var html = '';
+    for (var i = 0; i < 8; i++) html += '<div class="tfx-sk"><i class="b"></i><div><i style="width:56%"></i><i style="width:78%;margin-top:7px"></i></div><i></i></div>';
+    listEl.innerHTML = html;
+  }
+
+  function stateBox(icon, title, text, action) {
+    listEl.innerHTML = '<div class="tfx-st"><div class="g">' + icon + '</div><b>' + esc(title) + '</b><p>' + esc(text) + '</p>' +
+      (action ? '<button type="button" data-act="' + action + '">إعادة المحاولة</button>' : '') + '</div>';
+  }
+
+  function rowHtml(it) {
+    var q = state.quotes[it.symbol];
+    var cls = q ? dirOf(q.changePct) : 'eq';
+    return '<div class="tfx-row" role="button" tabindex="0" data-sym="' + esc(it.symbol) + '">' +
+      '<span class="tfx-av ' + (it.market === 'hk' ? 'hk' : '') + '">' + esc(monogram(it.code)) + '</span>' +
+      '<span class="tfx-main">' +
+        '<span class="tfx-l1"><b>' + esc(it.code) + '<em>' + (it.market === 'hk' ? 'HK' : 'US') + '</em></b>' +
+          '<span class="tfx-px"><b data-f="p">' + (q ? px(q.price) : '—') + '</b>' +
+            '<span data-f="c" class="' + cls + '">' + (q ? pct(q.changePct) : '—') + '</span></span></span>' +
+        '<span class="tfx-nm">' + esc(it.name) + '</span>' +
+      '</span>' +
+    '</div>';
+  }
+  function rangePos(q) {
+    if (!q || !(q.high > q.low)) return 50;
+    var p = (q.price - q.low) / (q.high - q.low) * 100;
+    return Math.max(2, Math.min(98, p));
+  }
+
+  function renderRows() {
+    if (!state.items.length) {
+      stateBox(state.query ? '🔍' : '🏦', state.query ? 'لا نتائج' : 'لا توجد أسهم',
+        state.query ? 'جرّب رمزاً آخر مثل NVDA أو اسم الشركة.' : 'تعذّر جلب قائمة الأسهم حالياً.', state.query ? '' : 'retry');
+      countEl.textContent = '—';
+      return;
+    }
+    listEl.innerHTML = state.items.map(rowHtml).join('') + '<div class="tfx-more">' + (state.done ? 'عرضت كل الأسهم المتاحة' : 'جارٍ تحميل المزيد…') + '</div>';
+    state.sig = state.items.map(function (x) { return x.symbol; }).join(',');
+    observeRows();
+    renderCounts();
+  }
+
+  function loadList(reset) {
+    if (state.loading) return;
+    if (reset) {
+      state.offset = 0; state.items = []; state.done = false; state.quotes = {}; state.prev = {}; state.error = '';
+      state.sig = '';
+      skeleton();
+    }
+    if (state.done && !reset) return;
+    state.loading = true;
+    setLive('loading', 'جارٍ التحديث');
+
+    var qs = '?market=' + encodeURIComponent(state.market) + '&offset=' + state.offset + '&limit=' + PAGE +
+      (state.query ? '&q=' + encodeURIComponent(state.query) : '');
+
+    api('/api/stocks/catalog' + qs).then(function (body) {
+      var items = body.items || [];
+      state.counts = body.counts || state.counts;
+      state.items = state.items.concat(items);
+      state.offset = state.items.length;
+      state.done = items.length < PAGE;
+      renderRows();
+      setLive('live', 'مباشر');
+      var syms = items.map(function (x) { return x.symbol; });
+      if (syms.length) loadQuotes(syms);
+    }).catch(function (err) {
+      state.loading = false;
+      if (err.code === 401 && !state.guestListed) { fallbackList(); return; }
+      setLive('error', 'تعذّر التحديث');
+      if (!state.items.length) stateBox('⚠️', 'تعذّر تحميل الأسهم', 'تحقّق من الاتصال ثم أعد المحاولة.', 'retry');
+      else listEl.insertAdjacentHTML('beforeend', '<div class="tfx-more">تعذّر تحميل المزيد — اضغط تحديث</div>');
+    }).finally(function () { state.loading = false; });
+  }
+
+  /* وضع احتياطي: إن كانت مسارات الأسهم تتطلب تسجيل دخول بينما الزائر لم يسجّل بعد،
+     نعرض قائمة الأسهم الأمريكية من بثّ الأسواق العام (/api/markets) بدل شاشة فارغة. */
+  function fallbackList() {
+    state.guestListed = true;
+    api('/api/markets').then(function (rows) {
+      if (!Array.isArray(rows)) throw new Error('bad_payload');
+      var seen = {}, items = [];
+      rows.forEach(function (r) {
+        var s = String(r.s || '');
+        if (!/^[A-Z0-9]{2,10}BUSDT$/.test(s)) return;          // رموز الأسهم المرمّزة (bStocks)
+        var code = s.slice(0, -4).replace(/B$/, '');
+        if (!/^[A-Z.]{1,8}$/.test(code) || seen[code]) return;
+        seen[code] = 1;
+        var price = Number(r.c), chg = Number(r.P);
+        items.push({ symbol: s, code: code, name: NAMES[code] || code, market: 'us' });
+        if (isFinite(price)) state.quotes[s] = { price: price, changePct: isFinite(chg) ? chg : 0, high: 0, low: 0, quoteVolume: Number(r.q) || 0 };
+      });
+      Object.keys(NAMES).forEach(function (code) {
+        var s = code + 'USDT';
+        var hit = rows.filter(function (r) { return r.s === s; })[0];
+        if (!hit || seen[code]) return;
+        seen[code] = 1;
+        items.push({ symbol: s, code: code, name: NAMES[code], market: 'us' });
+        state.quotes[s] = { price: Number(hit.c), changePct: Number(hit.P) || 0, high: 0, low: 0, quoteVolume: Number(hit.q) || 0 };
+        state.guestMap = state.guestMap || {}; state.guestMap[s] = code + 'USDT';
+      });
+      state.items = items;
+      state.done = true;
+      state.counts = { all: items.length, us: items.length, hk: 0 };
+      var hkBtn = segEl.querySelector('button[data-m="hk"]');
+      if (hkBtn) { hkBtn.disabled = true; hkBtn.title = 'يتاح بعد تسجيل الدخول'; }
+      renderRows();
+      setLive('live', 'عرض عام');
+      listEl.insertAdjacentHTML('afterbegin',
+        '<div class="tfx-st" style="padding:14px 18px"><p style="margin:0;font-size:11px;line-height:1.7">' +
+        'أنت تعرض قائمة مبسّطة. <a href="login.html" style="color:#f0b429;font-weight:800;text-decoration:none">سجّل الدخول</a> ' +
+        'لتظهر كل الأسهم (١٢٨ سهماً أمريكياً وهونغ كونغ) مع الشارت الكامل.</p></div>');
+    }).catch(function () {
+      setLive('error', 'غير متاح');
+      stateBox('🔒', 'الأسهم تتطلب تسجيل الدخول', 'سجّل الدخول لعرض قائمة الأسهم والشارت.', 'retry');
+    });
+  }
+
+  function loadQuotes(symbols) {
+    var list = Array.from(new Set(symbols.filter(Boolean))).slice(0, QUOTE_MAX);
+    if (!list.length) return Promise.resolve();
+    if (state.guestListed) return Promise.resolve();
+    return api('/api/stocks/quotes?symbols=' + encodeURIComponent(list.join(','))).then(function (body) {
+      var q = body.quotes || {};
+      Object.keys(q).forEach(function (k) { state.quotes[k] = q[k]; });
+      paint(list);
+    }).catch(function () { });
+  }
+
+  function paint(symbols) {
+    symbols.forEach(function (sym) {
+      var q = state.quotes[sym]; if (!q) return;
+      var row = listEl.querySelector('.tfx-row[data-sym="' + sym + '"]'); if (!row) return;
+      var pEl = row.querySelector('[data-f="p"]'), cEl = row.querySelector('[data-f="c"]');
+      var prev = state.prev[sym];
+      if (pEl) {
+        pEl.classList.toggle('st', !!q.stale);
+        var txt = px(q.price);
+        if (pEl.textContent !== txt) {
+          pEl.textContent = txt;
+          if (prev != null && q.price !== prev) {
+            pEl.classList.remove('fu', 'fd'); void pEl.offsetWidth;
+            pEl.classList.add(q.price > prev ? 'fu' : 'fd');
+          }
+        }
+      }
+      if (cEl) {
+        cEl.textContent = pct(q.changePct);
+        cEl.className = dirOf(q.changePct);
+      }
+      state.prev[sym] = q.price;
+      if (state.sym === sym) paintSheetHeader(q);
+    });
+  }
+
+  function observeRows() {
+    state.visible = {};
+    if (!('IntersectionObserver' in window)) {
+      state.items.forEach(function (x) { state.visible[x.symbol] = 1; });
+      return;
+    }
+    if (io) io.disconnect();
+    io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        var sym = en.target.dataset.sym;
+        if (en.isIntersecting) state.visible[sym] = 1; else delete state.visible[sym];
+      });
+    }, { root: listEl, rootMargin: '160px' });
+    Array.prototype.forEach.call(listEl.querySelectorAll('.tfx-row[data-sym]'), function (el) { io.observe(el); });
+  }
+
+  function startTimer() {
+    stopTimer();
+    timer = setInterval(function () {
+      if (document.hidden || !mounted) return;
+      var syms = Object.keys(state.visible);
+      if (state.sym) syms.push(state.sym);
+      if (syms.length) loadQuotes(syms);
+    }, REFRESH_MS);
+  }
+  function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+
+  /* ------------------------------ الورقة / الشارت ------------------------------ */
+  function openSymbol(sym) {
+    var item = state.items.filter(function (x) { return x.symbol === sym; })[0];
+    if (!item) return;
+    state.sym = item.symbol; state.code = item.code; state.name = item.name; state.mkt = item.market || 'us';
+    shCode.textContent = item.code;
+    shName.textContent = item.name + (item.hkCode ? ' · HK ' + item.hkCode : '');
+    shAv.mkt.textContent = state.mkt === 'hk' ? 'HK' : 'US';
+    shPx.textContent = '—'; shChg.textContent = '—'; shChg.className = 'eq';
+    statsEl.innerHTML = '';
+    state.bars = []; state.more = true; state.view = { start: 0, end: 0 };
+    sheetEl.classList.add('on');
+    requestAnimationFrame(function () { draw(); });
+    var q = state.quotes[sym]; if (q) paintSheetHeader(q);
+    loadBars(null);
+    loadQuotes([sym]);
+  }
+
+  function paintSheetHeader(q) {
+    shPx.textContent = px(q.price);
+    shChg.textContent = pct(q.changePct);
+    shChg.className = dirOf(q.changePct);
+    paintStats();
+  }
+
+  function closeSheet() {
+    sheetEl.classList.remove('on');
+    state.sym = '';
+  }
+
+  function loadBars(before) {
+    if (state.loadingBars || !state.sym) return;
+    if (before == null && !state.more) return;
+    if (state.guestListed) {
+      hintEl.textContent = 'الشارت يتاح بعد تسجيل الدخول';
+      statsEl.innerHTML = '';
+      return;
+    }
+    state.loadingBars = true;
+    ldEl.hidden = false;
+    var url = '/api/stocks/klines?symbol=' + encodeURIComponent(state.sym) + '&interval=' + state.interval +
+      '&limit=' + BAR_LIMIT + (before != null ? '&endTime=' + before : '');
+    api(url).then(function (body) {
+      var bars = body.bars || [];
+      state.more = !!body.more;
+      if (before == null) {
+        state.bars = bars;
+        state.view.start = Math.max(0, bars.length - 120);
+        state.view.end = bars.length;
+      } else if (bars.length) {
+        var oldest = state.bars.length ? state.bars[0][0] : Infinity;
+        var fresh = bars.filter(function (b) { return b[0] < oldest; });
+        state.bars = fresh.concat(state.bars);
+        if (state.bars.length > MAX_BARS) state.bars = state.bars.slice(state.bars.length - MAX_BARS);
+        state.view.start += fresh.length;
+        state.view.end += fresh.length;
+      }
+      hintEl.textContent = state.more ? 'اسحب يميناً لتحميل شموع أقدم' : 'بداية السجل المتاح';
+      computeIndicators();
+      draw();
+      paintStats();
+    }).catch(function (err) {
+      hintEl.textContent = err.code === 401 ? 'الشارت يتاح بعد تسجيل الدخول' : 'تعذّر تحميل الشموع — أعد المحاولة';
+    }).finally(function () { state.loadingBars = false; ldEl.hidden = true; });
+  }
+
+  function sma(values, period) {
+    var out = new Array(values.length).fill(null), sum = 0;
+    for (var i = 0; i < values.length; i++) {
+      sum += values[i];
+      if (i >= period) sum -= values[i - period];
+      if (i >= period - 1) out[i] = sum / period;
+    }
+    return out;
+  }
+  var series = {};
+  function computeIndicators() {
+    var closes = state.bars.map(function (b) { return b[4]; });
+    series.ma7 = sma(closes, 7);
+    series.ma25 = sma(closes, 25);
+    series.ma99 = sma(closes, 99);
+  }
+
+  function draw() {
+    if (!ctx) return;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var rect = canvas.getBoundingClientRect();
+    if (rect.width < 20) return;
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var w = rect.width, h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.direction = 'ltr';
+    var bars = state.bars;
+    if (!bars.length) return;
+
+    var padL = 6, padR = 58, padT = 8, padB = 16;
+    var volH = state.ind.vol ? 40 : 0;
+    var plotW = Math.max(20, w - padL - padR);
+    var priceH = h - padT - padB - volH;
+
+    var start = Math.max(0, Math.min(state.view.start, Math.max(0, bars.length - 5)));
+    var end = Math.max(start + 5, Math.min(state.view.end, bars.length));
+    var count = end - start;
+    var cw = plotW / count;
+    var bodyW = Math.max(1, Math.min(13, cw * 0.64));
+
+    var max = -Infinity, min = Infinity;
+    for (var i = start; i < end; i++) { if (bars[i][2] > max) max = bars[i][2]; if (bars[i][3] < min) min = bars[i][3]; }
+    if (!isFinite(max) || !isFinite(min) || max === min) { max = (max || 1) * 1.01; min = (min || 1) * 0.99; }
+    var pad = (max - min) * 0.08; max += pad; min -= pad;
+    var Y = function (v) { return padT + (max - v) / (max - min) * priceH; };
+    var X = function (idx) { return padL + (idx - start + 0.5) * cw; };
+
+    ctx.font = '10px Segoe UI, Tahoma, sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (var g = 0; g <= 4; g++) {
+      var pv = min + (max - min) * g / 4, gy = Y(pv);
+      ctx.strokeStyle = 'rgba(60,72,88,.42)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, gy + .5); ctx.lineTo(w - padR, gy + .5); ctx.stroke();
+      ctx.fillStyle = '#6f7c8c'; ctx.fillText(px(pv), w - padR + 5, gy);
+    }
+
+    for (var c = start; c < end; c++) {
+      var b = bars[c], up = b[4] >= b[1], color = up ? '#0ecb81' : '#f6465d';
+      var cx = X(c);
+      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx, Y(b[2])); ctx.lineTo(cx, Y(b[3])); ctx.stroke();
+      var top = Y(Math.max(b[1], b[4])), bot = Y(Math.min(b[1], b[4]));
+      var bh = Math.max(1, bot - top);
+      if (bodyW <= 1.4) ctx.fillRect(cx - .5, top, 1, bh);
+      else ctx.fillRect(cx - bodyW / 2, top, bodyW, bh);
+    }
+
+    function line(values, color, width) {
+      ctx.strokeStyle = color; ctx.lineWidth = width || 1.1; ctx.beginPath();
+      var begun = false;
+      for (var i2 = start; i2 < end; i2++) {
+        var v = values[i2];
+        if (v == null) { begun = false; continue; }
+        var px2 = X(i2), py2 = Y(v);
+        if (!begun) { ctx.moveTo(px2, py2); begun = true; } else ctx.lineTo(px2, py2);
+      }
+      ctx.stroke();
+    }
+    if (state.ind.ma) { line(series.ma7, '#f0b429'); line(series.ma25, '#4b8bf4'); line(series.ma99, '#a78bfa'); }
+
+    if (state.ind.vol) {
+      var volTop = padT + priceH + 8, maxVol = 0;
+      for (var vv = start; vv < end; vv++) maxVol = Math.max(maxVol, bars[vv][5]);
+      maxVol = maxVol || 1;
+      for (var v2 = start; v2 < end; v2++) {
+        var b2 = bars[v2], hgt = (b2[5] / maxVol) * volH;
+        ctx.fillStyle = b2[4] >= b2[1] ? 'rgba(14,203,129,.42)' : 'rgba(246,70,93,.42)';
+        ctx.fillRect(X(v2) - Math.max(1, bodyW) / 2, volTop + volH - hgt, Math.max(1, bodyW), hgt);
+      }
+      ctx.fillStyle = '#6f7c8c'; ctx.textAlign = 'left'; ctx.fillText('VOL', padL + 1, volTop - 1);
+    }
+
+    var last = bars[bars.length - 1][4];
+    if (last >= min && last <= max) {
+      ctx.strokeStyle = 'rgba(240,180,41,.45)'; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(padL, Y(last)); ctx.lineTo(w - padR, Y(last)); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+
+  function paintStats() {
+    var bars = state.bars, q = state.quotes[state.sym];
+    var cells = [];
+    if (bars.length) {
+      var last = bars[bars.length - 1];
+      cells.push(['افتتاح', px(last[1])], ['أعلى', px(last[2])], ['أدنى', px(last[3])],
+        ['إغلاق', px(last[4])], ['حجم', compact(last[5])], ['شموع', String(bars.length)]);
+    } else if (q) {
+      cells.push(['السعر', px(q.price)], ['التغير', pct(q.changePct)], ['حجم 24س', compact(q.quoteVolume)]);
+    }
+    statsEl.innerHTML = cells.map(function (c) {
+      return '<div><dt>' + esc(c[0]) + '</dt><dd>' + esc(c[1]) + '</dd></div>';
+    }).join('');
+  }
+
+  function bindChart() {
+    function idxAt(clientX) {
+      var rect = canvas.getBoundingClientRect();
+      var plotW = Math.max(20, rect.width - 6 - 58);
+      var count = Math.max(1, state.view.end - state.view.start);
+      var cw = plotW / count;
+      var i = Math.round((clientX - rect.left - 6) / cw - 0.5) + state.view.start;
+      return Math.max(0, Math.min(state.bars.length - 1, i));
+    }
+    canvas.addEventListener('pointerdown', function (e) {
+      if (!state.bars.length) return;
+      state.drag = { x: e.clientX, start: state.view.start, end: state.view.end, cw: Math.max(1, (canvas.getBoundingClientRect().width - 64) / Math.max(1, state.view.end - state.view.start)) };
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) { }
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!state.drag) return;
+      var shift = Math.round(-(e.clientX - state.drag.x) / state.drag.cw);
+      var span = state.drag.end - state.drag.start;
+      var s = Math.max(0, Math.min(state.bars.length - span, state.drag.start + shift));
+      state.view.start = s; state.view.end = s + span;
+      if (s <= 3 && state.more && !state.loadingBars) loadBars(state.bars[0][0] - 1);
+      draw();
+    });
+    function stop() { state.drag = null; }
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+    canvas.addEventListener('wheel', function (e) {
+      if (!state.bars.length) return;
+      e.preventDefault();
+      var count = state.view.end - state.view.start;
+      var next = Math.max(30, Math.min(state.bars.length, Math.round(count * (e.deltaY > 0 ? 1.15 : 0.87))));
+      var center = idxAt(e.clientX);
+      var ratio = (center - state.view.start) / Math.max(1, count);
+      var start = Math.max(0, Math.min(state.bars.length - next, Math.round(center - next * ratio)));
+      state.view.start = start; state.view.end = start + next;
+      if (start <= 3 && state.more && !state.loadingBars) loadBars(state.bars[0][0] - 1);
+      draw();
+    }, { passive: false });
+  }
+
+  /* ------------------------------ إظهار / إخفاء ------------------------------ */
+  function lockBody(on) {
+    if (on) {
+      bodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = bodyOverflow || '';
+    }
+  }
+
+  function show() {
+    build();
+    if (mounted) { if (!state.booted) { state.booted = true; loadList(true); } return; }
+    mounted = true;
+    root.classList.add('on');
+    lockBody(true);
+    if (!state.booted) { state.booted = true; loadList(true); }
+    else {
+      renderCounts();
+      var syms = Object.keys(state.visible);
+      if (syms.length) loadQuotes(syms);
+    }
+    startTimer();
+    if (!pushed) { try { history.pushState({ tfx: 1 }, ''); pushed = true; } catch (e) { } }
+    root.scrollTop = 0;
+  }
+
+  function hide(fromPop) {
+    if (!root || !mounted) return;
+    mounted = false;
+    closeSheet();
+    root.classList.remove('on');
+    lockBody(false);
+    stopTimer();
+    if (pushed) {
+      pushed = false;
+      if (!fromPop) { try { history.back(); } catch (e) { } }
+    }
+    var cats = document.getElementById('cats');
+    if (cats) {
+      var want = lastCat || 'crypto';
+      var btn = cats.querySelector('.cat[data-c="' + want + '"]') || cats.querySelector('.cat[data-c="crypto"]');
+      var active = cats.querySelector('.cat.active');
+      if (btn && active !== btn) btn.click();
+      else if (active && active.dataset.c === 'tradfi') {
+        var alt = cats.querySelector('.cat[data-c="crypto"]');
+        if (alt) alt.click();
+      }
+    }
+  }
+
+  /* ------------------------------ الواجهة العامة ------------------------------ */
+  window.ApexTradFi = {
+    __v: VERSION,
+    mount: function () { show(); },
+    unmount: function () { if (mounted) hide(false); },
+    isMounted: function () { return mounted; },
+    open: function (sym) {
+      show();
+      var key = String(sym || '').toUpperCase();
+      var hit = state.items.filter(function (x) { return x.code === key || x.symbol === key || x.code + 'USDT' === key; })[0];
+      if (hit) { openSymbol(hit.symbol); return; }
+      if (state.booted) {
+        api('/api/stocks/catalog?market=all&q=' + encodeURIComponent(key)).then(function (body) {
+          var it = (body.items || [])[0];
+          if (it) { state.items.push(it); openSymbol(it.symbol); }
+        }).catch(function () { });
+      }
+    }
+  };
+})();
