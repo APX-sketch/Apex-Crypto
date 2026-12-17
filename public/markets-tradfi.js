@@ -78,6 +78,56 @@
     return n.toFixed(0);
   }
   function dirOf(v) { return v > 0 ? 'up' : v < 0 ? 'dn' : 'eq'; }
+  /* ---------------- شعارات الشركات ---------------- */
+  /* المصدر يحدَّد مرة واحدة: مسار السيرفر المخزَّن (أسرع وأخف)، وإن لم يكن
+     مركّباً على السيرفر نرجع لصورة الشركة المباشرة. وأي رمز بلا شعار يبقى
+     على الحرفين الأولين — قسم التحميل لا يعلق أبداً. */
+  var LOGO_MODE = '', LOGO_PENDING = [], LOGO_STEP_FAILS = 0;
+  function logoUrl(code, mkt, mode) {
+    if (mode === 'direct') {
+      var c = mkt === 'hk' ? code + '.HK' : code;
+      return 'https://financialmodelingprep.com/image-stock/' + encodeURIComponent(c) + '.png';
+    }
+    return '/api/stocks/logo?code=' + encodeURIComponent(code) + (mkt === 'hk' ? '&market=hk' : '');
+  }
+  function probeLogo() {
+    return fetch('/api/stocks/logo?code=AAPL', { headers: { Accept: 'image/*' }, cache: 'force-cache' })
+      .then(function (r) {
+        var ct = r.headers.get('content-type') || '';
+        LOGO_MODE = (r.ok && ct.indexOf('image/') === 0) ? 'proxy' : 'direct';
+      })
+      .catch(function () { LOGO_MODE = 'direct'; })
+      .then(function () {
+        while (LOGO_PENDING.length) { var im = LOGO_PENDING.shift(); im.dataset.done = ''; ensureLogo(im); }
+      });
+  }
+  function ensureLogo(img) {
+    if (!img || img.dataset.done === '1') return;
+    img.dataset.done = '1';
+    if (!LOGO_MODE) { LOGO_PENDING.push(img); return; }
+    img.dataset.step = '1';
+    img.src = logoUrl(img.dataset.code, img.dataset.mkt, LOGO_MODE);
+  }
+  /* تُربط على أي حاوية فيها شعارات: تُظهر الصورة عند وصولها، وتُخفيها عند
+     فشلها (فيظهر الحرفان)، وتجرّب المصدر المباشر مرة واحدة قبل الاستسلام. */
+  function bindLogoScope(scope) {
+    scope.addEventListener('load', function (e) {
+      var t = e.target;
+      if (t && t.tagName === 'IMG' && t.className && t.className.indexOf('tfx-lg') >= 0) t.classList.add('on');
+    }, true);
+    scope.addEventListener('error', function (e) {
+      var t = e.target;
+      if (!t || t.tagName !== 'IMG' || !t.className || t.className.indexOf('tfx-lg') < 0) return;
+      if (t.dataset.step === '1' && LOGO_MODE === 'proxy') {
+        LOGO_STEP_FAILS++;
+        t.dataset.step = '2';
+        t.src = logoUrl(t.dataset.code, t.dataset.mkt, 'direct');
+        return;
+      }
+      t.classList.add('bad');
+    }, true);
+  }
+
   function monogram(code) {
     var c = String(code || '?').replace(/[^A-Z0-9]/g, '');
     return c.slice(0, 2) || '?';
@@ -137,6 +187,8 @@
       '<div class="pane" role="dialog" aria-modal="true" aria-label="شارت السهم">' +
         '<div class="tfx-grab" aria-hidden="true"><i></i></div>' +
         '<div class="tfx-sh-h">' +
+          '<span class="tfx-av tfx-av-sh"><span class="tfx-mono" data-mono>—</span>' +
+            '<img class="tfx-lg" alt="" decoding="async" referrerpolicy="no-referrer" data-sh-logo></span>' +
           '<div class="tfx-sh-t"><b><span data-code>—</span><em data-mkt>US</em></b><span data-name>—</span></div>' +
           '<button class="tfx-x" type="button" data-x="1" aria-label="إغلاق">' +
             '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' +
@@ -179,6 +231,8 @@
       '<button type="button" data-ind="ma" class="on">MA</button>' +
       '<button type="button" data-ind="vol" class="on">VOL</button>';
 
+    bindLogoScope(listEl);
+    bindLogoScope(sheetEl);
     bindEvents();
   }
 
@@ -327,7 +381,11 @@
     var q = state.quotes[it.symbol];
     var cls = q ? dirOf(q.changePct) : 'eq';
     return '<div class="tfx-row" role="button" tabindex="0" data-sym="' + esc(it.symbol) + '">' +
-      '<span class="tfx-av ' + (it.market === 'hk' ? 'hk' : '') + '">' + esc(monogram(it.code)) + '</span>' +
+      '<span class="tfx-av ' + (it.market === 'hk' ? 'hk' : '') + '">' +
+        '<span class="tfx-mono">' + esc(monogram(it.code)) + '</span>' +
+        '<img class="tfx-lg" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"' +
+          ' data-code="' + esc(it.code) + '" data-mkt="' + (it.market === 'hk' ? 'hk' : 'us') + '">' +
+      '</span>' +
       '<span class="tfx-main">' +
         '<span class="tfx-l1"><b>' + esc(it.code) + '<em>' + (it.market === 'hk' ? 'HK' : 'US') + '</em></b>' +
           '<span class="tfx-px"><b data-f="p">' + (q ? px(q.price) : '—') + '</b>' +
@@ -478,7 +536,10 @@
     io = new IntersectionObserver(function (entries) {
       entries.forEach(function (en) {
         var sym = en.target.dataset.sym;
-        if (en.isIntersecting) state.visible[sym] = 1; else delete state.visible[sym];
+        if (en.isIntersecting) {
+          state.visible[sym] = 1;
+          ensureLogo(en.target.querySelector('img.tfx-lg'));
+        } else delete state.visible[sym];
       });
     }, { root: listEl, rootMargin: '160px' });
     Array.prototype.forEach.call(listEl.querySelectorAll('.tfx-row[data-sym]'), function (el) { io.observe(el); });
@@ -503,6 +564,16 @@
     shCode.textContent = item.code;
     shName.textContent = item.name + (item.hkCode ? ' · HK ' + item.hkCode : '');
     shAv.mkt.textContent = state.mkt === 'hk' ? 'HK' : 'US';
+    var monoEl = sheetEl.querySelector('[data-mono]');
+    if (monoEl) monoEl.textContent = monogram(item.code);
+    var lg = sheetEl.querySelector('[data-sh-logo]');
+    if (lg) {
+      lg.classList.remove('on', 'bad');
+      lg.dataset.code = item.code; lg.dataset.mkt = state.mkt;
+      lg.dataset.step = ''; lg.dataset.done = '';
+      lg.removeAttribute('src');
+      ensureLogo(lg);
+    }
     shPx.textContent = '—'; shChg.textContent = '—'; shChg.className = 'eq';
     statsEl.innerHTML = '';
     state.bars = []; state.more = true; state.view = { start: 0, end: 0 };
@@ -731,6 +802,7 @@
     build();
     if (mounted) { if (!state.booted) { state.booted = true; loadList(true); } return; }
     mounted = true;
+    if (!LOGO_MODE) probeLogo();
     root.classList.add('on');
     lockBody(true);
     if (!state.booted) { state.booted = true; loadList(true); }
