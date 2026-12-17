@@ -173,7 +173,7 @@ function updateRows(list){
 function render(){
   const body=$('mktBody');if(!body)return;
   if(CAT!=='tradfi'&&window.ApexTradFi&&ApexTradFi.isMounted())ApexTradFi.unmount();
-  if(CAT==='tradfi'){body.dataset.sig='';body.innerHTML='';ApexLoading.end(body);
+  if(CAT==='tradfi'){body.dataset.sig='';body.innerHTML='';try{ApexLoading.end(body);}catch(_){}
     if(window.ApexTradFi){ApexTradFi.mount(body);return;}
     renderTradFi();return;}
   if(CAT==='predict'){body.dataset.sig='';body.innerHTML='';renderPredict();ApexLoading.end(body);return;}
