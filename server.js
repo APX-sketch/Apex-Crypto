@@ -14,6 +14,7 @@ import { createAdminLive } from './lib/admin-live-server.js';
 import { installFutures } from './lib/futures-router.js';
 import { createTradingAiRouter } from './lib/trading-ai-router.js';
 import { installTradFi } from './lib/tradfi-api.js';
+import { installStocksMarket } from './lib/stocks-market.js';
 import { installTradingCatalog } from './lib/trading-catalog-service.js';
 import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
@@ -2512,6 +2513,15 @@ app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requi
 installTradFi({
   app, store, markets, requireUser,
   onChange: () => { try { walletSummaryCache.clear(); } catch (_) {} try { adminLive.publish(['orders','money']); } catch (_) {} },
+});
+
+// ---- كتالوج الأسهم (أمريكان + هونغ كونغ) وشارت الشموع — قراءة فقط ----
+// كاش كتالوج ١٢ ساعة على القرص + كاش أسعار ١٢ ثانية + شموع ٥٠٠ شمعة لكل طلب.
+// لا يكتب أي رصيد ولا يلمس المحفظة: مسارات GET فقط تحت /api/stocks.
+installStocksMarket({
+  app, requireUser,
+  dataDir: process.env.STOCKS_DATA_DIR || join(DATA_DIR, 'stocks'),
+  log: console,
 });
 
 // ---- محرّك APX المركزي: السيرفر وحده يحرّك السعر/الشموع → كل الحسابات تشوف نفس الحركة ----

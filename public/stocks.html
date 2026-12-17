@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=5">
+<meta name="theme-color" content="#0b0e11">
+<meta name="color-scheme" content="dark">
+<title>التمويل التقليدي — أسهم أمريكية وهونغ كونغ | Apex</title>
+
+<!-- تطبيق الويب (PWA): يفتح standalone على الجوال بدون شريط المتصفح -->
+<link rel="manifest" href="stocks-manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="الأسهم">
+<link rel="apple-touch-icon" href="stocks-icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="stocks-icon-192.png">
+
+<link rel="stylesheet" href="stocks.css?v=stocks-1">
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="الرئيسية"><span>A</span><b>Apex</b></a>
+
+    <div class="tabs" role="tablist" aria-label="الأسواق">
+      <button class="tab on" role="tab" aria-selected="true" data-market="us">الأسهم الأمريكية</button>
+      <button class="tab" role="tab" aria-selected="false" data-market="hk">أسهم هونغ كونغ</button>
+    </div>
+
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+      <input id="q" type="search" placeholder="ابحث بالرمز أو الاسم…" autocomplete="off" enterkeyhint="search" aria-label="بحث">
+    </label>
+
+    <div class="tools">
+      <button id="refresh" class="icon-btn" type="button" title="تحديث" aria-label="تحديث">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"></path></svg>
+      </button>
+      <a class="wallet-link" href="wallet.html">المحفظة</a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="panel list-panel" aria-label="قائمة الأسهم">
+      <div class="panel-head">
+        <div class="counts" id="counts">—</div>
+        <div class="live" id="live" data-state="idle"><i></i><span>غير متصل</span></div>
+      </div>
+
+      <div class="table-wrap" id="tableWrap" tabindex="0" aria-label="جدول الأسهم">
+        <table class="market-table">
+          <thead>
+            <tr><th>الرمز</th><th>السعر</th><th>التغير 24س</th><th class="hide-sm">أعلى</th><th class="hide-sm">أدنى</th><th class="hide-sm">حجم (USDT)</th></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="list-state" id="listState" hidden></div>
+        <div class="sentinel" id="sentinel" aria-hidden="true"></div>
+      </div>
+
+      <p class="foot-note">الأسعار تُحدَّث للأسماء الظاهرة فقط كل 12 ثانية، والشموع تُجلب عند فتح الرمز. الأرصدة والحيازات في <a href="wallet.html">صفحة المحفظة</a>.</p>
+    </section>
+
+    <section class="panel detail" id="detail" aria-label="تفاصيل الرمز" hidden>
+      <div class="sheet-grab" id="sheetGrab" aria-hidden="true"><i></i></div>
+
+      <div class="detail-head">
+        <div class="sym">
+          <b id="dCode">—</b>
+          <span id="dName">—</span>
+        </div>
+        <div class="price">
+          <b id="dPrice">—</b>
+          <span id="dChange">—</span>
+        </div>
+        <button class="icon-btn" id="dClose" type="button" aria-label="إغلاق">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+        </button>
+      </div>
+
+      <div class="badges" id="badges" aria-live="polite"></div>
+
+      <div class="chart-tools">
+        <div class="intervals" id="intervals">
+          <button type="button" data-i="1m">1د</button>
+          <button type="button" data-i="5m">5د</button>
+          <button type="button" data-i="15m">15د</button>
+          <button type="button" data-i="1h" class="on">١س</button>
+          <button type="button" data-i="4h">4س</button>
+          <button type="button" data-i="1d">يوم</button>
+        </div>
+        <div class="indicators" id="indicators">
+          <button type="button" data-ind="ma" class="on">MA</button>
+          <button type="button" data-ind="boll">BOLL</button>
+          <button type="button" data-ind="vol" class="on">VOL</button>
+          <button type="button" data-ind="rsi">RSI</button>
+        </div>
+      </div>
+
+      <div class="chart-box" id="chartBox">
+        <canvas id="chart" aria-label="رسم الشموع"></canvas>
+        <div class="chart-loading" id="chartLoading" hidden>جارٍ تحميل الشموع…</div>
+        <div class="chart-hint" id="chartHint">اسحب يميناً لتحميل ٥٠٠ شمعة أقدم</div>
+      </div>
+
+      <dl class="stats" id="stats"></dl>
+    </section>
+  </main>
+</div>
+
+<script src="stocks-page.js?v=stocks-1"></script>
+</body>
+</html>
