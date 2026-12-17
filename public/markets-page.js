@@ -172,7 +172,10 @@ function updateRows(list){
 }
 function render(){
   const body=$('mktBody');if(!body)return;
-  if(CAT==='tradfi'){body.dataset.sig='';body.innerHTML='';renderTradFi();ApexLoading.end(body);return;}
+  if(CAT!=='tradfi'&&window.ApexTradFi&&ApexTradFi.isMounted())ApexTradFi.unmount();
+  if(CAT==='tradfi'){body.dataset.sig='';body.innerHTML='';ApexLoading.end(body);
+    if(window.ApexTradFi){ApexTradFi.mount(body);return;}
+    renderTradFi();return;}
   if(CAT==='predict'){body.dataset.sig='';body.innerHTML='';renderPredict();ApexLoading.end(body);return;}
   if(CAT==='crypto'&&SUB==='options'){body.dataset.sig='';body.innerHTML='';renderOptions();ApexLoading.end(body);return;}
   if(!MARKETS_READY&&!MARKETS_FAILED){ApexLoading.begin(body);return;}
@@ -245,6 +248,7 @@ function renderTradFi(){
   body.innerHTML=html;
 }
 function openTf(sym){
+  if(window.ApexTradFi){ApexTradFi.open(sym);return;}
   const a=TRADFI.find(x=>x.sym===sym);const st=TF[sym];if(!a||!st)return;
   openTradeModal({title:esc(a.name)+' — '+sym,sub:'تداول تجريبي على '+esc(a.name)+'. السعر الحالي '+fmt(st.p,2)+'. حدّد مبلغ الهامش.',cur:'USDT',kind:'tradfi',ref:sym});
 }
