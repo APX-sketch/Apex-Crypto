@@ -513,6 +513,10 @@
     var pct = q.changePct;
     els.chg.textContent = pct == null ? '—' : pctTxt(pct);
     els.chg.className = 'stx-chg ' + (pct == null ? 'eq' : dirOf(pct));
+    els.px.classList.remove('up', 'dn', 'eq');
+    els.px.classList.add(pct == null ? 'eq' : dirOf(pct));
+    els.last.classList.remove('up', 'dn', 'eq');
+    els.last.classList.add(pct == null ? 'eq' : dirOf(pct));
     els.high.textContent = q.high ? nf(q.high) : '—';
     els.low.textContent = q.low ? nf(q.low) : '—';
     els.vol.textContent = q.volume ? nf(q.volume, 0) : '—';

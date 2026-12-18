@@ -81,6 +81,13 @@ body.stx-lock { overflow: hidden !important; }
 .stx-prices { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .stx-px { font-size: 30px; font-weight: 800; letter-spacing: -.5px; direction: ltr; font-variant-numeric: tabular-nums; }
 .stx-chg { font-size: 13px; font-weight: 700; direction: ltr; font-variant-numeric: tabular-nums; }
+.stx-px { transition: color .18s ease; }
+.stx-px.up { color: #0ecb81; }
+.stx-px.dn { color: #f6465d; }
+.stx-px.eq { color: #eaecef; }
+.stx-mid b.up { color: #0ecb81; }
+.stx-mid b.dn { color: #f6465d; }
+.stx-mid b.eq { color: #eaecef; }
 .stx-chg.up { color: #0ecb81; }
 .stx-chg.dn { color: #f6465d; }
 .stx-chg.eq { color: #8b95a5; }

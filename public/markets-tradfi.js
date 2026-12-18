@@ -79,6 +79,8 @@
     return n.toFixed(0);
   }
   function dirOf(v) { return v > 0 ? 'up' : v < 0 ? 'dn' : 'eq'; }
+  /* لون السعر حسب اليوم: صعود أخضر، هبوط أحمر، ثبات أبيض. */
+  function pxColor(v) { var n = Number(v); return n > 0 ? '#0ecb81' : n < 0 ? '#f6465d' : '#eaecef'; }
   /* ---------------- شعارات الشركات ---------------- */
   /* المصدر يحدَّد مرة واحدة: مسار السيرفر المخزَّن (أسرع وأخف)، وإن لم يكن
      مركّباً على السيرفر نرجع لصورة الشركة المباشرة. وأي رمز بلا شعار يبقى
@@ -436,7 +438,7 @@
       '</span>' +
       '<span class="tfx-main">' +
         '<span class="tfx-l1"><b>' + esc(it.code) + '<em>' + (it.market === 'hk' ? 'HK' : 'US') + '</em></b>' +
-          '<span class="tfx-px"><b data-f="p">' + (q ? px(q.price) : '—') + '</b>' +
+          '<span class="tfx-px"><b data-f="p" style="color:' + (q ? pxColor(q.changePct) : '#eaecef') + '">' + (q ? px(q.price) : '—') + '</b>' +
             '<span data-f="c" class="' + cls + '">' + (q ? pct(q.changePct) : '—') + '</span></span></span>' +
         '<span class="tfx-nm">' + esc(it.name) + '</span>' +
       '</span>' +
@@ -577,10 +579,7 @@
         var txt = px(q.price);
         var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
         if (pEl.textContent !== txt) pEl.textContent = txt;
-        if (prev != null) {
-          if (move) flashPrice(pEl, move);
-          else if (state.dir[sym]) flashPrice(pEl, 0);   // وقف بعد حركة: وميض أبيض مرة
-        }
+        try { pEl.style.setProperty('color', pxColor(q.changePct), 'important'); } catch (e) { pEl.style.color = pxColor(q.changePct); }
         state.dir[sym] = move;
       }
       if (cEl) {
@@ -659,6 +658,7 @@
 
   function paintSheetHeader(q) {
     var prev = state.shPrev;
+    if (shPx) { try { shPx.style.setProperty('color', pxColor(q.changePct), 'important'); } catch (e) { shPx.style.color = pxColor(q.changePct); } }
     var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
     shPx.textContent = px(q.price);
     if (prev != null && (move || state.shDir)) flashPrice(shPx, move);
@@ -918,6 +918,17 @@
   }
 
   /* ------------------------------ الواجهة العامة ------------------------------ */
+  /* فتح سهم مباشرة من رابط مثل markets.html?symbol=NVDA (قادمًا من المحفظة). */
+  (function autoOpenFromUrl() {
+    try {
+      var sp = new URLSearchParams(location.search);
+      var raw = sp.get('symbol') || sp.get('code');
+      if (!raw) return;
+      var key = String(raw).toUpperCase().replace(/BUSDT$/, '').replace(/USDT$/, '');
+      setTimeout(function () { try { window.ApexTradFi.open(key); } catch (e) { } }, 80);
+    } catch (e) { }
+  })();
+
   window.ApexTradFi = {
     __v: VERSION,
     mount: function () { show(); },
