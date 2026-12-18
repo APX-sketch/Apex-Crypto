@@ -15,7 +15,7 @@
   var VERSION = 'tfx-3';
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
-  var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 12000, QUOTE_MAX = 50;
+  var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, QUOTE_MAX = 50;
   var qTick = null;
   var TOKEN_KEYS = ['apex_token', 'token', 'auth_token', 'apex_user_token'];
   var INTERVALS = [['1m', '1د'], ['5m', '5د'], ['15m', '15د'], ['1h', '1س'], ['4h', '4س'], ['1d', 'يوم']];
@@ -202,8 +202,6 @@
         '<button class="tfx-back" type="button" aria-label="رجوع إلى الأسواق">' +
           '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>' +
         '<div class="tfx-title"><b>الأسهم</b><span>أسهم أمريكية وهونغ كونغ</span></div>' +
-        '<button class="tfx-act" type="button" aria-label="تحديث الأسعار">' +
-          '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>' +
       '</div>' +
       '<div class="tfx-nav" role="tablist">' +
         '<button type="button" role="tab" data-v="us" class="on">الأسهم الأمريكية</button>' +
@@ -280,14 +278,6 @@
   /* ------------------------------ الأحداث ------------------------------ */
   function bindEvents() {
     root.querySelector('.tfx-back').addEventListener('click', function () { hide(false); });
-    root.querySelector('.tfx-act').addEventListener('click', function () {
-      state.quotes = {}; state.prev = {};
-      var syms = Object.keys(state.visible);
-      if (state.sym) syms.push(state.sym);
-      loadQuotes(syms);
-      setLive('loading', 'جارٍ التحديث');
-    });
-
     navEl.addEventListener('click', function (e) {
       var b = e.target.closest('button[data-v]'); if (!b || b.disabled) return;
       var v = b.dataset.v;
@@ -438,7 +428,7 @@
       '</span>' +
       '<span class="tfx-main">' +
         '<span class="tfx-l1"><b>' + esc(it.code) + '<em>' + (it.market === 'hk' ? 'HK' : 'US') + '</em></b>' +
-          '<span class="tfx-px"><b data-f="p" style="color:' + (q ? pxColor(q.changePct) : '#eaecef') + '">' + (q ? px(q.price) : '—') + '</b>' +
+          '<span class="tfx-px"><b data-f="p">' + (q ? px(q.price) : '—') + '</b>' +
             '<span data-f="c" class="' + cls + '">' + (q ? pct(q.changePct) : '—') + '</span></span></span>' +
         '<span class="tfx-nm">' + esc(it.name) + '</span>' +
       '</span>' +
@@ -579,7 +569,6 @@
         var txt = px(q.price);
         var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
         if (pEl.textContent !== txt) pEl.textContent = txt;
-        try { pEl.style.setProperty('color', pxColor(q.changePct), 'important'); } catch (e) { pEl.style.color = pxColor(q.changePct); }
         state.dir[sym] = move;
       }
       if (cEl) {
@@ -658,7 +647,6 @@
 
   function paintSheetHeader(q) {
     var prev = state.shPrev;
-    if (shPx) { try { shPx.style.setProperty('color', pxColor(q.changePct), 'important'); } catch (e) { shPx.style.color = pxColor(q.changePct); } }
     var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
     shPx.textContent = px(q.price);
     if (prev != null && (move || state.shDir)) flashPrice(shPx, move);

@@ -15,7 +15,7 @@
   if (window.ApexStockAsset && window.ApexStockAsset.__v === VERSION) return;
 
   var TOKEN_KEYS = ['apex_token', 'token', 'auth_token', 'apex_user_token'];
-  var BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 6000, SLOW_MS = 15000;
+  var BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, SLOW_MS = 30000;
   var INTERVALS = [['1m', '1د'], ['5m', '5د'], ['15m', '15د'], ['1h', '1س'], ['4h', '4س'], ['1d', 'يوم']];
 
   var S = {
@@ -125,18 +125,13 @@
           '<span class="stx-mono" data-mono>--</span>' +
           '<div><b data-code>--</b><span data-name>—</span></div>' +
         '</div>' +
-        '<div class="stx-actions">' +
-          '<button class="stx-ic" type="button" data-close2 aria-label="إغلاق">' +
-            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>' +
-          '</button>' +
-        '</div>' +
+
       '</div>' +
       '<div class="stx-body">' +
         '<section class="stx-head">' +
           '<div class="stx-prices">' +
             '<b class="stx-px" data-px>—</b>' +
             '<span class="stx-chg eq" data-chg>—</span>' +
-            '<span class="stx-curname">USDT</span>' +
           '</div>' +
           '<div class="stx-stats">' +
             '<div><span>أعلى 24س</span><b data-high>—</b></div>' +
@@ -155,6 +150,7 @@
           '<div class="stx-book-empty" data-booknote>دفتر أوامر المنصة — لا توجد أوامر معلّقة</div>' +
         '</section>' +
         '<section class="stx-block stx-order">' +
+          '<div class="stx-obody">' +
           '<div class="stx-seg">' +
             '<button type="button" data-side="buy" class="on">شراء</button>' +
             '<button type="button" data-side="sell">بيع</button>' +
@@ -164,10 +160,10 @@
             '<button type="button" data-type="limit">أمر محدد</button>' +
           '</div>' +
           '<label class="stx-field" data-pricerow hidden><span>السعر</span>' +
-            '<input data-price type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"><em>USDT</em>' +
+            '<input data-price type="text" inputmode="decimal" autocomplete="off" placeholder="0.00">' +
           '</label>' +
           '<label class="stx-field"><span>الكمية</span>' +
-            '<input data-qty type="text" inputmode="decimal" autocomplete="off" placeholder="0"><em data-unit>—</em>' +
+            '<input data-qty type="text" inputmode="decimal" autocomplete="off" placeholder="0">' +
           '</label>' +
           '<div class="stx-pct">' +
             '<button type="button" data-p="0.25">25%</button>' +
@@ -176,11 +172,23 @@
             '<button type="button" data-p="1">100%</button>' +
           '</div>' +
           '<label class="stx-field"><span>الإجمالي</span>' +
-            '<input data-total type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"><em>USDT</em>' +
+            '<input data-total type="text" inputmode="decimal" autocomplete="off" placeholder="0.00">' +
           '</label>' +
-          '<div class="stx-pay"><span>الدفع من</span><b>المحفظة · USDT <span data-avail>—</span></b></div>' +
+          '<div class="stx-pay">' +
+            '<div class="line"><span>الدفع من</span><b>المحفظة · USDT</b></div>' +
+            '<div class="line"><span>المتاح</span><b class="bal" data-avail>—</b><em class="lock" data-lock hidden></em></div>' +
+          '</div>' +
           '<button class="stx-cta" type="button" data-submit>شراء</button>' +
           '<p class="stx-note" data-note>العمولة 0.10% تُحسب على السيرفر · التنفيذ داخل محفظة المنصة</p>' +
+          '</div>' +
+          '<div class="stx-guest" hidden>' +
+            '<div class="ic">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>' +
+            '</div>' +
+            '<p data-guestmsg>سجّل الدخول لعرض رصيد محفظتك والشراء والبيع</p>' +
+            '<button type="button" data-login>تسجيل الدخول</button>' +
+            '<span class="hint">نفس حساب المنصّة ومحفظتها — بلا محفظة منفصلة</span>' +
+          '</div>' +
         '</section>' +
         '<section class="stx-block stx-tabs">' +
           '<div class="stx-tabbar">' +
@@ -191,7 +199,8 @@
           '<div class="stx-pane" data-pane></div>' +
         '</section>' +
         '<section class="stx-block stx-chart" data-chart>' +
-          '<button class="stx-chart-h" type="button" data-charttoggle>الرسم البياني <b data-chartcode>—</b><i>⌄</i></button>' +
+          '<button class="stx-chart-h" type="button" data-charttoggle>الرسم البياني <b data-chartcode>—</b>' +
+            '<i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></i></button>' +
           '<div class="stx-chart-body">' +
             '<div class="stx-ints" data-ints></div>' +
             '<div class="stx-cv"><canvas></canvas><div class="ld" data-ld hidden>جارٍ التحميل…</div></div>' +
@@ -223,9 +232,9 @@
     els.priceRow = root.querySelector('[data-pricerow]');
     els.price = root.querySelector('[data-price]');
     els.qty = root.querySelector('[data-qty]');
-    els.unit = root.querySelector('[data-unit]');
     els.total = root.querySelector('[data-total]');
     els.avail = root.querySelector('[data-avail]');
+    els.lock = root.querySelector('[data-lock]');
     els.submit = root.querySelector('[data-submit]');
     els.note = root.querySelector('[data-note]');
     els.pane = root.querySelector('[data-pane]');
@@ -254,7 +263,6 @@
   function bindUi() {
     root.addEventListener('click', function (e) { if (e.target === root) close(); });
     root.querySelector('[data-close]').addEventListener('click', close);
-    root.querySelector('[data-close2]').addEventListener('click', close);
 
     root.querySelector('.stx-seg').addEventListener('click', function (e) {
       var b = e.target.closest('[data-side]');
@@ -328,7 +336,20 @@
     root.querySelector('[data-charttoggle]').addEventListener('click', function () {
       S.chartOpen = !S.chartOpen;
       els.chart.classList.toggle('open', S.chartOpen);
-      if (S.chartOpen) { requestAnimationFrame(function () { setupCanvas(); draw(); if (!S.bars.length) loadBars(null); }); }
+      if (S.chartOpen) {
+        requestAnimationFrame(function () {
+          setupCanvas(); draw();
+          if (!S.bars.length) loadBars(null);
+          setTimeout(function () {
+            try {
+              var body = root.querySelector('.stx-body');
+              var cr = els.chart.getBoundingClientRect();
+              var br = body.getBoundingClientRect();
+              body.scrollTo({ top: Math.max(0, body.scrollTop + (cr.top - br.top) - 8), behavior: 'smooth' });
+            } catch (e) {}
+          }, 90);
+        });
+      }
     });
 
     els.ints.addEventListener('click', function (e) {
@@ -340,6 +361,12 @@
       loadBars(null);
     });
 
+    root.querySelector('[data-login]').addEventListener('click', goLogin);
+    document.addEventListener('visibilitychange', function () {
+      if (!S.open) return;
+      if (document.hidden) stopTimers();
+      else { loadDepth(); if (!S.guest && !S.authPending) loadAccount(); startTimers(); }
+    });
     window.addEventListener('resize', onResize);
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.open) close(); });
     bindChart();
@@ -376,12 +403,11 @@
     S.orders = []; S.history = []; S.trades = []; S.account = null; S.depth = null;
     S.bars = []; S.more = true; S.view = { start: 0, end: 0 };
     S.side = 'buy'; S.type = 'market'; S.price = 0; S.qty = 0; S.total = 0;
-    S.tab = 'open'; S.guest = false; S.busy = false; S.err = '';
+    S.tab = 'open'; S.guest = false; S.authPending = true; S.busy = false; S.err = '';
     S.last = opts.quote ? num(opts.quote.price) : null;
 
     els.code.textContent = S.code;
     els.name.textContent = S.name + (S.market === 'hk' ? ' · HK' : ' · US');
-    els.unit.textContent = S.code;
     els.chartCode.textContent = S.code;
     els.mono.textContent = monogram(S.code);
     var titleWrap = root.querySelector('.stx-title');
@@ -452,8 +478,44 @@
   function loadAll() {
     loadDepth();
     loadBars(null);
-    if (!S.guest) { loadAccount(); loadOrders(); loadTrades(); }
-    else paintGuest();
+    paintAuth();
+    checkAuth();
+  }
+
+  /* التحقق من الجلسة قبل عرض أي شراء/بيع: /api/wallet/me خفيف بلا أسعار. */
+  function checkAuth() {
+    return api('/api/wallet/me').then(function () {
+      S.authPending = false;
+      S.guest = false;
+      paintAuth();
+      loadAccount(); loadOrders(); loadTrades();
+    }).catch(function (e) {
+      S.authPending = false;
+      S.guest = e.code === 401;
+      paintAuth();
+      if (!S.guest) loadAccount();
+    });
+  }
+
+  function paintAuth() {
+    if (!root) return;
+    var sec = root.querySelector('.stx-order');
+    var g = root.querySelector('.stx-guest');
+    if (!sec || !g) return;
+    var pending = !!S.authPending;
+    var locked = pending || S.guest;
+    sec.classList.toggle('is-guest', locked);
+    g.hidden = !locked;
+    var msg = g.querySelector('[data-guestmsg]');
+    var btn = g.querySelector('[data-login]');
+    if (pending) {
+      msg.textContent = 'جارٍ التحقق من تسجيل الدخول…';
+      btn.hidden = true;
+    } else {
+      msg.textContent = 'سجّل الدخول لعرض رصيد محفظتك والشراء والبيع';
+      btn.hidden = false;
+    }
+    paintAvail();
   }
 
   function loadDepth() {
@@ -513,10 +575,7 @@
     var pct = q.changePct;
     els.chg.textContent = pct == null ? '—' : pctTxt(pct);
     els.chg.className = 'stx-chg ' + (pct == null ? 'eq' : dirOf(pct));
-    els.px.classList.remove('up', 'dn', 'eq');
-    els.px.classList.add(pct == null ? 'eq' : dirOf(pct));
-    els.last.classList.remove('up', 'dn', 'eq');
-    els.last.classList.add(pct == null ? 'eq' : dirOf(pct));
+
     els.high.textContent = q.high ? nf(q.high) : '—';
     els.low.textContent = q.low ? nf(q.low) : '—';
     els.vol.textContent = q.volume ? nf(q.volume, 0) : '—';
@@ -533,10 +592,23 @@
     els.ask.textContent = a ? nf(a.price) : '—';
     els.askq.textContent = a ? nf(a.qty, 2) + ' · ' + a.orders + ' أمر' : '—';
     var sp = d.spreadPct;
-    els.spread.textContent = sp == null ? 'دفتر المنصة' : 'فرق ' + num(sp).toFixed(2) + '%';
-    var bq = b ? num(b.qty) : 0, aq = a ? num(a.qty) : 0;
-    var w = bq + aq > 0 ? (bq / (bq + aq)) * 100 : 50;
-    els.ratio.style.width = clamp(w, 3, 97) + '%';
+    var bar = els.ratio.parentNode;
+    if (d.empty) {
+      if (d.last) {
+        els.bid.textContent = nf(d.last);
+        els.ask.textContent = nf(d.last);
+        els.bidq.textContent = 'سعر السوق';
+        els.askq.textContent = 'سعر السوق';
+      }
+      els.spread.textContent = '—';
+      bar.style.display = 'none';
+    } else {
+      els.spread.textContent = sp == null ? 'دفتر المنصة' : 'فرق ' + num(sp).toFixed(2) + '%';
+      var bq = b ? num(b.qty) : 0, aq = a ? num(a.qty) : 0;
+      var w = bq + aq > 0 ? (bq / (bq + aq)) * 100 : 50;
+      els.ratio.style.width = clamp(w, 3, 97) + '%';
+      bar.style.display = '';
+    }
     els.booknote.textContent = d.empty
       ? 'دفتر أوامر المنصة — لا توجد أوامر معلّقة، التنفيذ بسعر السوق'
       : 'أفضل عرض/طلب من أوامر مستخدمي المنصة (مُجمّعة بالسعر)';
@@ -545,14 +617,19 @@
   function paintAvail() {
     if (S.guest) { els.avail.textContent = '—'; return; }
     if (S.side === 'sell') {
+      if (els.lock) els.lock.hidden = true;
       var h = holdingFor(S.code);
       els.avail.textContent = h ? nf(h.available, 6) + ' ' + S.code : '0 ' + S.code;
       return;
     }
+    if (els.lock) els.lock.hidden = true;
     var a = S.account;
     if (!a) { els.avail.textContent = '—'; return; }
     els.avail.textContent = nf(a.cash.available, 2);
-    if (a.cash.locked > 0) els.avail.textContent += ' (محجوز ' + nf(a.cash.locked, 2) + ')';
+    if (a.cash.locked > 0 && els.lock) {
+      els.lock.innerHTML = 'محجوز <span dir="ltr">' + nf(a.cash.locked, 2) + '</span>';
+      els.lock.hidden = false;
+    }
   }
 
   function paintAccount() {
@@ -573,6 +650,7 @@
 
   function paintCta() {
     if (!els.submit) return;
+    if (S.authPending) { els.submit.textContent = 'جارٍ التحقق…'; els.submit.disabled = true; return; }
     if (S.guest) {
       els.submit.textContent = 'تسجيل الدخول للمتابعة';
       els.submit.disabled = false;
@@ -589,10 +667,7 @@
   }
 
   function paintGuest() {
-    els.avail.textContent = '—';
-    els.submit.className = 'stx-cta guest';
-    els.submit.textContent = 'تسجيل الدخول للمتابعة';
-    els.submit.disabled = false;
+    paintAuth();
     paintPane();
   }
 
@@ -646,8 +721,8 @@
           '<span class="tag' + (o.side === 'sell' ? ' sell' : '') + '">' + tag + '</span>' +
           '<div><div class="t1">' + esc(o.code) + ' · ' + (o.type === 'limit' ? 'أمر محدد' : 'سوق') + '</div>' +
           '<div class="t2">' + nf(o.price) + ' × ' + nf(o.qty, 6) + '</div></div>' +
-          '<div class="t3">' + (o.type === 'limit' ? nf(o.price * o.qty, 2) + ' USDT' : nf(o.notional, 2) + ' USDT') +
-          '<small><button class="stx-cancel" type="button" data-cancel="' + esc(o.id) + '">إلغاء</button></small></div>' +
+          '<div class="t3">' + (o.type === 'limit' ? nf(o.price * o.qty, 2) : nf(o.notional, 2)) + '<small>USDT</small></div>' +
+          '<button class="stx-cancel" type="button" data-cancel="' + esc(o.id) + '">إلغاء</button>' +
           '</div>';
       }).join('');
       return;

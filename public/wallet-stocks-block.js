@@ -186,9 +186,9 @@
       return '<li class="wsb-row" data-code="' + esc(h.code) + '" title="افتح صفحة السهم">' +
         '<span class="c">' + esc(h.code) + '</span>' +
         '<span class="q">' + qty(h.amount) + '</span>' +
-        '<span class="p ' + cls + '">' + (h.price == null ? '—' : fmt(h.price, h.price >= 1 ? 3 : 5)) + '</span>' +
+        '<span class="p">' + (h.price == null ? '—' : fmt(h.price, h.price >= 1 ? 3 : 5)) + '</span>' +
         '<span class="ch ' + cls + '">' + (h.pct == null || !isFinite(h.pct) ? '—' : sign(h.pct) + Number(h.pct).toFixed(2) + '%') + '</span>' +
-        '<span class="v ' + dirOf(h.pnl) + '">' + (h.value == null ? '—' : fmt(h.value)) + '</span>' +
+        '<span class="v">' + (h.value == null ? '—' : fmt(h.value)) + '</span>' +
         '</li>';
     }).join('');
 
