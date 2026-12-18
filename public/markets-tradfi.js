@@ -82,7 +82,7 @@
   /* المصدر يحدَّد مرة واحدة: مسار السيرفر المخزَّن (أسرع وأخف)، وإن لم يكن
      مركّباً على السيرفر نرجع لصورة الشركة المباشرة. وأي رمز بلا شعار يبقى
      على الحرفين الأولين — قسم التحميل لا يعلق أبداً. */
-  var LOGO_MODE = '', LOGO_PENDING = [], LOGO_STEP_FAILS = 0;
+  var LOGO_MODE = '', LOGO_PENDING = [], LOGO_STEP_FAILS = 0, LOGO_FAILED = {}, LOGO_QUEUE = [], LOGO_TIMER = null, LOGO_SRC = {};
   function logoUrl(code, mkt, mode) {
     if (mode === 'direct') {
       var c = mkt === 'hk' ? code + '.HK' : code;
@@ -101,19 +101,56 @@
         while (LOGO_PENDING.length) { var im = LOGO_PENDING.shift(); im.dataset.done = ''; ensureLogo(im); }
       });
   }
+  function logoKey(code, mkt) { return String(code || '') + '|' + (mkt || 'us'); }
+
   function ensureLogo(img) {
     if (!img || img.dataset.done === '1') return;
+    if (LOGO_FAILED[img.dataset.code]) { img.dataset.done = '1'; img.classList.add('bad'); return; }
     img.dataset.done = '1';
+    var known = LOGO_SRC[logoKey(img.dataset.code, img.dataset.mkt)];
+    if (known) { img.dataset.step = '2'; img.src = known; return; }
     if (!LOGO_MODE) { LOGO_PENDING.push(img); return; }
     img.dataset.step = '1';
     img.src = logoUrl(img.dataset.code, img.dataset.mkt, LOGO_MODE);
+  }
+
+  /* متوسط سطوع الشعار: شعار أبيض على مربّع أبيض = غير مرئي، فنقلب المربّع غامقاً. */
+  function toneTile(img) {
+    var av = img.parentNode;
+    if (!av || av.classList.contains('dk')) return;
+    try {
+      var cv = document.createElement('canvas'); cv.width = cv.height = 16;
+      var g = cv.getContext('2d'); g.drawImage(img, 0, 0, 16, 16);
+      var d = g.getImageData(0, 0, 16, 16).data, sum = 0, n = 0;
+      for (var i = 0; i < d.length; i += 4) {
+        if (d[i + 3] > 128) { sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; n++; }
+      }
+      if (n && sum / n > 198) av.classList.add('dk');
+    } catch (e) { /* صورة خارجية بلا CORS: نترك المربّع فاتحاً */ }
+  }
+
+  /* تحميل شعارات الصفحة: الظاهر أولاً، وبعده بقية الصفوف بهدوء (بلا ازدحام طلبات). */
+  function primeLogos() {
+    clearTimeout(LOGO_TIMER);
+    LOGO_QUEUE = Array.prototype.slice.call(listEl.querySelectorAll('img.tfx-lg[data-code]'));
+    LOGO_QUEUE.splice(0, 9).forEach(ensureLogo);
+    (function step() {
+      if (!LOGO_QUEUE.length) return;
+      ensureLogo(LOGO_QUEUE.shift());
+      LOGO_TIMER = setTimeout(step, 80);
+    })();
   }
   /* تُربط على أي حاوية فيها شعارات: تُظهر الصورة عند وصولها، وتُخفيها عند
      فشلها (فيظهر الحرفان)، وتجرّب المصدر المباشر مرة واحدة قبل الاستسلام. */
   function bindLogoScope(scope) {
     scope.addEventListener('load', function (e) {
       var t = e.target;
-      if (t && t.tagName === 'IMG' && t.className && t.className.indexOf('tfx-lg') >= 0) t.classList.add('on');
+      if (t && t.tagName === 'IMG' && t.className && t.className.indexOf('tfx-lg') >= 0) {
+        toneTile(t);
+        t.classList.add('on');
+        t.dataset.step = '2';
+        if (t.dataset.code) LOGO_SRC[logoKey(t.dataset.code, t.dataset.mkt)] = t.src;
+      }
     }, true);
     scope.addEventListener('error', function (e) {
       var t = e.target;
@@ -125,6 +162,7 @@
         return;
       }
       t.classList.add('bad');
+      if (t.dataset.code) LOGO_FAILED[t.dataset.code] = 1;
     }, true);
   }
 
@@ -383,7 +421,8 @@
     return '<div class="tfx-row" role="button" tabindex="0" data-sym="' + esc(it.symbol) + '">' +
       '<span class="tfx-av ' + (it.market === 'hk' ? 'hk' : '') + '">' +
         '<span class="tfx-mono">' + esc(monogram(it.code)) + '</span>' +
-        '<img class="tfx-lg" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"' +
+        '<img ' + (LOGO_SRC[logoKey(it.code, it.market)] ? 'class="tfx-lg on" data-done="1" data-step="2" src="' + esc(LOGO_SRC[logoKey(it.code, it.market)]) + '"' : 'class="tfx-lg"') +
+          ' alt="" decoding="async" referrerpolicy="no-referrer"' +
           ' data-code="' + esc(it.code) + '" data-mkt="' + (it.market === 'hk' ? 'hk' : 'us') + '">' +
       '</span>' +
       '<span class="tfx-main">' +
@@ -410,6 +449,7 @@
     listEl.innerHTML = state.items.map(rowHtml).join('') + '<div class="tfx-more">' + (state.done ? 'عرضت كل الأسهم المتاحة' : 'جارٍ تحميل المزيد…') + '</div>';
     state.sig = state.items.map(function (x) { return x.symbol; }).join(',');
     observeRows();
+    primeLogos();
     renderCounts();
   }
 
