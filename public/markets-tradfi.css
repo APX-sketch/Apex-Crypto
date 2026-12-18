@@ -35,13 +35,16 @@ html[data-theme=light] .tfx-h{background:linear-gradient(135deg,#fff,#eef1f6)}
 .tfx-title span{display:block;font-size:10.5px;color:var(--tfx-muted);font-weight:700;margin-top:2px}
 
 /* ---------------- التبويب (US / HK) ---------------- */
-.tfx-seg{flex:0 0 auto;display:flex;gap:4px;margin:10px 12px 0;padding:4px;background:var(--tfx-panel2);border-radius:13px;border:1px solid var(--tfx-line)}
-.tfx-seg button{flex:1;min-width:0;border:0;background:none;color:var(--tfx-muted);font-size:12.5px;font-weight:800;padding:9px 4px;border-radius:10px;
-  display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
-.tfx-seg button i{font-style:normal;font-size:10px;font-weight:800;opacity:.75;background:rgba(138,148,163,.18);padding:1px 6px;border-radius:999px}
-.tfx-seg button.on{background:linear-gradient(135deg,#f8d979,#e0a615);color:#231a02}
-.tfx-seg button.on i{background:rgba(35,26,2,.16);opacity:.9}
-.tfx-seg button[disabled]{opacity:.45;pointer-events:none}
+/* شريط أنواع السوق: أفقي بيتزحلق، والفعّال بخط ذهبي تحته */
+.tfx-nav{flex:0 0 auto;display:flex;gap:2px;margin-top:6px;padding:0 8px;overflow-x:auto;overflow-y:hidden;
+  border-bottom:1px solid var(--tfx-line);scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.tfx-nav::-webkit-scrollbar{display:none}
+.tfx-nav button{position:relative;flex:0 0 auto;border:0;background:none;color:var(--tfx-muted);
+  font-size:12.5px;font-weight:800;letter-spacing:-.2px;padding:11px 7px 12px;white-space:nowrap}
+.tfx-nav button.on{color:var(--tfx-txt)}
+.tfx-nav button.on::after{content:'';position:absolute;inset-inline:7px;bottom:-1px;height:3px;border-radius:3px 3px 0 0;
+  background:linear-gradient(135deg,#f8d979,#e0a615);box-shadow:0 0 12px rgba(224,166,21,.45)}
+.tfx-nav button[disabled]{opacity:.4;pointer-events:none}
 
 /* ---------------- البحث + شريط العدّاد ---------------- */
 .tfx-srch{flex:0 0 auto;display:flex;align-items:center;gap:8px;margin:10px 12px 0;height:40px;padding:0 11px;
@@ -51,13 +54,6 @@ html[data-theme=light] .tfx-h{background:linear-gradient(135deg,#fff,#eef1f6)}
 .tfx-srch input::placeholder{color:#5c6675}
 .tfx-srch .tfx-clear{border:0;background:none;color:var(--tfx-muted);font-size:16px;line-height:1;padding:0 2px;display:none}
 .tfx-srch.has .tfx-clear{display:block}
-.tfx-meta{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;
-  padding:9px 16px 7px;font-size:10.5px;color:var(--tfx-muted);font-weight:700}
-.tfx-live{display:inline-flex;align-items:center;gap:5px}
-.tfx-live i{width:6px;height:6px;border-radius:50%;background:var(--tfx-up);box-shadow:0 0 0 3px rgba(14,203,129,.16)}
-.tfx-live[data-s=loading] i{background:var(--tfx-gold);box-shadow:0 0 0 3px rgba(240,180,41,.16);animation:tfxPulse 1s infinite}
-.tfx-live[data-s=error] i{background:var(--tfx-down);box-shadow:0 0 0 3px rgba(246,70,93,.16)}
-@keyframes tfxPulse{50%{opacity:.35}}
 
 /* ---------------- القائمة ---------------- */
 .tfx-scroll{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
@@ -95,6 +91,11 @@ html[data-theme=light] .tfx-av.dk .tfx-lg{background:#1b2431}
 @keyframes tfxFxD{from{background:rgba(246,70,93,.18)}to{background:transparent}}
 .tfx-px b.fu{animation:tfxFxU .7s ease-out;border-radius:5px}
 .tfx-px b.fd{animation:tfxFxD .7s ease-out;border-radius:5px}
+@keyframes tfxFxE{from{background:rgba(203,213,225,.18)}to{background:transparent}}
+.tfx-px b.fe{animation:tfxFxE .5s ease-out;border-radius:5px}
+.tfx-sh-p b.fu{animation:tfxFxU .7s ease-out;border-radius:6px}
+.tfx-sh-p b.fd{animation:tfxFxD .7s ease-out;border-radius:6px}
+.tfx-sh-p b.fe{animation:tfxFxE .5s ease-out;border-radius:6px}
 .tfx-px span{flex:0 0 auto;font-size:10.5px;font-weight:900;direction:ltr;font-variant-numeric:tabular-nums;
   padding:3px 6px;border-radius:7px;min-width:54px;text-align:center}
 .tfx-px span.up{color:#0ecb81;background:rgba(14,203,129,.13)}
@@ -166,7 +167,7 @@ html[data-theme=light] .tfx-av.dk .tfx-lg{background:#1b2431}
 @media(max-width:360px){
   .tfx-tools{gap:4px;padding:0 10px 9px;flex-wrap:wrap;row-gap:6px;overflow:visible}
   .tfx-tools button{font-size:9.5px;padding:5px 6px;min-width:24px;border-radius:7px}
-  .tfx-seg button{font-size:12px}
+  .tfx-nav button{font-size:11.5px;padding:11px 5px 12px;letter-spacing:-.3px}
   .tfx-title b{font-size:15px}
 }
 @media(min-width:520px){ .tfx,.tfx-sh{box-shadow:0 0 0 1px #1b232e} }

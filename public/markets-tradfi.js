@@ -16,6 +16,7 @@
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
   var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 12000, QUOTE_MAX = 50;
+  var qTick = null;
   var TOKEN_KEYS = ['apex_token', 'token', 'auth_token', 'apex_user_token'];
   var INTERVALS = [['1m', '1د'], ['5m', '5د'], ['15m', '15د'], ['1h', '1س'], ['4h', '4س'], ['1d', 'يوم']];
 
@@ -36,14 +37,14 @@
   };
 
   var state = {
-    market: 'us', query: '', offset: 0, items: [], counts: { all: 0, us: 0, hk: 0 },
+    market: 'us', query: '', offset: 0, items: [], counts: { all: 0, us: 0, hk: 0 }, dir: {},
     done: false, loading: false, booted: false, guest: false, error: '',
     quotes: {}, prev: {}, visible: {}, sig: '',
     sym: '', code: '', name: '', mkt: 'us', interval: '1h', bars: [], more: true, loadingBars: false,
     ind: { ma: true, vol: true }, view: { start: 0, end: 0 }, drag: null
   };
 
-  var root, listEl, countEl, liveEl, segEl, srchEl, srchInput, sheetEl, canvas, ctx, cvBox, hintEl, ldEl;
+  var root, listEl, countEl, liveEl, navEl, srchEl, srchInput, sheetEl, canvas, ctx, cvBox, hintEl, ldEl;
   var statsEl, shCode, shName, shPx, shChg, shAv;
   var mounted = false, pushed = false, lastCat = '', timer = null, io = null, bodyOverflow = '';
 
@@ -202,17 +203,17 @@
         '<button class="tfx-act" type="button" aria-label="تحديث الأسعار">' +
           '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>' +
       '</div>' +
-      '<div class="tfx-seg" role="tablist">' +
-        '<button type="button" role="tab" data-m="us" class="on">أمريكا <i data-c="us">—</i></button>' +
-        '<button type="button" role="tab" data-m="hk">هونغ كونغ <i data-c="hk">—</i></button>' +
+      '<div class="tfx-nav" role="tablist">' +
+        '<button type="button" role="tab" data-v="us" class="on">الأسهم الأمريكية</button>' +
+        '<button type="button" role="tab" data-v="hk">أسهم هونغ كونغ</button>' +
+        '<button type="button" role="tab" data-v="spot">التداول الفوري</button>' +
+        '<button type="button" role="tab" data-v="fut">الآجلة</button>' +
       '</div>' +
       '<div class="tfx-srch">' +
         '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>' +
         '<input type="search" inputmode="search" autocomplete="off" placeholder="ابحث عن سهم…" aria-label="بحث في الأسهم">' +
         '<button class="tfx-clear" type="button" aria-label="مسح البحث">✕</button>' +
       '</div>' +
-      '<div class="tfx-meta"><span class="tfx-cnt">—</span>' +
-        '<span class="tfx-live" data-s="idle"><i></i><span>غير متصل</span></span></div>' +
       '<div class="tfx-scroll" role="list"></div>';
     document.body.appendChild(root);
 
@@ -244,7 +245,7 @@
     listEl = root.querySelector('.tfx-scroll');
     countEl = root.querySelector('.tfx-cnt');
     liveEl = root.querySelector('.tfx-live');
-    segEl = root.querySelector('.tfx-seg');
+    navEl = root.querySelector('.tfx-nav');
     srchEl = root.querySelector('.tfx-srch');
     srchInput = srchEl.querySelector('input');
     canvas = sheetEl.querySelector('canvas');
@@ -285,10 +286,22 @@
       setLive('loading', 'جارٍ التحديث');
     });
 
-    segEl.addEventListener('click', function (e) {
-      var b = e.target.closest('button[data-m]'); if (!b || b.disabled) return;
-      state.market = b.dataset.m;
-      Array.prototype.forEach.call(segEl.querySelectorAll('button'), function (x) {
+    navEl.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-v]'); if (!b || b.disabled) return;
+      var v = b.dataset.v;
+
+      /* التداول الفوري: يرجّعك على تبويب العملات الرقمية بنفس الصفحة (بلا تنقّل) */
+      if (v === 'spot') { lastCat = 'crypto'; hide(false); return; }
+      /* الآجلة: صفحة العقود الحقيقية عندك */
+      if (v === 'fut') {
+        root.classList.remove('on');
+        try { location.href = 'futures.html'; } catch (err) { }
+        return;
+      }
+
+      if (state.market === v && state.items.length) return;
+      state.market = v;
+      Array.prototype.forEach.call(navEl.querySelectorAll('button'), function (x) {
         x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b ? 'true' : 'false');
       });
       loadList(true);
@@ -389,6 +402,7 @@
 
   /* ------------------------------ القائمة ------------------------------ */
   function setLive(stateName, text) {
+    if (!liveEl) return;
     liveEl.dataset.s = stateName;
     liveEl.lastElementChild.textContent = text;
   }
@@ -396,12 +410,7 @@
   function renderCounts() {
     var c = state.counts || {};
     var all = c.all || (c.us || 0) + (c.hk || 0);
-    Array.prototype.forEach.call(segEl.querySelectorAll('i[data-c]'), function (i) {
-      i.textContent = (c[i.dataset.c] || 0) ? String(c[i.dataset.c]) : '—';
-    });
-    countEl.textContent = state.query
-      ? (state.items.length + ' نتيجة من ' + all)
-      : (all ? all + ' سهماً · ' + (c.us || 0) + ' أمريكي · ' + (c.hk || 0) + ' هونغ كونغ' : '—');
+    if (!countEl) return;
   }
 
   function skeleton() {
@@ -443,20 +452,18 @@
     if (!state.items.length) {
       stateBox(state.query ? '🔍' : '🏦', state.query ? 'لا نتائج' : 'لا توجد أسهم',
         state.query ? 'جرّب رمزاً آخر مثل NVDA أو اسم الشركة.' : 'تعذّر جلب قائمة الأسهم حالياً.', state.query ? '' : 'retry');
-      countEl.textContent = '—';
       return;
     }
     listEl.innerHTML = state.items.map(rowHtml).join('') + '<div class="tfx-more">' + (state.done ? 'عرضت كل الأسهم المتاحة' : 'جارٍ تحميل المزيد…') + '</div>';
     state.sig = state.items.map(function (x) { return x.symbol; }).join(',');
     observeRows();
-    primeLogos();
     renderCounts();
   }
 
   function loadList(reset) {
     if (state.loading) return;
     if (reset) {
-      state.offset = 0; state.items = []; state.done = false; state.quotes = {}; state.prev = {}; state.error = '';
+      state.offset = 0; state.items = []; state.done = false; state.quotes = {}; state.prev = {}; state.dir = {}; state.error = '';
       state.sig = '';
       skeleton();
     }
@@ -475,8 +482,7 @@
       state.done = items.length < PAGE;
       renderRows();
       setLive('live', 'مباشر');
-      var syms = items.map(function (x) { return x.symbol; });
-      if (syms.length) loadQuotes(syms);
+      scheduleQuotes();
     }).catch(function (err) {
       state.loading = false;
       if (err.code === 401 && !state.guestListed) { fallbackList(); return; }
@@ -515,7 +521,7 @@
       state.items = items;
       state.done = true;
       state.counts = { all: items.length, us: items.length, hk: 0 };
-      var hkBtn = segEl.querySelector('button[data-m="hk"]');
+      var hkBtn = navEl.querySelector('button[data-v="hk"]');
       if (hkBtn) { hkBtn.disabled = true; hkBtn.title = 'يتاح بعد تسجيل الدخول'; }
       renderRows();
       setLive('live', 'عرض عام');
@@ -529,6 +535,17 @@
     });
   }
 
+  /* طلب واحد لكل الصفوف الظاهرة، مؤجّل 140ms حتى لا يتكرر مع كل حدث تمرير. */
+  function scheduleQuotes() {
+    if (qTick) return;
+    qTick = setTimeout(function () {
+      qTick = null;
+      var syms = Object.keys(state.visible || {});
+      if (state.sym) syms.push(state.sym);
+      if (syms.length) loadQuotes(syms);
+    }, 140);
+  }
+
   function loadQuotes(symbols) {
     var list = Array.from(new Set(symbols.filter(Boolean))).slice(0, QUOTE_MAX);
     if (!list.length) return Promise.resolve();
@@ -540,6 +557,15 @@
     }).catch(function () { });
   }
 
+  /* وميض السعر: صعود = أخضر، هبوط = أحمر، ثبات بعد حركة = أبيض.
+     دالة وحدة تُستعمل بالقائمة وبترويسة الشارت. */
+  function flashPrice(el, move) {
+    if (!el) return;
+    el.classList.remove('fu', 'fd', 'fe');
+    void el.offsetWidth;
+    el.classList.add(move > 0 ? 'fu' : move < 0 ? 'fd' : 'fe');
+  }
+
   function paint(symbols) {
     symbols.forEach(function (sym) {
       var q = state.quotes[sym]; if (!q) return;
@@ -549,13 +575,13 @@
       if (pEl) {
         pEl.classList.toggle('st', !!q.stale);
         var txt = px(q.price);
-        if (pEl.textContent !== txt) {
-          pEl.textContent = txt;
-          if (prev != null && q.price !== prev) {
-            pEl.classList.remove('fu', 'fd'); void pEl.offsetWidth;
-            pEl.classList.add(q.price > prev ? 'fu' : 'fd');
-          }
+        var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
+        if (pEl.textContent !== txt) pEl.textContent = txt;
+        if (prev != null) {
+          if (move) flashPrice(pEl, move);
+          else if (state.dir[sym]) flashPrice(pEl, 0);   // وقف بعد حركة: وميض أبيض مرة
         }
+        state.dir[sym] = move;
       }
       if (cEl) {
         cEl.textContent = pct(q.changePct);
@@ -579,9 +605,10 @@
         if (en.isIntersecting) {
           state.visible[sym] = 1;
           ensureLogo(en.target.querySelector('img.tfx-lg'));
+          scheduleQuotes();
         } else delete state.visible[sym];
       });
-    }, { root: listEl, rootMargin: '160px' });
+    }, { root: listEl, rootMargin: '120px' });
     Array.prototype.forEach.call(listEl.querySelectorAll('.tfx-row[data-sym]'), function (el) { io.observe(el); });
   }
 
@@ -625,7 +652,11 @@
   }
 
   function paintSheetHeader(q) {
+    var prev = state.shPrev;
+    var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
     shPx.textContent = px(q.price);
+    if (prev != null && (move || state.shDir)) flashPrice(shPx, move);
+    state.shDir = move; state.shPrev = q.price;
     shChg.textContent = pct(q.changePct);
     shChg.className = dirOf(q.changePct);
     paintStats();
