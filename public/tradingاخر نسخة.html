@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+
+<html dir="rtl" lang="ar">
+<head>
+<script src="guest-session.js"></script>
+<link href="guest-session.css" rel="stylesheet"/>
+<meta charset="utf-8"/>
+<script src="api-config.js"></script>
+<meta content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" name="viewport"/>
+<title>Apex — التداول</title>
+<script src="trading-update-1.js?v=chart-info-2"></script>
+<script src="trading-update-2.js?v=chart-info-2"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--bg:#0b0e11;--card:#12161c;--card2:#161b22;--line:#1f2731;--txt:#eaecef;--mut:#848e9c;
+--gold1:#f8d979;--gold2:#e0a615;--green:#0ecb81;--red:#f6465d;--yellow:#e0a615}
+html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Tahoma,Arial,sans-serif}
+.app{max-width:480px;margin:0 auto;min-height:100vh;background:var(--bg);position:relative;padding-bottom:84px}
+.top{display:flex;align-items:center;gap:10px;padding:12px 14px;position:sticky;top:0;z-index:20;background:rgba(11,14,17,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.back{width:30px;height:30px;border:none;background:var(--card2);color:var(--txt);border-radius:9px;font-size:18px}
+.pair{font-weight:800;font-size:17px}
+.pair small{color:var(--mut);font-weight:600;font-size:12px}
+.pairhd{display:flex;flex-direction:column;gap:1px;margin-inline-start:6px}
+.pairtop{display:flex;align-items:center;gap:5px;font-weight:800;font-size:18px;line-height:1.15}
+.pairtop small{color:var(--mut);font-weight:600;font-size:13px}
+.caret{color:var(--mut);font-size:11px;transform:translateY(1px)}
+.pairsub{color:var(--mut);font-size:12px;font-weight:600;line-height:1;margin-top:2px}
+.topicons{margin-inline-start:auto;display:flex;align-items:center;gap:17px}
+.icbtn{background:none;border:none;padding:0;display:flex;align-items:center;cursor:pointer;transition:transform .12s ease}
+.icbtn:active{transform:scale(.82)}
+.icbtn svg{display:block}
+.star-off svg{fill:none !important;stroke:var(--mut) !important}
+@keyframes starPop{0%{transform:scale(1)}35%{transform:scale(1.45)}65%{transform:scale(.88)}100%{transform:scale(1)}}
+.star-pop svg{animation:starPop .42s cubic-bezier(.34,1.56,.64,1)}
+@keyframes bellRing{0%,100%{transform:rotate(0)}18%{transform:rotate(16deg)}36%{transform:rotate(-13deg)}54%{transform:rotate(9deg)}72%{transform:rotate(-5deg)}}
+.bell-ring svg{animation:bellRing .62s ease;transform-origin:50% 15%}
+.aibadge{color:#fff;border:1px solid rgba(236,72,153,.55);border-radius:5px;padding:2px 7px;font-size:11px;font-weight:800;line-height:1.3;background:linear-gradient(135deg,#a855f7,#ec4899);box-shadow:0 0 8px rgba(168,85,247,.4);cursor:pointer}
+.aibadge:active{transform:scale(.94)}
+.aichat-mask{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:90;display:none}
+.aichat-mask.on{display:block}
+.aichat{position:fixed;left:0;right:0;bottom:0;z-index:91;background:var(--card,#181a20);border-radius:16px 16px 0 0;max-height:82vh;display:none;flex-direction:column;box-shadow:0 -8px 30px rgba(0,0,0,.5)}
+.aichat.on{display:flex}
+.aichat .ac-h{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,.07)}
+.aichat .ac-h .ac-ic{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#a855f7,#ec4899);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;color:#fff}
+.aichat .ac-h .ac-t{flex:1}
+.aichat .ac-h .ac-t b{font-size:14px}
+.aichat .ac-h .ac-t small{display:block;color:var(--mut,#848e9c);font-size:11px}
+.aichat .ac-h .ac-x{background:none;border:none;color:var(--mut,#848e9c);font-size:22px;cursor:pointer;padding:0 4px}
+.aichat .ac-body{flex:1;overflow-y:auto;padding:14px 14px 6px;display:flex;flex-direction:column;gap:10px}
+.ac-msg{max-width:86%;padding:10px 13px;border-radius:12px;font-size:13.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.ac-msg.ai{align-self:flex-start;background:var(--card2,#20232b);border:1px solid rgba(255,255,255,.05);border-top-left-radius:3px}
+.ac-msg.me{align-self:flex-end;background:linear-gradient(135deg,#a855f7,#ec4899);color:#fff;border-top-right-radius:3px}
+.ac-sugg{display:flex;flex-wrap:wrap;gap:7px;padding:4px 14px 8px}
+.ac-sugg button{background:var(--card2,#20232b);border:1px solid rgba(255,255,255,.1);color:var(--txt,#eaecef);border-radius:16px;padding:6px 12px;font-size:12px;cursor:pointer}
+.ac-sugg button:active{transform:scale(.95)}
+.ac-in{display:flex;gap:8px;padding:10px 14px 16px;border-top:1px solid rgba(255,255,255,.07)}
+.ac-in input{flex:1;background:var(--card2,#20232b);border:1px solid rgba(255,255,255,.1);border-radius:22px;padding:11px 15px;color:var(--txt,#eaecef);font-size:13.5px;outline:none}
+.ac-in button{background:linear-gradient(135deg,#a855f7,#ec4899);border:none;color:#fff;border-radius:50%;width:42px;height:42px;font-size:17px;cursor:pointer;flex:none}
+.conn{margin-inline-start:auto;font-size:11px;color:var(--mut);display:flex;align-items:center;gap:5px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--red)}
+.dot.live{background:var(--green);box-shadow:0 0 6px var(--green)}
+.symtabs{display:flex;gap:7px;overflow-x:auto;padding:10px 14px;scrollbar-width:none}
+.symtabs::-webkit-scrollbar{display:none}
+.symtab{white-space:nowrap;padding:6px 12px;border-radius:20px;background:var(--card2);color:var(--mut);font-size:13px;font-weight:700;border:1px solid transparent}
+.symtab.on{color:#05070a;background:linear-gradient(135deg,var(--gold1),var(--gold2));border-color:var(--gold2)}
+.phead{padding:2px 16px 8px}
+.price{font-size:26px;font-weight:800}
+.chg{font-size:13px;font-weight:700}
+.up{color:var(--green)}.down{color:var(--red)}
+/* وميض السعر عند كل تحديث */
+@keyframes pxUp{0%{background:rgba(14,203,129,.30)}100%{background:transparent}}
+@keyframes pxDn{0%{background:rgba(246,70,93,.30)}100%{background:transparent}}
+.price{border-radius:8px;padding:0 6px;display:inline-block;transition:color .2s}
+.price.fl-up{color:var(--green);animation:pxUp .7s ease-out}
+.price.fl-dn{color:var(--red);animation:pxDn .7s ease-out}
+.price.fl-eq{color:var(--txt)}
+/* الشريط السفلي (نفس شريط index) */
+.bnav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;
+  display:grid;grid-template-columns:repeat(5,1fr);background:#0f1216;border-top:1px solid var(--line);
+  padding:8px 0 calc(8px + env(safe-area-inset-bottom));z-index:30}
+.bnav a{display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--mut);text-decoration:none;font-size:10px;font-weight:700}
+.bnav a svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8}
+.bnav a.active{color:var(--gold2)}
+.stats{display:flex;gap:16px;margin-top:6px;font-size:11px;color:var(--mut)}
+.stats b{display:block;color:var(--txt);font-size:12px;margin-top:2px}
+.ivtabs{display:flex;gap:6px;padding:0 14px 8px}
+.ivtab{padding:4px 10px;border-radius:7px;background:var(--card2);color:var(--mut);font-size:12px;font-weight:700}
+.ivtab.on{color:var(--yellow);background:#20262e}
+.chartwrap{position:relative;margin:0;background:var(--card);border-top:1px solid var(--line);border-bottom:1px solid var(--line);overflow:hidden}
+.chartwrap a,#tv-attr-logo{display:none !important}
+.chartbox{position:relative;width:100%}
+.chartmark{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;pointer-events:none;z-index:2;opacity:.1;user-select:none}
+.chartmark svg{width:94px;height:94px;fill:none;stroke:var(--yellow);stroke-width:6;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 5px var(--yellow)) drop-shadow(0 0 13px var(--yellow))}
+.chartmark .nm{font-size:20px;font-weight:900;letter-spacing:5px;color:var(--yellow);line-height:1;text-shadow:0 0 10px var(--yellow)}
+.chartmax{position:absolute;bottom:10px;left:10px;z-index:4;width:38px;height:38px;display:flex;align-items:center;justify-content:center;background:rgba(22,27,34,.9);border:1px solid var(--line);border-radius:10px;color:var(--txt);cursor:pointer;padding:0;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);box-shadow:0 2px 8px rgba(0,0,0,.35);-webkit-tap-highlight-color:transparent;transition:background .15s,border-color .15s}
+.chartmax svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2.2}
+.chartmax:active{background:var(--yellow);border-color:var(--yellow);color:#0b0e11}
+.charttools{position:absolute;top:8px;left:8px;z-index:5;display:flex;gap:6px}
+.charttools button{width:32px;height:32px;display:flex;align-items:center;justify-content:center;background:rgba(22,27,34,.9);border:1px solid var(--line);border-radius:8px;color:var(--txt);cursor:pointer;padding:0;-webkit-tap-highlight-color:transparent;transition:background .15s,border-color .15s}
+.charttools button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.charttools button.on{background:var(--yellow);border-color:var(--yellow);color:#0b0e11}
+.chartwrap.max .chartmax{bottom:calc(env(safe-area-inset-bottom) + 12px)}
+.chartwrap.max{position:fixed;inset:0;left:0;transform:none;margin:0;z-index:999;background:var(--card);border:0;max-width:none;width:100vw;height:100vh;padding-top:env(safe-area-inset-top)}
+.chartwrap.max #chart{height:calc(100vh - 70px)}
+#chart{width:100%;height:46vh;min-height:300px}
+#volpane{width:100%;height:90px}
+#rsipane{width:100%;height:84px;border-top:1px solid var(--line)}
+.malegend{display:flex;gap:14px;padding:7px 12px 2px;font-size:10px;font-weight:700;color:var(--mut);flex-wrap:wrap}
+.malegend span{display:flex;align-items:center;gap:5px}
+.malegend i{width:12px;height:3px;border-radius:2px;display:inline-block}
+.rsilbl{display:flex;align-items:center;gap:6px;padding:6px 12px 2px;font-size:10px;font-weight:700;color:var(--mut)}
+.rsilbl b{color:#c99bff}
+/* الأوامر المعلّقة */
+.pendwrap{margin:4px 12px 0}
+.pend{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:7px;font-size:12px}
+.pend .pside{font-weight:800;padding:3px 8px;border-radius:7px;font-size:11px}
+.pend .pside.buy{color:var(--green);background:rgba(14,203,129,.12)}
+.pend .pside.sell{color:var(--red);background:rgba(246,70,93,.12)}
+.pend .pinfo{flex:1;line-height:1.5}
+.pend .pinfo small{color:var(--mut)}
+.pend .pcancel{border:1px solid var(--line);background:var(--card2);color:#f6465d;border-radius:8px;padding:6px 10px;font-size:11px;font-weight:700}
+.chartLd{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:13px}
+.actions{display:flex;gap:12px;padding:14px 12px 8px;align-items:stretch}
+.acticons{display:flex;gap:4px;flex:0 0 auto}
+.actbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:44px;padding:6px 4px;border:none;background:transparent;color:var(--mut);cursor:pointer;border-radius:10px}
+.actbtn:active{background:var(--card2)}
+.actbtn svg{width:21px;height:21px;stroke:var(--txt);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.actbtn .actlbl{font-size:10px;font-weight:700;color:var(--mut)}
+.actbtn .dot3{display:flex;gap:3px}
+.actbtn .dot3 i{width:4px;height:4px;border-radius:50%;background:var(--txt)}
+/* شريط أقسام المحتوى */
+.ctabs{display:flex;align-items:center;gap:16px;padding:6px 16px 4px;overflow-x:auto;scrollbar-width:none}
+.ctabs::-webkit-scrollbar{display:none}
+.ctab{white-space:nowrap;padding:5px 0;background:none;border:none;color:var(--mut);font-size:13.5px;font-weight:700;cursor:pointer;position:relative;flex:0 0 auto}
+.ctab.on{color:var(--yellow);font-weight:800}
+.ctab.on::after{content:'';position:absolute;bottom:-2px;left:50%;transform:translateX(-50%);width:18px;height:2.5px;border-radius:2px;background:var(--yellow)}
+.cview{padding:0 14px 14px}
+.cv-load{padding:40px 10px;text-align:center;color:var(--mut);font-size:12.5px}
+.cv-soon{padding:46px 20px;text-align:center}
+.cv-soon-ic{font-size:34px;margin-bottom:10px}
+.cv-soon b{display:block;font-size:16px;margin-bottom:6px}
+.cv-soon p{color:var(--mut);font-size:12.5px;line-height:1.8;max-width:300px;margin:0 auto}
+.info-hero{display:flex;align-items:center;gap:10px;padding:14px 2px 10px}
+.info-ic{width:40px;height:40px;border-radius:50%;background:var(--card2,#1a1d26);display:flex;align-items:center;justify-content:center;font-weight:800;color:var(--yellow);font-size:15px;flex:0 0 auto;overflow:hidden}
+.info-ic img{width:100%;height:100%;object-fit:cover}
+.info-hero .ih-nm{font-size:15px;font-weight:800}
+.info-hero .ih-sym{color:var(--mut);font-size:11.5px}
+.info-hero .ih-px{margin-inline-start:auto;text-align:left}
+.info-hero .ih-px b{font-size:16px}
+.info-hero .ih-px span{display:block;font-size:11.5px;font-weight:700}
+.info-grid{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line,#272b36);border:1px solid var(--line,#272b36);border-radius:10px;overflow:hidden;margin-top:6px}
+.info-cell{background:var(--bg,#0c0e14);padding:11px 12px}
+.info-cell .k{color:var(--mut);font-size:11px;margin-bottom:3px}
+.info-cell .v{font-size:13px;font-weight:700}
+.info-cell.full{grid-column:1 / -1}
+.info-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.info-links a{display:inline-flex;align-items:center;gap:5px;background:var(--card2,#1a1d26);border:1px solid var(--line,#272b36);color:var(--txt,#eee);font-size:11.5px;font-weight:700;padding:7px 12px;border-radius:20px;text-decoration:none}
+.info-desc{color:var(--mut);font-size:12px;line-height:1.9;margin-top:12px}
+.info-note{color:var(--mut);font-size:10.5px;margin-top:12px;text-align:center;opacity:.7}
+.dv-sec{margin-top:12px}
+.dv-sec .seclbl{margin-bottom:6px}
+.dv-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dv-card{background:var(--card2,#1a1d26);border:1px solid var(--line,#272b36);border-radius:10px;padding:11px 12px}
+.dv-card .k{color:var(--mut);font-size:11px;margin-bottom:4px}
+.dv-card .v{font-size:14px;font-weight:800}
+.bigbtn{flex:1;border:none;border-radius:14px;padding:16px 0;font-size:17px;font-weight:800;color:#05070a}
+.buy{background:linear-gradient(135deg,#12d68a,#0ecb81)}
+.sell{background:linear-gradient(135deg,#ff5e73,#f6465d)}
+.feebar{display:flex;justify-content:space-between;align-items:center;margin:0 14px 6px;font-size:11px;color:var(--mut)}
+.feebar b{color:var(--gold1)}
+.seclbl{padding:12px 16px 6px;font-weight:800;font-size:14px;display:flex;justify-content:space-between;align-items:center}
+.seclbl span{color:var(--mut);font-size:11px;font-weight:600}
+.tape{margin:0 12px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.tapehd,.taperow{display:grid;grid-template-columns:1.1fr 1fr 1fr .8fr;gap:4px;padding:8px 12px;font-size:12px}
+.tapehd{color:var(--mut);font-size:11px;border-bottom:1px solid var(--line)}
+.taperow{border-bottom:1px solid #0f1318}
+.taperow .p{font-weight:700}
+.taperow .t{color:var(--mut);text-align:end}
+.taperow.mine{background:rgba(240,185,11,.06)}
+.mtag{color:var(--yellow);font-size:9px;font-weight:800}
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;display:none}
+.mask.on{display:block}
+.sheet{position:fixed;left:50%;transform:translateX(-50%) translateY(100%);top:0;bottom:0;width:100%;max-width:480px;background:var(--bg);z-index:50;transition:transform .28s ease;overflow-y:auto;padding-bottom:24px}
+.sheet.on{transform:translateX(-50%) translateY(0)}
+.sh-top{display:flex;align-items:center;gap:10px;padding:14px 16px 8px;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid var(--line)}
+.sh-top .x{background:var(--card2);border:none;color:var(--txt);font-size:18px;width:30px;height:30px;border-radius:9px}
+.bstabs{display:flex;gap:8px;padding:10px 16px 4px}
+.bstab{flex:1;text-align:center;padding:11px;border-radius:11px;background:var(--card);color:var(--mut);font-size:14px;font-weight:800;border:1px solid transparent}
+.bstab.buy.on{background:rgba(14,203,129,.14);color:var(--green);border-color:rgba(14,203,129,.4)}
+.bstab.sell.on{background:rgba(246,70,93,.14);color:var(--red);border-color:rgba(246,70,93,.4)}
+.ord-grid{display:grid;grid-template-columns:1fr .92fr;gap:12px;padding:6px 16px 0}
+.ord-book{display:flex;flex-direction:column}
+.bookhd{display:flex;justify-content:space-between;color:var(--mut);font-size:10.5px;font-weight:600;padding:0 6px 5px}
+.otabs{display:flex;gap:8px;padding:4px 16px 10px}
+.otab{flex:1;text-align:center;padding:8px;border-radius:9px;background:var(--card);color:var(--mut);font-size:13px;font-weight:700}
+.otab.on{color:var(--txt);background:#232a33}
+.sh-body{padding:0 16px}
+.avail{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin:6px 0 10px}
+.avail b{color:var(--txt)}
+.fld{background:var(--card);border:1px solid var(--line);border-radius:11px;display:flex;align-items:center;padding:0 10px;margin-bottom:9px;height:48px}
+.fld .lab{color:var(--mut);font-size:12px;min-width:44px}
+.fld input{flex:1;background:none;border:none;color:var(--txt);font-size:15px;text-align:center;font-weight:700;outline:none;width:100%}
+.fld .unit{color:var(--mut);font-size:12px}
+.stepper{width:26px;height:26px;border-radius:7px;border:none;background:#232a33;color:var(--txt);font-size:16px;font-weight:800}
+.pcts{display:flex;gap:6px;margin:2px 0 12px}
+.pct{flex:1;text-align:center;padding:7px 0;border-radius:8px;background:var(--card);color:var(--mut);font-size:12px;font-weight:700}
+.book{display:flex;flex-direction:column;gap:2px;margin:0 0 12px;font-size:11px}
+.brow{display:flex;justify-content:space-between;position:relative;padding:2px 6px;z-index:1}
+.brow .bg{position:absolute;top:0;bottom:0;right:0;z-index:-1;opacity:.14}
+.brow.ask .bg{background:var(--red)}.brow.bid .bg{background:var(--green)}
+.brow .bp{font-weight:700}.brow.ask .bp{color:var(--red)}.brow.bid .bp{color:var(--green)}
+.brow .bq{color:var(--mut)}
+.bmid{text-align:center;padding:5px 0;font-weight:800;font-size:14px}
+.confirm{width:100%;border:none;border-radius:12px;padding:15px;font-size:16px;font-weight:800;color:#05070a;margin-top:4px}
+/* شريط نسبة المشترين/البائعين */
+.ratio{padding:10px 16px 2px}
+.ratio .rtop{display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:4px}
+.ratio .rtop .b{color:var(--green)}.ratio .rtop .s{color:var(--red)}
+.rbar{display:flex;height:7px;border-radius:4px;overflow:hidden;background:var(--card)}
+.rbar .rbuy{background:var(--green);transition:width .3s}.rbar .rsell{background:var(--red);transition:width .3s}
+/* خيارات TP/SL + طلب مجزأ */
+.chkrow{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);margin:2px 0 9px;cursor:pointer}
+.chkrow input{width:15px;height:15px;accent-color:var(--gold2)}
+/* تبويب الأوامر المعلّقة/الصفقات داخل شاشة الأمر */
+.otb{padding:12px 16px 0}
+.otb-tabs{display:flex;gap:18px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.otb-tab{padding:8px 0;font-size:13px;font-weight:800;color:var(--mut);border-bottom:2px solid transparent}
+.otb-tab.on{color:var(--txt);border-bottom-color:var(--gold2)}
+/* رصيد/أموال متاحة داخل شاشة الأمر (نمط بينانس) */
+.obbal{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line)}
+.obbal:last-child{border-bottom:none}
+.obbal .bc{width:34px;height:34px;flex:0 0 auto;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;color:var(--yellow)}
+.obbal .bn{flex:1;min-width:0}
+.obbal .bn b{font-size:13px;display:block}
+.obbal .bn small{font-size:10.5px;color:var(--mut)}
+.obbal .ba{text-align:end}
+.obbal .ba b{font-size:13px;display:block}
+.obbal .ba small{font-size:10.5px;color:var(--mut)}
+.obfund{margin-top:12px;padding:12px 0 18px;border-top:1px solid var(--line)}
+.obfund-row{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:var(--mut);margin-bottom:8px}
+.obfund-row b{color:var(--txt);font-size:14px;direction:ltr}
+.obfund-link{display:block;font-size:12px;font-weight:700;color:var(--yellow);text-decoration:none}
+.obfund-link:active{opacity:.7}
+.err{color:var(--red);font-size:12px;text-align:center;min-height:16px;margin:2px 0}
+.toast{position:fixed;left:50%;top:16%;transform:translateX(-50%);background:#232a33;border:1px solid var(--line);color:var(--txt);padding:10px 16px;border-radius:10px;font-size:13px;z-index:99;opacity:0;transition:.25s;pointer-events:none;max-width:90%;text-align:center}
+.almask{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:60;display:none}
+.almask.on{display:block}
+.aldlg{position:fixed;left:50%;top:50%;transform:translate(-50%,-46%);width:92%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:16px;z-index:70;padding:16px;display:none;box-shadow:0 20px 50px rgba(0,0,0,.6)}
+.aldlg.on{display:block}
+.al-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.al-hd b{font-size:15px}
+.al-x{background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer;line-height:1}
+.al-cur{color:var(--mut);font-size:12px;margin-bottom:12px}
+.al-cur b{color:var(--txt);direction:ltr}
+.al-dirs{display:flex;gap:8px;margin-bottom:12px}
+.al-dir{flex:1;padding:10px 4px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--mut);font-size:12px;font-weight:700;cursor:pointer}
+.al-dir.on{border-color:var(--yellow);color:var(--yellow);background:rgba(240,185,11,.08)}
+.al-inp{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--txt);font-size:16px;text-align:center;direction:ltr;margin-bottom:12px}
+.al-save{width:100%;padding:12px;border:0;border-radius:10px;background:var(--yellow);color:#1c1c1c;font-weight:800;font-size:14px;cursor:pointer}
+.al-note{font-size:11px;color:var(--mut);margin-top:8px;text-align:center;line-height:1.5}
+.al-list{margin-top:12px;display:flex;flex-direction:column;gap:6px;max-height:34vh;overflow-y:auto}
+.al-item{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:12px}
+.al-item .al-txt{direction:ltr}
+.al-item .al-del{background:none;border:0;color:var(--red);cursor:pointer;font-size:15px;flex:0 0 auto}
+.al-item.done{opacity:.5}
+.al-empty{color:var(--mut);font-size:12px;text-align:center;padding:6px}
+.icbtn.bell-on svg{stroke:var(--yellow)}
+.toast.on{opacity:1}
+/* ===== إضافات وضع التداول ===== */
+.pairtop{cursor:pointer}
+.pairtop .caret{transition:transform .2s ease}
+.pairtop.open .caret{transform:rotate(180deg)}
+.symdrop{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.5);display:none}
+.symdrop.on{display:block}
+.symdrop .panel{position:absolute;top:0;inset-inline-start:0;width:100%;max-width:480px;left:50%;transform:translateX(-50%);background:var(--bg);border-bottom:1px solid var(--line);border-radius:0 0 14px 14px;padding:10px 0 8px;max-height:70vh;overflow-y:auto;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+.symdrop .sd-search{margin:4px 14px 8px;display:flex;align-items:center;gap:8px;background:var(--card2);border-radius:9px;padding:8px 11px}
+.symdrop .sd-search input{flex:1;background:none;border:none;outline:none;color:var(--txt);font-size:13px}
+.sd-item{display:flex;align-items:center;justify-content:space-between;padding:11px 16px;cursor:pointer;border-bottom:1px solid rgba(31,39,49,.5)}
+.sd-item:hover,.sd-item.on{background:var(--card2)}
+.sd-item .nm b{font-weight:800;font-size:14px}
+.sd-item .nm small{color:var(--mut);font-size:11px;margin-inline-start:4px}
+.sd-item .nm .sub{display:block;color:var(--mut);font-size:11px;margin-top:1px}
+.sd-item .px{text-align:end;font-weight:700;font-size:13px}
+.sd-item .pc{font-size:11px;font-weight:700}
+.indtabs{display:flex;gap:8px;overflow-x:auto;padding:2px 14px 8px;scrollbar-width:none;align-items:center}
+.indtabs::-webkit-scrollbar{display:none}
+.ind-ic{flex:0 0 auto;color:var(--mut);display:flex;align-items:center}
+.indtab{flex:0 0 auto;white-space:nowrap;color:var(--mut);font-size:12px;font-weight:800;padding:3px 2px;border-bottom:2px solid transparent;cursor:pointer}
+.indtab.on{color:var(--yellow);border-bottom-color:var(--yellow)}
+.perfrow{display:flex;gap:0;flex-wrap:wrap;padding:8px 10px;margin:0 14px 8px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.perfrow .pf{flex:1 1 16.6%;text-align:center;padding:4px 2px}
+.perfrow .pf .lb{display:block;color:var(--mut);font-size:10px;margin-bottom:3px}
+.perfrow .pf .vl{font-size:12px;font-weight:800}
+.mkt{margin:0 14px 10px}
+.mkt-tabs{display:flex;gap:0;border-bottom:1px solid var(--line);margin-bottom:8px}
+.mkt-tab{flex:1;text-align:center;padding:9px 4px;color:var(--mut);font-size:12.5px;font-weight:800;cursor:pointer;border-bottom:2px solid transparent}
+.mkt-tab.on{color:var(--txt);border-bottom-color:var(--yellow)}
+.ob-row{position:relative;display:flex;justify-content:space-between;font-size:11.5px;padding:2px 8px;font-weight:600}
+.ob-row .q{color:var(--mut);z-index:1}
+.ob-row .p{z-index:1}
+.ob-row .bar{position:absolute;top:0;bottom:0;inset-inline-end:0;opacity:.16}
+.ob-row.bid .p{color:var(--green)}.ob-row.bid .bar{background:var(--green)}
+.ob-row.ask .p{color:var(--red)}.ob-row.ask .bar{background:var(--red)}
+.ob-mid{text-align:center;padding:7px;font-size:15px;font-weight:800;border-block:1px solid var(--line);margin:4px 0}
+.tr-row{display:flex;justify-content:space-between;font-size:11.5px;padding:3px 8px;font-weight:600}
+.tr-row .tt{color:var(--mut)}
+.grid-info{padding:14px;text-align:center;color:var(--mut);font-size:12px;line-height:1.9}
+.grid-info b{color:var(--yellow)}
+.grid-wrap{padding:10px}
+.grid-intro{color:var(--mut);font-size:11.5px;line-height:1.8;margin-bottom:10px}
+.grid-intro b{color:var(--yellow)}
+.grid-form{display:flex;flex-direction:column;gap:8px}
+.gfld{display:flex;align-items:center;gap:8px;background:var(--card2,#1a1d26);border:1px solid var(--line,#272b36);border-radius:10px;padding:8px 10px}
+.gfld span{flex:0 0 78px;color:var(--mut);font-size:11.5px}
+.gfld input{flex:1;background:transparent;border:0;outline:none;color:var(--txt,#eee);font-size:14px;font-weight:700;text-align:left;direction:ltr;min-width:0}
+.gfld em{flex:0 0 auto;color:var(--mut);font-size:11px;font-style:normal}
+.grid-prefill{display:flex;gap:8px}
+.grid-prefill .pct{flex:1}
+.grid-calc{font-size:11.5px;color:var(--mut);line-height:1.9;padding:2px 4px}
+.grid-calc b{color:var(--txt,#eee)}
+.grid-active{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.gactive-card{background:var(--card2,#1a1d26);border:1px solid var(--line,#272b36);border-radius:10px;padding:10px}
+.gactive-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.gactive-top .gsym{font-weight:800;font-size:13px}
+.gactive-top .gdel{color:var(--red,#f6465d);font-size:11px;cursor:pointer;background:none;border:0}
+.gactive-row{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);padding:1px 0}
+.gactive-row b{color:var(--txt,#eee);font-weight:700}
+.sd-fav{color:var(--yellow);font-size:13px;width:16px;text-align:center;flex:0 0 auto}
+.sd-nm{flex:1;display:flex;flex-direction:column;line-height:1.25;margin-inline-start:8px}
+.sd-nm b{font-weight:800;font-size:14px;display:inline}
+.sd-nm small{color:var(--mut);font-size:11px}
+.sd-nm em{color:var(--mut);font-size:11px;font-style:normal}
+.sd-px{text-align:end;font-weight:700;font-size:13px;min-width:84px}
+.sd-cg{font-size:12px;font-weight:800;min-width:66px;text-align:end}
+.sd-empty{padding:26px;text-align:center;color:var(--mut);font-size:12px}
+.perf-cell{flex:1 1 16.6%;text-align:center;padding:4px 2px;display:flex;flex-direction:column;gap:3px}
+.perf-lbl{color:var(--mut);font-size:10px}
+.perf-val{font-size:12px;font-weight:800}
+.ob-head{display:flex;justify-content:space-between;color:var(--mut);font-size:10.5px;padding:0 8px 4px}
+.ob-row .ob-bg{position:absolute;top:0;bottom:0;inset-inline-end:0;opacity:.16}
+.ob-row .ob-p{z-index:1}.ob-row .ob-q{color:var(--mut);z-index:1}
+.ob-row.bid .ob-p{color:var(--green)}.ob-row.bid .ob-bg{background:var(--green)}
+.ob-row.ask .ob-p{color:var(--red)}.ob-row.ask .ob-bg{background:var(--red)}
+.dp-wrap{display:flex;gap:0}
+.dp-col{flex:1}
+.dp-row{position:relative;display:flex;justify-content:space-between;font-size:10.5px;padding:2px 7px;font-weight:600}
+.dp-bg{position:absolute;top:0;bottom:0;inset-inline-start:0;background:var(--green);opacity:.14}
+.dp-bg.ask{background:var(--red);inset-inline-start:auto;inset-inline-end:0}
+.dp-p{z-index:1}.dp-c{color:var(--mut);z-index:1}
+.tr-head{display:flex;justify-content:space-between;color:var(--mut);font-size:10.5px;padding:0 8px 4px}
+.tr-head span{flex:1}
+.tr-head span:nth-child(2){text-align:center}
+.tr-head span:last-child{text-align:end}
+.tr-row .tr-t{color:var(--mut)}
+.tr-row span{flex:1}
+.tr-row span:nth-child(2){text-align:center}
+.tr-row span:last-child{text-align:end}
+.ob-row .ob-p,.ob-row .ob-q{flex:1}
+.ob-row .ob-q{text-align:end}
+.mk-empty{padding:24px;text-align:center;color:var(--mut);font-size:12px}
+/* ===== دفتر الأوامر — مظهر احترافي ===== */
+.ob-head{display:flex;color:var(--mut);font-size:10px;padding:2px 10px 5px;font-weight:700}
+.ob-head span{flex:1}.ob-head span:nth-child(2){text-align:center}.ob-head span:last-child{text-align:end}
+.ob-row{position:relative;display:flex;align-items:center;font-size:11.5px;padding:3px 10px;font-weight:600;cursor:pointer;transition:background .1s}
+.ob-row:hover{background:rgba(255,255,255,.045)}
+.ob-row .ob-p,.ob-row .ob-q,.ob-row .ob-t{z-index:1;flex:1;font-variant-numeric:tabular-nums}
+.ob-row .ob-p{text-align:start;font-weight:700}
+.ob-row .ob-q{text-align:center;color:var(--mut)}
+.ob-row .ob-t{text-align:end;color:var(--mut);opacity:.82}
+.ob-row .ob-bg{position:absolute;top:0;bottom:0;inset-inline-end:0;opacity:.2;border-radius:3px 0 0 3px}
+.ob-row.bid .ob-p{color:var(--green)}.ob-row.bid .ob-bg{background:linear-gradient(270deg,rgba(14,203,129,.55),transparent)}
+.ob-row.ask .ob-p{color:var(--red)}.ob-row.ask .ob-bg{background:linear-gradient(270deg,rgba(246,70,93,.55),transparent)}
+.ob-mid{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-block:1px solid var(--line);margin:4px 0;background:var(--card2,#1a1d26)}
+.ob-mid .obm-px{font-size:17px;font-weight:900;font-variant-numeric:tabular-nums}
+.ob-mid.up .obm-px{color:var(--green)}.ob-mid.down .obm-px{color:var(--red)}
+.ob-mid .obm-sp{font-size:10.5px;color:var(--mut);font-weight:700}
+/* ===== مخطط العمق ===== */
+.dpchart{padding:8px 6px 2px}
+.dpchart svg{width:100%;height:160px;display:block}
+.dp-axis{display:flex;justify-content:space-between;font-size:10px;color:var(--mut);padding:5px 6px 2px;font-variant-numeric:tabular-nums;font-weight:700}
+.dp-axis .up{color:var(--green)}.dp-axis .down{color:var(--red)}
+/* ===== شريط أقسام التداول (تحويل/فوري/أسهم/توقع + القائمة) ===== */
+.ttabs{display:flex;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg);overflow-x:auto;scrollbar-width:none}
+.ttabs::-webkit-scrollbar{display:none}
+.ttab{white-space:nowrap;padding:7px 12px;border-radius:9px;background:transparent;color:var(--mut);font-size:13px;font-weight:800;border:none;cursor:pointer;flex:0 0 auto}
+.ttab.on{color:var(--txt);background:var(--card2)}
+.ttab.on b{color:var(--yellow)}
+.ttools{margin-inline-start:auto;display:flex;align-items:center;gap:6px;flex:0 0 auto;padding-inline-start:6px}
+.ttool{width:34px;height:32px;border:none;background:var(--card2);color:var(--txt);border-radius:9px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.ttool:active{transform:scale(.9)}
+.ttool svg{width:19px;height:19px;stroke:var(--txt);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.ttool .dot3{display:flex;gap:2.5px}
+.ttool .dot3 i{width:3.5px;height:3.5px;border-radius:50%;background:var(--txt)}
+/* ===== شيت سفلي عام (القائمة/السجل/الأرصدة/الطلبات) ===== */
+.sheetmask{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:94;display:none}
+.sheetmask.on{display:block}
+.bsheet{position:fixed;left:0;right:0;bottom:0;z-index:95;max-width:480px;margin:0 auto;background:var(--card);border-radius:18px 18px 0 0;transform:translateY(100%);transition:transform .26s cubic-bezier(.2,.8,.25,1);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 -8px 30px rgba(0,0,0,.55)}
+.bsheet.on{transform:translateY(0)}
+.bs-h{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.bs-h b{font-size:15px;flex:1}
+.bs-h .bs-x{background:none;border:none;color:var(--mut);font-size:22px;cursor:pointer;padding:0 4px}
+.bs-body{overflow-y:auto;padding:10px 14px 24px}
+/* شبكة أيقونات القائمة */
+.mgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px 4px}
+.mcell{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 4px;border-radius:12px;cursor:pointer;background:transparent;border:none;color:var(--txt)}
+.mcell:active{background:var(--card2)}
+.mcell .mic{width:46px;height:46px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center}
+.mcell .mic svg{width:23px;height:23px;stroke:var(--yellow);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mcell span{font-size:11.5px;font-weight:700;color:var(--txt);text-align:center;line-height:1.3}
+.mcell .mic.gold{background:linear-gradient(135deg,var(--gold1),var(--gold2))}
+.mcell .mic.gold svg{stroke:#05070a}
+.msechd{font-size:12px;font-weight:800;color:var(--mut);margin:14px 2px 6px}
+/* تبويبات السجل */
+.hstabs{display:flex;gap:8px;padding:2px 2px 12px}
+.hstab{flex:1;text-align:center;padding:9px;border-radius:10px;background:var(--card2);color:var(--mut);font-size:12.5px;font-weight:800;cursor:pointer;border:1px solid transparent}
+.hstab.on{color:var(--txt);background:#20262e;border-color:var(--line)}
+.hrow{display:flex;align-items:center;gap:8px;padding:11px 4px;border-bottom:1px solid var(--line);font-size:12.5px}
+.hrow .hx{flex:1;min-width:0}
+.hrow .hx b{display:block;font-size:13px;margin-bottom:2px}
+.hrow .hx small{color:var(--mut);font-size:11px}
+.hrow .hv{text-align:end;font-weight:800;direction:ltr}
+.pill-buy{color:var(--green)}
+.pill-sell{color:var(--red)}
+.hempty{padding:30px;text-align:center;color:var(--mut);font-size:12.5px}
+/* أرصدة */
+.brow{display:flex;align-items:center;gap:10px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.brow .bcoin{width:34px;height:34px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:var(--yellow)}
+.brow .bnm{flex:1}
+.brow .bnm b{display:block;font-size:13.5px}
+.brow .bnm small{color:var(--mut);font-size:11px}
+.brow .bamt{text-align:end;direction:ltr}
+.brow .bamt b{display:block;font-size:13.5px}
+.brow .bamt small{color:var(--mut);font-size:11px}
+/* ===== (A) شريط التنقل العلوي (تحويل/فوري/أسهم/توقع) ===== */
+.tnav{display:flex;align-items:center;gap:18px;padding:9px 16px 6px;overflow-x:auto;scrollbar-width:none;background:var(--bg);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:21}
+.tnav::-webkit-scrollbar{display:none}
+.tnav-i{white-space:nowrap;background:none;border:none;color:var(--mut);font-size:14px;font-weight:700;cursor:pointer;padding:4px 0;position:relative;flex:0 0 auto}
+.tnav-i.on{color:var(--txt);font-weight:800}
+.tnav-i.on::after{content:'';position:absolute;bottom:-6px;left:0;right:0;height:3px;border-radius:3px;background:var(--yellow)}
+/* ===== (B) مفتاح التداول الافتراضي ===== */
+.demobar{display:flex;align-items:center;gap:8px;padding:8px 14px 0}
+.demobar .dlbl{font-size:12.5px;font-weight:700;color:var(--mut);display:flex;align-items:center;gap:6px}
+.demobar .dlbl svg{width:15px;height:15px;stroke:var(--mut);fill:none;stroke-width:1.8}
+.demobar.on .dlbl{color:var(--yellow)}
+.demobar.on .dlbl svg{stroke:var(--yellow)}
+.dswitch{margin-inline-start:auto;position:relative;width:42px;height:23px;flex:0 0 auto}
+.dswitch input{opacity:0;width:0;height:0;position:absolute}
+.dsl{position:absolute;inset:0;background:var(--card2);border:1px solid var(--line);border-radius:20px;transition:.2s;cursor:pointer}
+.dsl::before{content:'';position:absolute;width:17px;height:17px;border-radius:50%;background:#848e9c;top:2px;right:2px;transition:.2s}
+.dswitch input:checked + .dsl{background:rgba(224,166,21,.25);border-color:var(--yellow)}
+.dswitch input:checked + .dsl::before{background:var(--yellow);transform:translateX(-19px)}
+.demo-banner{display:none;margin:8px 14px 0;padding:8px 12px;border-radius:10px;background:rgba(224,166,21,.12);border:1px solid rgba(224,166,21,.4);color:var(--yellow);font-size:11.5px;font-weight:700;text-align:center}
+.demo-banner.on{display:block}
+/* ===== (C) تبويبات البيانات السفلية (طلبات/أرصدة/بوتات) ===== */
+.dtabs-wrap{margin-top:10px;border-top:1px solid var(--line)}
+.dtabs{display:flex;align-items:center;gap:18px;padding:10px 16px 0}
+.dtab{white-space:nowrap;background:none;border:none;color:var(--mut);font-size:13.5px;font-weight:700;cursor:pointer;padding:5px 0 8px;position:relative;flex:0 0 auto}
+.dtab.on{color:var(--txt);font-weight:800}
+.dtab.on::after{content:'';position:absolute;bottom:0;left:0;right:0;height:2.5px;border-radius:2px;background:var(--yellow)}
+.dtab .dtc{color:var(--mut);font-weight:700;font-size:12px}
+.dtpanel{padding:8px 14px 14px}
+.dt-empty{padding:28px 10px;text-align:center;color:var(--mut);font-size:12.5px}
+.dt-empty .dte-ic{font-size:30px;margin-bottom:8px;opacity:.6}
+.dt-ord{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.dt-ord .dto-x{flex:1;min-width:0}
+.dt-ord .dto-x b{display:block;font-size:12.5px;margin-bottom:2px}
+.dt-ord .dto-x small{color:var(--mut);font-size:11px}
+.dt-ord .dto-cancel{background:var(--card2);border:1px solid var(--line);color:var(--mut);font-size:11px;font-weight:700;padding:6px 12px;border-radius:8px;cursor:pointer;flex:0 0 auto}
+.dt-create{display:block;width:100%;margin-top:10px;background:rgba(224,166,21,.14);border:1px solid var(--yellow);color:var(--yellow);font-size:13px;font-weight:800;padding:11px;border-radius:10px;cursor:pointer}
+.dt-bot{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:11px;margin-bottom:8px}
+.dt-bot .dtb-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.dt-bot .dtb-top b{font-size:13px}
+.dt-bot .dtb-top .dtb-tag{font-size:10px;color:#05070a;background:var(--green);padding:2px 7px;border-radius:5px;font-weight:800}
+.dt-bot .dtb-row{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);padding:1px 0}
+.dt-bot .dtb-row b{color:var(--txt);font-weight:700}
+.dt-bot .dtb-del{color:var(--red);font-size:11px;background:none;border:0;cursor:pointer;margin-top:4px;padding:0}
+.trade-coin-icon{position:relative;display:inline-flex;width:32px;height:32px;flex:0 0 32px;align-items:center;justify-content:center;border-radius:50%;background:#202832;color:#e0a615;font-size:11px;overflow:hidden}
+.trade-coin-icon img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:1}
+.trade-coin-icon img.loaded{opacity:1}
+.trade-coin-icon:has(img.loaded)>span{visibility:hidden}
+</style>
+<script src="i18n.js"></script>
+<script src="news-swipe-off.js?v=auth-brand-20261214-4"></script><script src="apx-brand-fix.js?v=auth-brand-20261214-4"></script><script defer src="chart-label-cleanup.js?v=status-strip-20261216"></script>
+</head>
+<body>
+<div class="app">
+<!-- شريط التنقل العلوي: تحويل العملة / التداول الفوري / الأسهم / توقّع -->
+<div class="tnav">
+<button class="tnav-i" data-chart-event="event-15">تحويل العملة</button>
+<button class="tnav-i on" data-chart-event="event-16">التداول الفوري</button>
+<button class="tnav-i" data-chart-event="event-17">العقود الآجلة</button>
+<button class="tnav-i" data-chart-event="event-18">الأسهم</button>
+<button class="tnav-i" data-chart-event="event-19">توقّع</button>
+</div>
+<div class="top">
+<button class="back" data-chart-event="event-21">‹</button>
+<span class="pair-logo" id="pairLogo" aria-label="شعار العملة"></span>
+<div class="pairhd">
+<div class="pairtop" data-chart-event="event-23" id="pairTop"><span id="pairName">BTC<small>/USDT</small></span><span class="caret">▾</span></div>
+<div class="pairsub" id="pairSub">Bitcoin</div>
+</div>
+<div class="topicons"><button type="button" class="icbtn" id="proTheme" aria-label="تبديل المظهر"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 15A8 8 0 019 4a8 8 0 1011 11z"></path></svg></button>
+<span class="aibadge" data-chart-event="event-29">Ai</span>
+<button aria-label="المفضلة" class="icbtn star" id="favBtn">
+<svg fill="#e0a615" height="23" stroke="#e0a615" stroke-linejoin="round" stroke-width="1.2" viewbox="0 0 24 24" width="23"><path d="M12 2.6l2.9 5.88 6.49.94-4.69 4.57 1.1 6.47L12 17.9l-5.8 3.05 1.1-6.47-4.69-4.57 6.49-.94z"></path></svg>
+</button>
+<button aria-label="التنبيهات" class="icbtn" id="bellBtn">
+<svg fill="none" height="23" stroke="#eaecef" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="23"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg>
+</button>
+</div>
+</div>
+<div class="symdrop" data-chart-event="event-37" id="symDrop">
+<div class="panel">
+<div class="sd-search">
+<svg fill="none" height="16" stroke="#848e9c" stroke-linecap="round" stroke-width="2" viewbox="0 0 24 24" width="16"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4-4"></path></svg>
+<input autocomplete="off" id="sdSearch" placeholder="ابحث عن عملة..." type="text"/>
+</div>
+<div id="sdList"></div>
+</div>
+</div>
+<!-- شريط أقسام المحتوى (السعر/المعلومات/البيانات/Square/Trade-X) -->
+<div class="ctabs">
+<button class="ctab on" data-chart-event="event-46" data-cv="price">السعر</button>
+<button class="ctab" data-chart-event="event-47" data-cv="info">المعلومات</button>
+<button class="ctab" data-chart-event="event-48" data-cv="data">البيانات</button>
+<button class="ctab" data-chart-event="event-49" data-cv="square">Square</button>
+<button class="ctab" data-chart-event="event-50" data-cv="tradex">Trade-X</button>
+</div>
+<div class="phead">
+<div class="price" id="price">--</div>
+<div class="chg" id="chg">--</div>
+<div class="stats">
+<div>أعلى 24س<b id="hi">--</b></div>
+<div>أدنى 24س<b id="lo">--</b></div>
+<div>الحجم 24س<b id="vol">--</b></div>
+</div>
+</div>
+<div id="priceChart">
+<div class="ivtabs" id="ivtabs"></div>
+<div class="chartwrap">
+<div class="malegend" id="maLegend">
+<span style="color:#e0a615"><i style="background:#e0a615"></i>MA7</span>
+<span style="color:#2f83fb"><i style="background:#2f83fb"></i>MA25</span>
+<span style="color:#e256c9"><i style="background:#e256c9"></i>MA99</span>
+</div>
+<div class="chartbox">
+<div class="charttools" id="chartTools">
+<button data-chart-event="event-73" data-dm="trend" title="خط اتجاه" type="button"><svg viewbox="0 0 24 24"><path d="M3 20L21 4"></path></svg></button>
+<button data-chart-event="event-76" data-dm="hline" title="خط أفقي" type="button"><svg viewbox="0 0 24 24"><path d="M3 12h18"></path></svg></button>
+<button data-chart-event="event-79" data-dm="fib" title="فيبوناتشي" type="button"><svg viewbox="0 0 24 24"><path d="M3 5h18M3 10h18M3 15h18M3 20h18"></path></svg></button>
+<button data-chart-event="event-82" data-dm="clear" title="مسح" type="button"><svg viewbox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+<div id="chart"></div>
+<div class="chartmark"><svg viewbox="0 0 100 100"><path d="M20 84 L50 16 L80 84 M33 60 L67 60"></path></svg><div class="nm">Apex</div></div>
+<button aria-label="تكبير الشارت" class="chartmax" data-chart-event="event-90"><svg viewbox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5"></path></svg></button>
+</div>
+<div id="volpane"></div>
+<div class="rsilbl"><span id="rsiLbl">RSI (14)</span> <b id="rsiVal">--</b> <span style="color:var(--mut)">تحليل الزخم · 70 شراء مفرط / 30 بيع مفرط</span></div>
+<div id="rsipane"></div>
+<div class="chartLd" id="chartLd">تحميل الرسم...</div>
+</div>
+<!-- المؤشرات الفنية ونِسب الأداء: نُقلت أسفل الشارت -->
+<div class="indtabs" id="indtabs"></div>
+<div class="perfrow" id="perfRow"></div>
+</div><!-- /priceChart -->
+<!-- عرض المعلومات (نمط بينانس) -->
+<div class="cview" id="infoView" style="display:none">
+<div class="cv-load" id="infoLoad">جارٍ تحميل معلومات العملة…</div>
+<div id="infoBody"></div>
+</div>
+<!-- عرض البيانات -->
+<div class="cview" id="dataView" style="display:none">
+<div id="dataBody"></div>
+</div>
+<!-- Square / Trade-X -->
+<div class="cview" id="squareView" style="display:none">
+<div class="sq-wrap">
+<div class="sq-hd"><div><div class="sq-coin">نقاش <b id="sqCoin">$APX</b></div><div class="sq-sub" id="sqSub">شارك رأيك وأخبارك عن العملة مع بقية المتداولين</div></div></div>
+<div class="sq-comp">
+<textarea data-chart-event="event-115" id="sqText" maxlength="2000" placeholder="اكتب رأيك أو خبراً عن العملة..."></textarea>
+<div class="sq-row"><span class="sq-cnt" id="sqCnt">0 / 2000</span><button class="sq-btn" data-chart-event="event-118" id="sqPostBtn">نشر</button></div>
+</div>
+<div class="sq-feed" id="sqFeed"><div class="cv-load">…جارٍ التحميل</div></div>
+</div>
+</div>
+<div class="cview" id="tradexView" style="display:none">
+<div class="tx-wrap">
+<div class="tx-tabs">
+<button class="tx-tab on" data-chart-event="event-124" data-tx="pnl">الربح/الخسارة</button>
+<button class="tx-tab" data-chart-event="event-125" data-tx="risk">حجم المركز</button>
+<button class="tx-tab" data-chart-event="event-126" data-tx="target">الأهداف والمستويات</button>
+<button class="tx-tab" data-chart-event="event-127" data-tx="dca">متوسط السعر</button>
+</div>
+<div class="tx-card on" data-txc="pnl">
+<h4>حاسبة الربح والخسارة</h4>
+<div class="tx-desc">احسب الربح أو الخسارة والعائد لصفقة حسب سعر الدخول والخروج.</div>
+<div class="tx-fld"><label>الاتجاه</label><div class="tx-seg" id="pnlSide"><button class="on buy" data-chart-event="event-134" data-s="buy" type="button">شراء / لونغ</button><button class="sell" data-chart-event="event-135" data-s="sell" type="button">بيع / شورت</button></div></div>
+<div class="tx-fld"><label>سعر الدخول</label><div class="tx-ig"><input id="pnlEntry" inputmode="decimal" placeholder="0.00" step="any" type="number"/><span class="unit">USDT</span></div></div>
+<div class="tx-fld"><label>سعر الخروج</label><div class="tx-ig"><input id="pnlExit" inputmode="decimal" placeholder="0.00" step="any" type="number"/><span class="unit">USDT</span></div></div>
+<div class="tx-fld"><label>الكمية</label><div class="tx-ig"><input id="pnlQty" inputmode="decimal" placeholder="0.00" step="any" type="number"/><span class="unit" id="pnlQtyU">APX</span></div></div>
+<div class="tx-fld"><label>الرافعة (اختياري)</label><div class="tx-ig"><input id="pnlLev" inputmode="decimal" placeholder="1" step="any" type="number"/><span class="unit">x</span></div></div>
+<button class="tx-go" data-chart-event="event-156">احسب</button>
+<div class="tx-res" id="pnlRes"></div>
+</div>
+<div class="tx-card" data-txc="risk">
+<h4>حاسبة حجم المركز حسب المخاطرة</h4>
+<div class="tx-desc">حدّد كم تخاطر من رأس مالك، فتعرف حجم المركز والكمية المناسبة بناءً على وقف الخسارة.</div>
+<div class="tx-fld"><label>رأس المال</label><div class="tx-ig"><input id="rkCap" inputmode="decimal" placeholder="1000" step="any" type="number"/><span class="unit">USDT</span></div></div>
+<div class="tx-fld"><label>نسبة المخاطرة من رأس المال</label><div class="tx-ig"><input id="rkPct" inputmode="decimal" placeholder="1" step="any" type="number"/><span class="unit">%</span></div></div>
+<div class="tx-fld"><label>سعر الدخول</label><div class="tx-ig"><input id="rkEntry" inputmode="decimal" placeholder="0.00" step="any" type="number"/><span class="unit">USDT</span></div></div>
+<div class="tx-fld"><label>وقف الخسارة</label><div class="tx-ig"><input id="rkStop" inputmode="decimal" placeholder="0.00" step="any" type="number"/><span class="unit">USDT</span></div></div>
+<button class="tx-go" data-chart-event="event-181">احسب</button>
+<div class="tx-res" id="rkRes"></div>
+</div>
+<div class="tx-card" data-txc="target">
+<h4>الأهداف ومستويات فيبوناتشي</h4>
+<div class="tx-desc">أدخل القمة والقاع ليحسب مستويات فيبوناتشي للارتداد والامتداد.</div>
+<div class="tx-fld"><label>أعلى سعر (القمة)</label><div class="tx-ig"><input id="fbHi" inputmode="decimal" placeholder="0.00" step="any" type="number"/><span class="unit">USDT</span></div></div>
+<div class="tx-fld"><label>أدنى سعر (القاع)</label><div class="tx-ig"><input id="fbLo" inputmode="decimal" placeholder="0.00" step="any" type="number"/><span class="unit">USDT</span></div></div>
+<button class="tx-go" data-chart-event="event-196">احسب</button>
+<div class="tx-res" id="fbRes"></div>
+</div>
+<div class="tx-card" data-txc="dca">
+<h4>حاسبة متوسط سعر الدخول</h4>
+<div class="tx-desc">أضف مشترياتك (السعر والكمية) لتعرف متوسط التكلفة والقيمة الإجمالية.</div>
+<div class="tx-dca-rows" id="dcaRows"></div>
+<button class="tx-add" data-chart-event="event-202">+ إضافة صفقة</button>
+<button class="tx-go" data-chart-event="event-203" style="margin-top:10px">احسب المتوسط</button>
+<div class="tx-res" id="dcaRes"></div>
+</div>
+<div class="tx-note">كل الحسابات تقديرية لأغراض التخطيط فقط، ولا تشكّل نصيحة مالية. الرسوم والتمويل الفعلي قد يغيّران النتيجة.</div>
+</div>
+</div>
+<div class="demobar" id="demoBar">
+<span class="dlbl"><svg viewbox="0 0 24 24"><rect height="10" rx="3" width="18" x="3" y="7"></rect><path d="M7 12h3M8.5 10.5v3M15 11h.01M17.5 13h.01"></path></svg>التداول الافتراضي</span>
+<label class="dswitch"><input data-chart-event="event-212" id="demoChk" type="checkbox"/><span class="dsl"></span></label>
+</div>
+<div class="demo-banner" id="demoBanner">وضع تجريبي مفعّل — تتداول برصيد افتراضي (لا تأثير على رصيدك الحقيقي)</div>
+<div class="actions">
+<div class="acticons">
+<button aria-label="المزيد" class="actbtn" data-chart-event="event-217">
+<span class="dot3"><i></i><i></i><i></i></span>
+<span class="actlbl">المزيد</span>
+</button>
+<button aria-label="السجل" class="actbtn" data-chart-event="event-223">
+<svg viewbox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4"></path><path d="M12 8v4l3 2"></path></svg>
+<span class="actlbl">السجل</span>
+</button>
+<button aria-label="فوري" class="actbtn" data-chart-event="event-228">
+<svg viewbox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"></path></svg>
+<span class="actlbl">فوري</span>
+</button>
+</div>
+<div id="buySellRow" style="display:flex;gap:10px;flex:1">
+<button class="bigbtn buy" data-chart-event="event-233" data-i18n="buy">شراء</button>
+<button class="bigbtn sell" data-chart-event="event-234" data-i18n="sell">بيع</button>
+</div>
+<!-- وضع الزائر: زر واحد مكان الشراء/البيع يوجّه لتسجيل الدخول أو إنشاء حساب -->
+<button class="bigbtn" data-chart-event="event-235" id="guestTradeBtn" style="display:none;background:linear-gradient(135deg,var(--gold1,#f8d979),var(--gold2,#e0a615));color:#231a02;font-size:15px;display:none">
+      تسجيل / تسجيل دخول
+    </button>
+</div>
+<div class="feebar account-only">
+<span>رصيد <span id="qccy">USDT</span>: <b id="usdtBal">--</b></span>
+<span id="feeTotal" style="display:none"></span>
+</div>
+<div class="mkt">
+<div class="mkt-tabs">
+<div class="mkt-tab on" data-chart-event="event-243" data-mk="book">قائمة الطلب</div>
+<div class="mkt-tab" data-chart-event="event-244" data-mk="depth">مخطط الطلبات</div>
+<div class="mkt-tab account-only" data-chart-event="event-245" data-mk="trades">تنفيذاتي</div>
+<div class="mkt-tab" data-chart-event="event-246" data-mk="grid">الشبكة</div>
+</div>
+<div id="mkBook"></div>
+<div id="mkDepth" style="display:none"></div>
+<div id="mkTrades" style="display:none"></div>
+<div id="mkGrid" style="display:none">
+<div class="grid-wrap">
+<div class="grid-intro">التداول بالشبكة (<b>Grid</b>) — يشتري ويبيع تلقائياً ضمن نطاق سعري محدد. حدّد النطاق الأعلى والأدنى وعدد الشبكات.</div>
+<div class="grid-form">
+<div class="gfld"><span>السعر الأعلى</span><input id="gUpper" inputmode="decimal" placeholder="0" type="text"/><em id="gQc1">USDT</em></div>
+<div class="gfld"><span>السعر الأدنى</span><input id="gLower" inputmode="decimal" placeholder="0" type="text"/><em id="gQc2">USDT</em></div>
+<div class="gfld"><span>عدد الشبكات</span><input id="gCount" inputmode="numeric" placeholder="10" type="text"/><em>شبكة</em></div>
+<div class="gfld"><span>الاستثمار</span><input id="gInvest" inputmode="decimal" placeholder="0" type="text"/><em id="gQc3">USDT</em></div>
+<div class="grid-prefill"><button class="pct" data-chart-event="event-272">نطاق تلقائي ±٪10</button></div>
+<div class="grid-calc" id="gridCalc"></div>
+<button class="confirm buy" data-chart-event="event-274" style="margin-top:6px">إنشاء شبكة</button>
+</div>
+<div class="grid-active" id="gridActive"></div>
+</div>
+</div>
+</div>
+<div class="account-only" id="pendBox" style="display:none">
+<div class="seclbl">الأوامر المعلّقة <span id="pendCnt">0</span></div>
+<div class="pendwrap" id="pendList"></div>
+</div>
+<!-- تبويبات البيانات: الطلبات المفتوحة / الأرصدة / بوتات -->
+<div class="dtabs-wrap account-only">
+<div class="dtabs">
+<button class="dtab on" data-chart-event="event-282" data-dt="orders">الطلبات المفتوحة <span class="dtc" id="dtOrdCnt">(0)</span></button>
+<button class="dtab" data-chart-event="event-284" data-dt="bal">الأرصدة <span class="dtc" id="dtBalCnt">(0)</span></button>
+<button class="dtab" data-chart-event="event-286" data-dt="bots">بوتات <span class="dtc" id="dtBotCnt">(0)</span></button>
+</div>
+<div class="dtpanel" id="dtOrders"></div>
+<div class="dtpanel" id="dtBal" style="display:none"></div>
+<div class="dtpanel" id="dtBots" style="display:none"></div>
+</div>
+</div>
+<nav class="bnav">
+<a href="index.html"><svg viewbox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"></path></svg><span data-i18n="navHome">الرئيسية</span></a>
+<a href="markets.html"><svg viewbox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"></path></svg><span data-i18n="navMarkets">الأسواق</span></a>
+<a class="active" href="trading.html"><svg viewbox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"></path></svg><span data-i18n="navTrading">التداول</span></a>
+<a href="futures.html"><svg viewbox="0 0 24 24"><path d="M3 3v18h18M8 14l3-3 3 3 4-5"></path></svg><span data-i18n="navFutures">عقود آجلة</span></a>
+<a href="wallet.html"><svg viewbox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM16 13h.01"></path></svg><span data-i18n="navWallet">المحفظة</span></a>
+</nav>
+<div class="aichat-mask" data-chart-event="event-312" id="aiMask"></div>
+<div class="aichat" id="aiChat">
+<div class="ac-h">
+<div class="ac-ic">Ai</div>
+<div class="ac-t"><b id="aiTitle">مساعد APX الذكي</b><small id="aiSub">تحليل لحظي للعملة</small></div>
+<button class="ac-x" data-chart-event="event-319">×</button>
+</div>
+<div class="ac-body" id="aiBody"></div>
+<div class="ac-sugg" id="aiSugg"></div>
+<div class="ac-in">
+<input autocomplete="off" id="aiInput" placeholder="اسأل عن العملة وتحليلاتها..." type="text"/>
+<button aria-label="إرسال" data-chart-event="event-324">➤</button>
+</div>
+</div>
+<div class="mask" id="mask"></div>
+<div class="sheet" id="sheet">
+<div class="sh-top">
+<button class="x" data-chart-event="event-328">←</button>
+<span class="pair-logo" id="sheetPairLogo" aria-label="شعار عملة الأمر"></span>
+<div class="pair" id="shTitle" style="font-size:16px">BTC/USDT</div>
+<div class="chg" id="shChg" style="margin-inline-start:auto;font-size:13px"></div>
+</div>
+<div class="bstabs">
+<div class="bstab buy on" data-chart-event="event-332" data-side="buy">شراء</div>
+<div class="bstab sell" data-chart-event="event-333" data-side="sell">بيع</div>
+</div>
+<div class="otabs">
+<div class="otab on" data-chart-event="event-335" data-ot="limit">حد (Limit)</div>
+<div class="otab" data-chart-event="event-336" data-ot="market">سوق (Market)</div>
+</div>
+<div class="ord-grid">
+<div class="ord-inputs">
+<div class="fld" id="priceFld">
+<span class="lab">السعر</span>
+<button class="stepper" data-chart-event="event-341">−</button>
+<input data-chart-event="event-342" id="inPrice" inputmode="decimal" type="text"/>
+<button class="stepper" data-chart-event="event-343">+</button>
+<span class="unit" id="priceUnit">USDT</span>
+</div>
+<div class="fld">
+<span class="lab">الكمية</span>
+<input data-chart-event="event-347" id="inQty" inputmode="decimal" placeholder="0" type="text"/>
+<span class="unit" id="qtyUnit">BTC</span>
+</div>
+<div class="pcts">
+<div class="pct" data-chart-event="event-350">25%</div>
+<div class="pct" data-chart-event="event-351">50%</div>
+<div class="pct" data-chart-event="event-352">75%</div>
+<div class="pct" data-chart-event="event-353">100%</div>
+</div>
+<div class="fld">
+<span class="lab">الإجمالي</span>
+<input data-chart-event="event-356" id="inTotal" inputmode="decimal" placeholder="0" type="text"/>
+<span class="unit" id="totalUnit">USDT</span>
+</div>
+<label class="chkrow"><input data-chart-event="event-359" id="tpslChk" type="checkbox"/> جني الأرباح / إيقاف الخسارة</label>
+<div id="tpslFields" style="display:none">
+<div class="fld"><span class="lab">جني الأرباح</span><input id="inTP" inputmode="decimal" placeholder="السعر" type="text"/><span class="unit">USDT</span></div>
+<div class="fld"><span class="lab">إيقاف الخسارة</span><input id="inSL" inputmode="decimal" placeholder="السعر" type="text"/><span class="unit">USDT</span></div>
+</div>
+<label class="chkrow"><input id="icebergChk" type="checkbox"/> طلب مُجزّأ</label>
+<div class="avail"><span>المتاح</span><b id="availTxt">--</b></div>
+</div>
+<div class="ord-book">
+<div class="bookhd"><span>السعر (USDT)</span><span>الكمية</span></div>
+<div class="book" id="book"></div>
+</div>
+</div>
+<div class="ratio">
+<div class="rtop"><span class="b">شراء <span id="buyPct">--</span></span><span class="s"><span id="sellPct">--</span> بيع</span></div>
+<div class="rbar"><span class="rbuy" id="rbuyFill" style="width:50%"></span><span class="rsell" id="rsellFill" style="width:50%"></span></div>
+</div>
+<div style="padding:0 16px">
+<div class="err" id="err"></div>
+<button class="confirm buy" data-chart-event="event-390" id="confirmBtn">تأكيد الشراء</button>
+</div>
+<div class="otb">
+<div class="otb-tabs">
+<div class="otb-tab on" data-chart-event="event-393" data-ob="pend">الطلبات المفتوحة (<span id="obPendCnt">0</span>)</div>
+<div class="otb-tab" data-chart-event="event-395" data-ob="bal">الأرصدة (<span id="obBalCnt">0</span>)</div>
+<div class="otb-tab" data-chart-event="event-397" data-ob="trades">الصفقات</div>
+<div class="otb-tab" data-chart-event="event-398" data-ob="bots">بوتات</div>
+</div>
+<div id="obPend"></div>
+<div id="obBal" style="display:none"></div>
+<div id="obTrades" style="display:none"></div>
+<div id="obBots" style="display:none"><div class="xempty">بوتات التداول الآلي — قريباً</div></div>
+<div class="obfund">
+<div class="obfund-row"><span>الأموال المتاحة</span><b id="obFundAmt">0.00 USDT</b></div>
+<a class="obfund-link" href="convert.html">حوّل الأموال إلى محفظتك الفورية للتداول ›</a>
+</div>
+</div>
+</div>
+<div class="toast" id="toast"></div>
+<!-- ===== طبقة التعتيم المشتركة للشيتات ===== -->
+<div class="sheetmask" data-chart-event="event-410" id="sheetMask"></div>
+<!-- قائمة الثلاث نقاط -->
+<div class="bsheet" id="menuSheet">
+<div class="bs-h"><b>المزيد</b><button class="bs-x" data-chart-event="event-414">✕</button></div>
+<div class="bs-body">
+<div class="msechd">أساسي</div>
+<div class="mgrid">
+<button class="mcell" data-chart-event="event-418"><span class="mic gold"><svg viewbox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"></path></svg></span><span>الطلبات المفتوحة</span></button>
+<button class="mcell" data-chart-event="event-423"><span class="mic gold"><svg viewbox="0 0 24 24"><path d="M3 7h16a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"></path><path d="M16 13h.01"></path></svg></span><span>الأرصدة</span></button>
+<button class="mcell" data-chart-event="event-429"><span class="mic gold"><svg viewbox="0 0 24 24"><path d="M4 4h12l4 4v12H4z"></path><path d="M8 10h8M8 14h5"></path><circle cx="17" cy="15" r="3.2"></circle><path d="M17 13.7V15l1 .6"></path></svg></span><span>السجل</span></button>
+<button class="mcell" data-chart-event="event-437"><span class="mic"><svg viewbox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 3v9l6 3"></path></svg></span><span>تحليل التداول</span></button>
+</div>
+<div class="msechd">أدوات</div>
+<div class="mgrid">
+<button class="mcell" data-chart-event="event-445"><span class="mic"><svg viewbox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19 12a7 7 0 00-.1-1l2-1.5-2-3.4-2.3 1A7 7 0 0015 6l-.4-2.5h-5.2L9 6a7 7 0 00-1.6.9l-2.3-1-2 3.4 2 1.5a7 7 0 000 2l-2 1.5 2 3.4 2.3-1a7 7 0 001.6.9l.4 2.5h5.2l.4-2.5a7 7 0 001.6-.9l2.3 1 2-3.4-2-1.5c.1-.3.1-.7.1-1z"></path></svg></span><span>التفضيلات</span></button>
+<button class="mcell" data-chart-event="event-451"><span class="mic"><svg viewbox="0 0 24 24"><rect height="10" rx="3" width="18" x="3" y="7"></rect><path d="M7 12h3M8.5 10.5v3M15 11h.01M17.5 13h.01"></path></svg></span><span>التداول التجريبي</span></button>
+<button class="mcell" data-chart-event="event-457"><span class="mic"><svg viewbox="0 0 24 24"><rect height="7" width="7" x="3" y="3"></rect><rect height="7" width="7" x="14" y="3"></rect><rect height="7" width="7" x="3" y="14"></rect><rect height="7" width="7" x="14" y="14"></rect></svg></span><span>الخريطة الحرارية</span></button>
+<button class="mcell" data-chart-event="event-465"><span class="mic"><svg viewbox="0 0 24 24"><path d="M19 5L5 19"></path><circle cx="7.5" cy="7.5" r="2.5"></circle><circle cx="16.5" cy="16.5" r="2.5"></circle></svg></span><span>الرسوم</span></button>
+<button class="mcell" data-chart-event="event-472"><span class="mic"><svg viewbox="0 0 24 24"><path d="M4 5a2 2 0 012-2h7v18H6a2 2 0 01-2-2z"></path><path d="M13 3h5a2 2 0 012 2v14a2 2 0 01-2 2h-5"></path></svg></span><span>معلمات التداول</span></button>
+<button class="mcell" data-chart-event="event-478"><span class="mic"><svg viewbox="0 0 24 24"><path d="M3 10v4h3l5 4V6L6 10z"></path><path d="M16 9a4 4 0 010 6M18.5 7a7 7 0 010 10"></path></svg></span><span>إعلان</span></button>
+<button class="mcell" data-chart-event="event-484"><span class="mic"><svg viewbox="0 0 24 24"><path d="M4 10a8 8 0 0116 0v4a3 3 0 01-3 3h-1v-6h4M4 14v-4m0 4a3 3 0 003 3h0v-6H4"></path></svg></span><span>مركز المساعدة</span></button>
+<button class="mcell" data-chart-event="event-489"><span class="mic"><svg viewbox="0 0 24 24"><path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 18l-5.8 3.4 1.1-6.5L2.6 9.8l6.5-.9z"></path></svg></span><span>المفضلة</span></button>
+</div>
+</div>
+</div>
+<div class="bsheet" id="modeSheet">
+<div class="bs-h"><b>نمط التداول</b><button class="bs-x" data-chart-event="event-497">✕</button></div>
+<div class="bs-body">
+<div class="mgrid">
+<button class="mcell on" data-chart-event="event-500"><span class="mic gold"><svg viewbox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"></path></svg></span><span>فوري (Spot)</span></button>
+<button class="mcell" data-chart-event="event-505"><span class="mic"><svg viewbox="0 0 24 24"><path d="M3 3v18h18M8 14l3-3 3 3 4-5"></path></svg></span><span>عقود آجلة</span></button>
+<button class="mcell" data-chart-event="event-510"><span class="mic"><svg viewbox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"></path></svg></span><span>تحويل</span></button>
+</div>
+</div>
+</div>
+<!-- السجل (بيع/شراء + كافة العمليات) -->
+<div class="bsheet account-only" id="histSheet">
+<div class="bs-h"><b>السجل</b><button class="bs-x" data-chart-event="event-518">✕</button></div>
+<div class="bs-body">
+<div class="hstabs">
+<div class="hstab on" data-chart-event="event-521" data-h="all">الكل</div>
+<div class="hstab" data-chart-event="event-522" data-h="trades">بيع/شراء</div>
+<div class="hstab" data-chart-event="event-523" data-h="ops">العمليات</div>
+</div>
+<div id="histBody"></div>
+</div>
+</div>
+<!-- الأرصدة -->
+<div class="bsheet account-only" id="balSheet">
+<div class="bs-h"><b>الأرصدة</b><button class="bs-x" data-chart-event="event-528">✕</button></div>
+<div class="bs-body" id="balBody"></div>
+</div>
+<!-- الطلبات المفتوحة -->
+<div class="bsheet account-only" id="ordSheet">
+<div class="bs-h"><b>الطلبات المفتوحة</b><button class="bs-x" data-chart-event="event-533">✕</button></div>
+<div class="bs-body" id="ordBody"></div>
+</div>
+<div class="almask" id="alMask"></div>
+<div class="aldlg" id="alDlg">
+<div class="al-hd"><b>🔔 تنبيه سعر <span id="alSym">--</span></b><button aria-label="إغلاق" class="al-x" data-chart-event="event-540">✕</button></div>
+<div class="al-cur">السعر الحالي: <b id="alCur">--</b></div>
+<div class="al-dirs">
+<button class="al-dir on" data-chart-event="event-544" data-d="up">أكبر من ≥</button>
+<button class="al-dir" data-chart-event="event-545" data-d="down">أصغر من ≤</button>
+<button class="al-dir" data-chart-event="event-546" data-d="eq">يساوي =</button>
+</div>
+<input class="al-inp" id="alPrice" inputmode="decimal" placeholder="السعر المستهدف"/>
+<button class="al-save" data-chart-event="event-548">تفعيل التنبيه</button>
+<div class="al-note" id="alNote"></div>
+<div class="al-list" id="alList"></div>
+</div>
+<script src="/lib/lightweight-charts.js"></script>
+<script src="apx-coin.js"></script>
+<script src="trading-update-3.js?v=chart-info-2"></script>
+<style>
+/* ===== Square نقاش العملة ===== */
+.sq-wrap{padding-top:6px}
+.sq-hd{margin:2px 0 10px}
+.sq-coin{font-weight:800;font-size:15px}
+.sq-coin b{color:var(--gold2)}
+.sq-sub{color:var(--mut);font-size:11.5px;margin-top:3px;line-height:1.6}
+.sq-comp{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.sq-comp textarea{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--line);border-radius:9px;color:var(--txt);font-size:13px;padding:9px 10px;resize:vertical;min-height:58px;outline:none;font-family:inherit}
+.sq-row{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+.sq-cnt{color:var(--mut);font-size:11px}
+.sq-btn{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#05070a;border:none;border-radius:9px;padding:8px 20px;font-weight:800;font-size:13px;cursor:pointer}
+.sq-btn:disabled{opacity:.5;cursor:default}
+.sq-feed{margin-top:12px;display:flex;flex-direction:column;gap:10px}
+.sq-post{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px}
+.sq-ph{display:flex;align-items:center;gap:9px;margin-bottom:7px}
+.sq-av{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:#05070a;font-size:14px;flex:0 0 auto}
+.sq-who b{font-size:13px}
+.sq-who span{display:block;color:var(--mut);font-size:11px;margin-top:1px}
+.sq-txt{font-size:13.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.sq-cash{color:var(--gold2);font-weight:700}
+.sq-acts{display:flex;align-items:center;gap:20px;margin-top:9px;color:var(--mut)}
+.sq-act{display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer;background:none;border:none;color:inherit;padding:0;font-family:inherit}
+.sq-act svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8}
+.sq-act.liked{color:var(--red)}
+.sq-act.liked svg{fill:var(--red);stroke:var(--red)}
+.sq-empty{padding:40px 16px;text-align:center;color:var(--mut)}
+.sq-empty .ic{font-size:36px;margin-bottom:8px}
+.sq-cmts{margin-top:10px;border-top:1px solid var(--line);padding-top:9px;display:none}
+.sq-cmts.on{display:block}
+.sq-cmt{display:flex;gap:8px;margin-bottom:8px}
+.sq-cmt .sq-av{width:28px;height:28px;font-size:12px}
+.sq-cmt .cb b{font-size:12px}
+.sq-cmt .cb p{margin:2px 0 0;font-size:12.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.sq-cmt .cb span{color:var(--mut);font-size:10.5px}
+.sq-cbox{display:flex;gap:7px;margin-top:8px}
+.sq-cbox input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--txt);font-size:12.5px;padding:8px 10px;outline:none;font-family:inherit}
+.sq-cbox button{background:var(--card2);border:1px solid var(--line);color:var(--gold2);border-radius:8px;padding:0 14px;font-weight:700;font-size:12.5px;cursor:pointer;font-family:inherit}
+/* ===== Trade-X ===== */
+.tx-wrap{padding-top:6px}
+.tx-tabs{display:flex;gap:7px;overflow-x:auto;margin-bottom:12px;scrollbar-width:none}
+.tx-tabs::-webkit-scrollbar{display:none}
+.tx-tab{white-space:nowrap;background:var(--card2);border:1px solid var(--line);color:var(--mut);border-radius:20px;padding:7px 14px;font-size:12.5px;font-weight:700;cursor:pointer;font-family:inherit}
+.tx-tab.on{color:#05070a;background:linear-gradient(135deg,var(--gold1),var(--gold2));border-color:var(--gold2)}
+.tx-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:none}
+.tx-card.on{display:block}
+.tx-card h4{margin:0 0 3px;font-size:14.5px}
+.tx-desc{color:var(--mut);font-size:11.5px;margin-bottom:12px;line-height:1.6}
+.tx-fld{margin-bottom:10px}
+.tx-fld label{display:block;color:var(--mut);font-size:11.5px;margin-bottom:5px}
+.tx-ig{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--bg)}
+.tx-ig input{flex:1;width:100%;min-width:0;background:transparent;border:none;color:var(--txt);font-size:13.5px;padding:10px 11px;outline:none;font-family:inherit}
+.tx-ig .unit{display:flex;align-items:center;padding:0 11px;color:var(--mut);font-size:12px;background:var(--card2);border-inline-start:1px solid var(--line)}
+.tx-seg{display:flex;gap:7px}
+.tx-seg button{flex:1;background:var(--bg);border:1px solid var(--line);color:var(--mut);border-radius:9px;padding:9px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
+.tx-seg button.on.buy{color:#05070a;background:var(--green);border-color:var(--green)}
+.tx-seg button.on.sell{color:#fff;background:var(--red);border-color:var(--red)}
+.tx-go{width:100%;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#05070a;border:none;border-radius:10px;padding:11px;font-weight:800;font-size:13.5px;cursor:pointer;margin-top:4px;font-family:inherit}
+.tx-res{margin-top:13px;border-top:1px solid var(--line);padding-top:12px;display:none}
+.tx-res.on{display:block}
+.tx-main{font-size:21px;font-weight:800;margin-bottom:10px}
+.tx-res .up{color:var(--green)}.tx-res .down{color:var(--red)}
+.tx-grid{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.tx-grid .c{background:var(--bg);padding:9px 11px}
+.tx-grid .c .k{color:var(--mut);font-size:10.5px;margin-bottom:3px}
+.tx-grid .c .v{font-size:13px;font-weight:700}
+.tx-dca-rows{display:flex;flex-direction:column;gap:7px;margin-bottom:9px}
+.tx-dca-row{display:flex;gap:7px}
+.tx-dca-row input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--txt);font-size:13px;padding:9px 10px;outline:none;font-family:inherit}
+.tx-dca-row button{background:var(--card2);border:1px solid var(--line);color:var(--red);border-radius:8px;width:38px;font-size:16px;cursor:pointer;flex:0 0 auto}
+.tx-add{background:var(--card2);border:1px dashed var(--line);color:var(--gold2);border-radius:9px;padding:8px;width:100%;font-size:12.5px;font-weight:700;cursor:pointer;font-family:inherit}
+.tx-note{color:var(--mut);font-size:10.5px;line-height:1.6;margin-top:12px}
+</style>
+<script src="trading-update-4.js?v=chart-info-2"></script>
+<style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
+<script src="trading-update-5.js?v=chart-info-2"></script>
+<script src="trading-update-events.js?v=chart-info-2"></script>
+<!-- باقي محتوى صفحة التداول -->
+
+<script src="trading-pairs-client.js?v=pairs-7"></script>
+<script src="apx-ico.js?v=auth-brand-20261214-4"></script>
+<script src="apx-favorites.js?v=market-6"></script>
+<script src="market-list-cleanup.js?v=market-6"></script>
+<script src="trading-ai-client.js?v=market-6"></script><link rel="stylesheet" href="trading-pro.css?v=analysis-10">
+<script src="trading-pro-client.js?v=analysis-10"></script>
+<script src="trading-analysis.js?v=analysis-10"></script><link rel="stylesheet" href="market-change-badges.css?v=auth-brand-20261214-4">
+</body>
+
+</html>

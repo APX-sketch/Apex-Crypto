@@ -4,7 +4,10 @@ document.querySelector("[data-chart-event=\"event-16\"]").addEventListener("clic
 }).call(this,event);if(result===false)event.preventDefault();});
 document.querySelector("[data-chart-event=\"event-17\"]").addEventListener("click",function(event){var result=(function(event){goFutures()
 }).call(this,event);if(result===false)event.preventDefault();});
-document.querySelector("[data-chart-event=\"event-18\"]").addEventListener("click",function(event){var result=(function(event){soon('الأسهم')
+document.querySelector("[data-chart-event=\"event-18\"]").addEventListener("click",function(event){var result=(function(event){
+/* زر «الأسهم» يفتح تبويب التمويل التقليدي في صفحة الأسواق */
+if(event&&event.preventDefault)event.preventDefault();
+location.href='markets.html?tab=tradfi';
 }).call(this,event);if(result===false)event.preventDefault();});
 document.querySelector("[data-chart-event=\"event-19\"]").addEventListener("click",function(event){var result=(function(event){soon('التوقّع')
 }).call(this,event);if(result===false)event.preventDefault();});
