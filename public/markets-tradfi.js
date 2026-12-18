@@ -627,6 +627,12 @@
   function openSymbol(sym) {
     var item = state.items.filter(function (x) { return x.symbol === sym; })[0];
     if (!item) return;
+    /* صفحة السهم الكاملة (تفاصيل + محفظة + شموع) عند توفرها؛ الورقة القديمة احتياط. */
+    if (window.ApexStockAsset && typeof window.ApexStockAsset.open === 'function') {
+      state.sym = item.symbol; state.code = item.code;
+      window.ApexStockAsset.open(item, { quote: state.quotes[sym] });
+      return;
+    }
     state.sym = item.symbol; state.code = item.code; state.name = item.name; state.mkt = item.market || 'us';
     shCode.textContent = item.code;
     shName.textContent = item.name + (item.hkCode ? ' · HK ' + item.hkCode : '');
