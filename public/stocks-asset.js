@@ -569,9 +569,12 @@
   function paintQuote(q) {
     if (!q) return;
     var price = q.price != null ? num(q.price) : null;
+    var prevPx = S.last;
     if (price != null) S.last = price;
     if (price == null) { els.px.textContent = '—'; return; }
     els.px.textContent = nf(price);
+    if (prevPx != null && price !== prevPx) flashPx(els.px, price > prevPx ? 1 : -1);
+    if (prevPx != null && price !== prevPx && els.last) flashPx(els.last, price > prevPx ? 1 : -1);
     var pct = q.changePct;
     els.chg.textContent = pct == null ? '—' : pctTxt(pct);
     els.chg.className = 'stx-chg ' + (pct == null ? 'eq' : dirOf(pct));
@@ -581,6 +584,14 @@
     els.vol.textContent = q.volume ? nf(q.volume, 0) : '—';
     els.qvol.textContent = q.quoteVolume ? nf(q.quoteVolume, 0) : '—';
     els.last.textContent = nf(price);
+  }
+
+  /* وميض السعر: أخضر عند الصعود وأحمر عند الهبوط ثم يعود أبيض — نفس سلوك المنصّات العالمية */
+  function flashPx(el, move) {
+    if (!el) return;
+    el.classList.remove('fu', 'fd');
+    void el.offsetWidth;
+    el.classList.add(move > 0 ? 'fu' : 'fd');
   }
 
   function paintBook() {

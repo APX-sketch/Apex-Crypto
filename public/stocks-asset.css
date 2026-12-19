@@ -348,3 +348,21 @@ body.stx-lock { overflow: hidden !important; }
   .stx-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stx-px { font-size: 26px; }
 }
+
+/* -------- وميض السعر: أخضر/أحمر عند الحركة ثم يعود أبيض (بلا وميض دائم) -------- */
+.stx-px, .stx-mid b { color: #eaecef; border-radius: 6px; }
+@keyframes stxPU {
+  0%   { color: #0ecb81; background: rgba(14,203,129,.20); }
+  55%  { color: #0ecb81; background: rgba(14,203,129,.10); }
+  100% { color: #eaecef; background: transparent; }
+}
+@keyframes stxPD {
+  0%   { color: #f6465d; background: rgba(246,70,93,.20); }
+  55%  { color: #f6465d; background: rgba(246,70,93,.10); }
+  100% { color: #eaecef; background: transparent; }
+}
+.stx-px.fu, .stx-mid b.fu { animation: stxPU 1.05s cubic-bezier(.25,.8,.3,1); }
+.stx-px.fd, .stx-mid b.fd { animation: stxPD 1.05s cubic-bezier(.25,.8,.3,1); }
+@media (prefers-reduced-motion: reduce) {
+  .stx-px.fu, .stx-px.fd, .stx-mid b.fu, .stx-mid b.fd { animation-duration: .01s; }
+}

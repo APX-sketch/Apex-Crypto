@@ -263,6 +263,25 @@
     '@media (max-width:420px){.tfx-wl{padding:12px}.tfx-wl-c{padding:18px 14px 14px;border-radius:16px}' +
       '.tfx-wl-t{font-size:17.5px}}';
 
+
+  /* -------- وميض السعر الاحترافي: يلمع أخضر/أحمر عند الحركة ثم يعود أبيض -------- */
+  var FX_CSS = '' +
+    '.tfx-px b,.tfx-sh-p b{color:#eaecef;transition:color .3s ease;border-radius:5px}' +
+    '@keyframes tfxPU{0%{color:#0ecb81;background:rgba(14,203,129,.20)}55%{color:#0ecb81;background:rgba(14,203,129,.10)}100%{color:#eaecef;background:rgba(0,0,0,0)}}' +
+    '@keyframes tfxPD{0%{color:#f6465d;background:rgba(246,70,93,.20)}55%{color:#f6465d;background:rgba(246,70,93,.10)}100%{color:#eaecef;background:rgba(0,0,0,0)}}' +
+    '@keyframes tfxPE{0%{background:rgba(203,213,225,.12)}100%{background:rgba(0,0,0,0)}}' +
+    '.tfx-px b.fu,.tfx-sh-p b.fu{animation:tfxPU 1.05s cubic-bezier(.25,.8,.3,1)}' +
+    '.tfx-px b.fd,.tfx-sh-p b.fd{animation:tfxPD 1.05s cubic-bezier(.25,.8,.3,1)}' +
+    '.tfx-px b.fe,.tfx-sh-p b.fe{animation:tfxPE .6s ease-out}' +
+    '@media (prefers-reduced-motion:reduce){.tfx-px b.fu,.tfx-px b.fd,.tfx-sh-p b.fu,.tfx-sh-p b.fd{animation-duration:.01s}}';
+  function injectFxCss() {
+    if (document.getElementById('tfxFxCss')) return;
+    var st = document.createElement('style');
+    st.id = 'tfxFxCss';
+    st.textContent = FX_CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+
   function injectWelcomeCss() {
     if (document.getElementById('tfxWlCss')) return;
     var st = document.createElement('style');
@@ -275,22 +294,20 @@
     var c = WCUSTOM || {};
     var name = (c.name != null ? wName(c.name) : w.name);
     var hi = [
-      ['✓', 'أسهم أمريكية وهونغ كونغ بأسعار لحظية وشارت لكل سهم.'],
-      ['✓', 'الشراء والبيع من رصيد USDT نفسه داخل محفظتك — بلا محفظة منفصلة.'],
-      ['✓', 'التحديث كل 30 ثانية، وللأسهم المعروضة فقط.']
+      ['✓', 'أسعار لحظية وشارت تفاعلي لكل سهم.'],
+      ['✓', 'تنفيذ أوامر السوق والحد من رصيد USDT مباشرة.'],
+      ['✓', 'متابعة الصفقات المفتوحة والأرصدة في مكان واحد.']
     ];
     if (Array.isArray(c.highlights)) hi = c.highlights.map(function (x) { return ['✓', String(x)]; });
-    if (!w.logged) hi[1] = ['✓', 'سجّل الدخول لتشتري وتبيع من محفظتك الموحّدة.'];
+    if (!w.logged) hi[1] = ['✓', 'سجّل الدخول للتنفيذ من محفظتك الموحّدة.'];
     return {
-      badge: c.badge || 'التمويل التقليدي',
+      badge: c.badge || 'الأسهم',
       title: c.title || (name ? ('أهلًا <em>' + esc(name) + '</em> 👋') : 'أهلًا بك 👋'),
-      text: c.text || (w.logged
-        ? 'هذه أول مرة تفتح فيها قسم الأسهم. كل شيء هنا داخل محفظتك الموحّدة — تصفّح، راقب السعر، ونفّذ عندما تجهز.'
-        : 'أول مرة لك في قسم الأسهم؟ تصفّح الأسعار والشارت مجانًا، والتداول يتم من محفظتك الموحّدة بعد تسجيل الدخول.'),
+      text: c.text || 'سوق الأسهم بين يديك — تابع الحركة، اقرأ الشارت، ونفّذ صفقتك من محفظتك الموحّدة في خطوة واحدة.',
       items: hi,
-      cta: c.cta || (w.logged ? 'استكشف الأسهم' : 'تسجيل الدخول'),
-      cta2: c.cta2 || (w.logged ? 'محفظتي' : 'أكمل التصفّح'),
-      foot: c.foot || 'لن تظهر هذه الرسالة تلقائيًا مرة أخرى · يمكنك إعادتها من زر «؟» بالأعلى.'
+      cta: c.cta || (w.logged ? 'ابدأ الآن' : 'تسجيل الدخول'),
+      cta2: c.cta2 || (w.logged ? 'محفظتي' : 'تصفّح الأسعار'),
+      foot: c.foot || 'يمكنك إعادة عرض هذه الرسالة في أي وقت من زر «؟» بالأعلى.'
     };
   }
 
@@ -378,7 +395,7 @@
       '<div class="tfx-h">' +
         '<button class="tfx-back" type="button" aria-label="رجوع إلى الأسواق">' +
           '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>' +
-        '<div class="tfx-title"><b>الأسهم</b><span>أسهم أمريكية وهونغ كونغ</span></div>' +
+        '<div class="tfx-title"><b>الأسهم</b></div>' +
         '<button class="tfx-help" type="button" aria-label="ما هو التمويل التقليدي؟" title="ما هو التمويل التقليدي؟">؟</button>' +
       '</div>' +
       '<div class="tfx-nav" role="tablist">' +
@@ -451,6 +468,7 @@
     bindLogoScope(listEl);
     bindLogoScope(sheetEl);
     injectWelcomeCss();
+    injectFxCss();
     bindEvents();
   }
 
@@ -750,6 +768,7 @@
         var txt = px(q.price);
         var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
         if (pEl.textContent !== txt) pEl.textContent = txt;
+        if (move) flashPrice(pEl, move);
         state.dir[sym] = move;
       }
       if (cEl) {
