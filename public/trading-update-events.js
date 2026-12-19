@@ -4,7 +4,7 @@ document.querySelector("[data-chart-event=\"event-16\"]").addEventListener("clic
 }).call(this,event);if(result===false)event.preventDefault();});
 document.querySelector("[data-chart-event=\"event-17\"]").addEventListener("click",function(event){var result=(function(event){goFutures()
 }).call(this,event);if(result===false)event.preventDefault();});
-(function(){var __s=document.querySelector("[data-chart-event=\"event-18\"]");if(!__s)return;__s.addEventListener("click",function(event){event.preventDefault();location.href='markets.html?tab=tradfi';});})();
+(function(){var __s=document.querySelector("[data-chart-event=\"event-18\"]");if(!__s)return;__s.addEventListener("click",function(event){event.preventDefault();try{sessionStorage.setItem('tfx.open','1');}catch(_){}location.href='markets.html?tab=tradfi';});})();
 document.querySelector("[data-chart-event=\"event-19\"]").addEventListener("click",function(event){var result=(function(event){soon('التوقّع')
 }).call(this,event);if(result===false)event.preventDefault();});
 document.querySelector("[data-chart-event=\"event-21\"]").addEventListener("click",function(event){var result=(function(event){history.length>1?history.back():location.href='index.html'
@@ -199,7 +199,7 @@ document.querySelector("[data-chart-event=\"event-548\"]").addEventListener("cli
   function goStocks(e){
     if(e&&e.preventDefault)e.preventDefault();
     var u='markets.html?tab=tradfi';
-    try{ if(location.pathname.indexOf('/trading')>=0 || /trading\.html$/i.test(location.pathname)){ location.href=u; return; } }catch(_){}
+    try{ sessionStorage.setItem('tfx.open','1'); }catch(_){}
     location.href=u;
   }
   var nodes=document.querySelectorAll('.tnav-i, .tnav a, .tnav button');

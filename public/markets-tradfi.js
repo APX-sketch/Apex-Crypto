@@ -12,7 +12,7 @@
 (function () {
   'use strict';
 
-  var VERSION = 'tfx-3';
+  var VERSION = 'tfx-5';
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
   var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, QUOTE_MAX = 50;
@@ -47,6 +47,7 @@
   var root, listEl, countEl, liveEl, navEl, srchEl, srchInput, sheetEl, canvas, ctx, cvBox, hintEl, ldEl;
   var statsEl, shCode, shName, shPx, shChg, shAv;
   var mounted = false, pushed = false, lastCat = '', timer = null, io = null, bodyOverflow = '';
+  var DEEP = { on: false, at: 0, tries: 0, user: false };
 
   /* ------------------------------ أدوات ------------------------------ */
   function esc(s) {
@@ -187,6 +188,182 @@
     });
   }
 
+
+  /* ---------------------- رسالة الترحيب (أول فتح فقط) ----------------------
+     · تظهر مرة واحدة لكل مستخدم/زائر عند أول فتح لقسم «التمويل التقليدي».
+     · تُخصَّص بالاسم إن كان مسجّل الدخول، وتختلف صياغتها للزائر.
+     · يمكن تغيير نصوصها من خارج الملف عبر window.APEX_TFX_WELCOME (قبل تحميل الملف).
+     · زر «؟» في الأعلى يعيد عرضها في أي وقت بلا التأثير على «أول مرة». */
+  var WKEY = 'tfx.welcome.v1', WHO = null, WEL = null;
+  var WCUSTOM = (typeof window !== 'undefined' && window.APEX_TFX_WELCOME) || null;
+
+  function wName(v) {
+    var t = String(v == null ? '' : v).trim();
+    if (!t) return '';
+    if (t.indexOf('@') > 0) t = t.split('@')[0];
+    t = t.split(/[\s_\-\.]+/)[0];
+    t = t.replace(/[<>"'`]/g, '');
+    return t.length > 18 ? t.slice(0, 18) : t;
+  }
+  function who() {
+    if (WHO) return Promise.resolve(WHO);
+    var t = token();
+    if (!t) { WHO = { logged: false, uid: '', name: '' }; return Promise.resolve(WHO); }
+    return fetch('/api/auth/me', {
+      headers: { Accept: 'application/json', Authorization: 'Bearer ' + t },
+      credentials: 'same-origin', cache: 'no-store'
+    }).then(function (r) { return r.ok ? r.json() : null; }).then(function (b) {
+      var u = (b && b.user) || {};
+      WHO = { logged: true, uid: String(u.id || u.uid || ''), name: wName(u.name || u.username || '') };
+      return WHO;
+    }).catch(function () { WHO = { logged: true, uid: '', name: '' }; return WHO; });
+  }
+  function wkey(w) { return WKEY + ':' + (w.logged ? 'u' + (w.uid || '') : 'g'); }
+  function wseen(w) { try { return !!localStorage.getItem(wkey(w)); } catch (e) { return false; } }
+  function wmark(w) { try { localStorage.setItem(wkey(w), String(Date.now())); } catch (e) { } }
+
+  var W_CSS = '' +
+    '.tfx-wl{position:absolute;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;' +
+      'padding:18px;background:rgba(4,6,9,.62);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);' +
+      'opacity:0;visibility:hidden;transition:opacity .18s ease,visibility .18s ease}' +
+    '.tfx-wl.on{opacity:1;visibility:visible}' +
+    '.tfx-wl-c{position:relative;width:100%;max-width:404px;max-height:86vh;overflow-y:auto;' +
+      'background:#11151b;border:1px solid #262c35;border-radius:18px;padding:20px 18px 16px;' +
+      'box-shadow:0 24px 60px rgba(0,0,0,.55);direction:rtl;text-align:right;' +
+      'transform:translateY(10px) scale(.985);transition:transform .22s cubic-bezier(.2,.9,.3,1)}' +
+    '.tfx-wl.on .tfx-wl-c{transform:none}' +
+    '.tfx-wl-x{position:absolute;top:10px;left:10px;width:32px;height:32px;border:0;border-radius:10px;' +
+      'background:#1a1f27;color:#9aa4b2;font-size:15px;line-height:1;cursor:pointer}' +
+    '.tfx-wl-x:hover{background:#232a34;color:#eaecef}' +
+    '.tfx-wl-ic{width:44px;height:44px;border-radius:13px;display:flex;align-items:center;justify-content:center;' +
+      'background:rgba(240,185,11,.12);border:1px solid rgba(240,185,11,.28);margin-bottom:12px}' +
+    '.tfx-wl-ic svg{width:23px;height:23px;stroke:#f0b90b;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}' +
+    '.tfx-wl-b{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.2px;color:#f0b90b;' +
+      'background:rgba(240,185,11,.1);border:1px solid rgba(240,185,11,.25);border-radius:999px;padding:3px 9px;margin-bottom:9px}' +
+    '.tfx-wl-t{margin:0 0 7px;font-size:19px;font-weight:900;color:#eaecef;line-height:1.4}' +
+    '.tfx-wl-t em{font-style:normal;color:#f0b90b}' +
+    '.tfx-wl-p{margin:0 0 14px;font-size:12.5px;line-height:1.85;color:#9aa4b2}' +
+    '.tfx-wl-u{list-style:none;margin:0 0 16px;padding:0;display:grid;gap:8px}' +
+    '.tfx-wl-u li{display:flex;gap:9px;align-items:flex-start;font-size:12px;line-height:1.7;color:#cfd5de}' +
+    '.tfx-wl-u i{flex:0 0 auto;width:17px;height:17px;border-radius:999px;margin-top:3px;display:flex;' +
+      'align-items:center;justify-content:center;background:rgba(14,203,129,.13);color:#0ecb81;font-size:9.5px;font-style:normal;font-weight:900;line-height:1}' +
+    '.tfx-wl-a{display:grid;gap:8px;margin-bottom:10px}' +
+    '.tfx-wl-b1{width:100%;border:0;border-radius:12px;padding:13px 12px;background:#f0b90b;color:#151a20;' +
+      'font-size:14px;font-weight:900;font-family:inherit;cursor:pointer}' +
+    '.tfx-wl-b1:hover{background:#f7c948}' +
+    '.tfx-wl-b2{width:100%;border:1px solid #2b323c;border-radius:12px;padding:12px;background:transparent;' +
+      'color:#cfd5de;font-size:12.5px;font-weight:700;font-family:inherit;cursor:pointer}' +
+    '.tfx-wl-b2:hover{background:#171c23;border-color:#39414d}' +
+    '.tfx-wl-f{font-size:10.5px;line-height:1.6;color:#6d7684;text-align:center}' +
+    '.tfx-wl button:focus,.tfx-wl-c:focus{outline:none}' +
+    '.tfx-wl button:focus-visible{outline:2px solid rgba(240,185,11,.8);outline-offset:2px}' +
+    '.tfx-help{width:30px;height:30px;flex:0 0 auto;margin-inline-start:auto;border:1px solid #2b323c;' +
+      'border-radius:50%;background:transparent;color:#9aa4b2;font-size:14px;font-weight:900;cursor:pointer;font-family:inherit}' +
+    '.tfx-help:hover{color:#f0b90b;border-color:rgba(240,185,11,.45)}' +
+    '@media (max-width:420px){.tfx-wl{padding:12px}.tfx-wl-c{padding:18px 14px 14px;border-radius:16px}' +
+      '.tfx-wl-t{font-size:17.5px}}';
+
+  function injectWelcomeCss() {
+    if (document.getElementById('tfxWlCss')) return;
+    var st = document.createElement('style');
+    st.id = 'tfxWlCss';
+    st.textContent = W_CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  function welcomeData(w) {
+    var c = WCUSTOM || {};
+    var name = (c.name != null ? wName(c.name) : w.name);
+    var hi = [
+      ['✓', 'أسهم أمريكية وهونغ كونغ بأسعار لحظية وشارت لكل سهم.'],
+      ['✓', 'الشراء والبيع من رصيد USDT نفسه داخل محفظتك — بلا محفظة منفصلة.'],
+      ['✓', 'التحديث كل 30 ثانية، وللأسهم المعروضة فقط.']
+    ];
+    if (Array.isArray(c.highlights)) hi = c.highlights.map(function (x) { return ['✓', String(x)]; });
+    if (!w.logged) hi[1] = ['✓', 'سجّل الدخول لتشتري وتبيع من محفظتك الموحّدة.'];
+    return {
+      badge: c.badge || 'التمويل التقليدي',
+      title: c.title || (name ? ('أهلًا <em>' + esc(name) + '</em> 👋') : 'أهلًا بك 👋'),
+      text: c.text || (w.logged
+        ? 'هذه أول مرة تفتح فيها قسم الأسهم. كل شيء هنا داخل محفظتك الموحّدة — تصفّح، راقب السعر، ونفّذ عندما تجهز.'
+        : 'أول مرة لك في قسم الأسهم؟ تصفّح الأسعار والشارت مجانًا، والتداول يتم من محفظتك الموحّدة بعد تسجيل الدخول.'),
+      items: hi,
+      cta: c.cta || (w.logged ? 'استكشف الأسهم' : 'تسجيل الدخول'),
+      cta2: c.cta2 || (w.logged ? 'محفظتي' : 'أكمل التصفّح'),
+      foot: c.foot || 'لن تظهر هذه الرسالة تلقائيًا مرة أخرى · يمكنك إعادتها من زر «؟» بالأعلى.'
+    };
+  }
+
+  function closeWelcome(mark) {
+    if (!WEL) return;
+    WEL.classList.remove('on');
+    try { WEL.setAttribute('aria-hidden', 'true'); } catch (e) { }
+    if (mark) wmark(WEL._who || { logged: false });
+    document.removeEventListener('keydown', welKey, true);
+  }
+  function welKey(e) { if (e.key === 'Escape' || e.keyCode === 27) { e.preventDefault(); closeWelcome(true); } }
+
+  function openWelcome(w, manual) {
+    injectWelcomeCss();
+    if (!WEL) {
+      WEL = document.createElement('div');
+      WEL.className = 'tfx-wl';
+      WEL.setAttribute('role', 'dialog');
+      WEL.setAttribute('aria-modal', 'true');
+      WEL.setAttribute('aria-labelledby', 'tfxWlT');
+      WEL.innerHTML = '<div class="tfx-wl-c" data-c tabindex="-1">' +
+        '<button class="tfx-wl-x" type="button" data-x aria-label="إغلاق">✕</button>' +
+        '<div class="tfx-wl-ic"><svg viewBox="0 0 24 24"><path d="M4 19V9m5 10V5m5 14v-7m5 7V8"/></svg></div>' +
+        '<div data-body></div>' +
+        '<div class="tfx-wl-a">' +
+          '<button class="tfx-wl-b1" type="button" data-b1></button>' +
+          '<button class="tfx-wl-b2" type="button" data-b2></button>' +
+        '</div>' +
+        '<div class="tfx-wl-f" data-foot></div>' +
+      '</div>';
+      root.appendChild(WEL);
+      WEL.addEventListener('click', function (e) {
+        if (e.target === WEL || e.target.closest('[data-x]')) { closeWelcome(true); }
+      });
+    }
+    var d = welcomeData(w);
+    WEL._who = w;
+    WEL.querySelector('[data-body]').innerHTML =
+      '<span class="tfx-wl-b">' + esc(d.badge) + '</span>' +
+      '<h3 class="tfx-wl-t" id="tfxWlT">' + d.title + '</h3>' +
+      '<p class="tfx-wl-p">' + esc(d.text) + '</p>' +
+      '<ul class="tfx-wl-u">' + d.items.map(function (it) {
+        return '<li><i>' + esc(it[0]) + '</i><span>' + esc(it[1]) + '</span></li>';
+      }).join('') + '</ul>';
+    WEL.querySelector('[data-foot]').textContent = d.foot;
+    var b1 = WEL.querySelector('[data-b1]'), b2 = WEL.querySelector('[data-b2]');
+    b1.textContent = d.cta; b2.textContent = d.cta2;
+    b1.onclick = function () {
+      closeWelcome(true);
+      if (!w.logged) { try { location.href = (WCUSTOM && WCUSTOM.loginUrl) || 'login.html'; } catch (e) { } }
+    };
+    b2.onclick = function () {
+      closeWelcome(true);
+      if (w.logged) { try { location.href = (WCUSTOM && WCUSTOM.walletUrl) || 'wallet.html'; } catch (e) { } }
+    };
+    WEL.classList.add('on');
+    WEL.setAttribute('aria-hidden', 'false');
+    document.addEventListener('keydown', welKey, true);
+    try { var card = WEL.querySelector('[data-c]'); (card || b1).focus({ preventScroll: true }); } catch (e) { }
+    if (manual) { try { WEL.scrollTop = 0; } catch (e) { } }
+  }
+
+  function maybeWelcome() {
+    if (!root || !mounted) return;
+    if (state.sym) return;               /* فتح سهم محدد من رابط: لا نعترض الطريق */
+    if (WEL && WEL.classList.contains('on')) return;
+    who().then(function (w) {
+      if (!mounted) return;
+      if (wseen(w)) return;
+      openWelcome(w, false);
+    }).catch(function () { });
+  }
+
   /* ------------------------------ البناء ------------------------------ */
   function build() {
     if (root) return;
@@ -202,6 +379,7 @@
         '<button class="tfx-back" type="button" aria-label="رجوع إلى الأسواق">' +
           '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>' +
         '<div class="tfx-title"><b>الأسهم</b><span>أسهم أمريكية وهونغ كونغ</span></div>' +
+        '<button class="tfx-help" type="button" aria-label="ما هو التمويل التقليدي؟" title="ما هو التمويل التقليدي؟">؟</button>' +
       '</div>' +
       '<div class="tfx-nav" role="tablist">' +
         '<button type="button" role="tab" data-v="us" class="on">الأسهم الأمريكية</button>' +
@@ -272,12 +450,15 @@
 
     bindLogoScope(listEl);
     bindLogoScope(sheetEl);
+    injectWelcomeCss();
     bindEvents();
   }
 
   /* ------------------------------ الأحداث ------------------------------ */
   function bindEvents() {
     root.querySelector('.tfx-back').addEventListener('click', function () { hide(false); });
+    var helpBtn = root.querySelector('.tfx-help');
+    if (helpBtn) helpBtn.addEventListener('click', function () { who().then(function (w) { openWelcome(w, true); }); });
     navEl.addEventListener('click', function (e) {
       var b = e.target.closest('button[data-v]'); if (!b || b.disabled) return;
       var v = b.dataset.v;
@@ -879,15 +1060,21 @@
     startTimer();
     if (!pushed) { try { history.pushState({ tfx: 1 }, ''); pushed = true; } catch (e) { } }
     root.scrollTop = 0;
+    setTimeout(function () { try { maybeWelcome(); } catch (e) { } }, 320);
   }
 
   function hide(fromPop) {
     if (!root || !mounted) return;
     mounted = false;
+    /* أثناء تثبيت الفتح التلقائي: قد تُغلقنا إعادة رسم من صفحة الأسواق لحظيًا،
+       فلا نُغلق رسالة الترحيب ولا نرجّع المتصفح ولا نبدّل التبويب. */
+    var racing = !!(DEEP.on && !DEEP.user && (Date.now() - DEEP.at) < 8000);
+    if (!racing && WEL && WEL.classList.contains('on')) closeWelcome(true);
     closeSheet();
     root.classList.remove('on');
     lockBody(false);
     stopTimer();
+    if (racing) { pushed = false; return; }
     if (pushed) {
       pushed = false;
       if (!fromPop) { try { history.back(); } catch (e) { } }
@@ -907,13 +1094,68 @@
 
   /* ------------------------------ الواجهة العامة ------------------------------ */
   /* فتح سهم مباشرة من رابط مثل markets.html?symbol=NVDA (قادمًا من المحفظة). */
+  /* -------- فتح «التمويل التقليدي» مباشرةً (من أيقونة الأسهم أو من رابط) --------
+     صفحة markets.html تُشغّل عند الإقلاع تبويب «العملات» افتراضيًا، وقد يُعاد الرسم
+     أكثر من مرة بعد وصول بيانات السوق. لذلك لا نكتفي بضغطة واحدة: نراقب التبويب
+     لمدة قصيرة حتى يثبت على «التمويل التقليدي»، ونتوقّف فورًا إن اختار المستخدم
+     تبويبًا آخر بنفسه. */
+  function wantTradfi() {
+    var tab = '';
+    try {
+      var sp = new URLSearchParams(location.search);
+      tab = String(sp.get('tab') || sp.get('cat') || (location.hash || '').replace(/^#/, '')).toLowerCase();
+    } catch (e) { }
+    if (tab === 'tradfi' || tab === 'stocks' || tab === 'stock') return true;
+    try {
+      if (sessionStorage.getItem('tfx.open') === '1') { sessionStorage.removeItem('tfx.open'); return true; }
+    } catch (e) { }
+    return false;
+  }
+
+  function activateTradfi() {
+    if (DEEP.on && !DEEP.user && (Date.now() - DEEP.at) < 8000) return;
+    DEEP.on = true; DEEP.at = Date.now(); DEEP.tries = 0; DEEP.user = false;
+    try {
+      var cats = document.getElementById('cats');
+      if (cats && !cats.getAttribute('data-tfx-watch')) {
+        cats.setAttribute('data-tfx-watch', '1');
+        cats.addEventListener('click', function (e) {
+          /* نتجاهل ضغطاتنا البرمجية، وضغطة «العملات» الافتراضية عند إقلاع الصفحة
+             (أول 600ms). أي اختيار بعدها — أو أي نقرة حقيقية — يُلغي الفتح التلقائي. */
+          if (DEEP.self) return;
+          var b = e.target.closest ? e.target.closest('.cat') : null;
+          if (!b || b.dataset.c === 'tradfi') return;
+          if (e.isTrusted === true || (DEEP.at && (Date.now() - DEEP.at) > 600)) DEEP.user = true;
+        });
+      }
+    } catch (e) { }
+    function tick() {
+      if (DEEP.user) return;
+      DEEP.tries++;
+      var btn = document.querySelector('#cats .cat[data-c="tradfi"]');
+      var active = document.querySelector('#cats .cat.active');
+      var onT = !!(active && active.dataset.c === 'tradfi');
+      if (btn && !onT) { DEEP.self = true; try { btn.click(); } catch (e) { } DEEP.self = false; }
+      if (!mounted) { try { show(); } catch (e) { } }
+      var done = !!(document.querySelector('#cats .cat.active[data-c="tradfi"]')) && mounted;
+      var left = 8000 - (Date.now() - DEEP.at);
+      if (left <= 0) { DEEP.on = false; return; }
+      setTimeout(tick, done ? 480 : (DEEP.tries < 5 ? 170 : 550));
+    }
+    setTimeout(tick, 30);
+  }
+
   (function autoOpenFromUrl() {
     try {
       var sp = new URLSearchParams(location.search);
       var raw = sp.get('symbol') || sp.get('code');
-      if (!raw) return;
-      var key = String(raw).toUpperCase().replace(/BUSDT$/, '').replace(/USDT$/, '');
-      setTimeout(function () { try { window.ApexTradFi.open(key); } catch (e) { } }, 80);
+      if (raw) {
+        var key = String(raw).toUpperCase().replace(/BUSDT$/, '').replace(/USDT$/, '');
+        activateTradfi();
+        setTimeout(function () { try { window.ApexTradFi.open(key); } catch (e) { } }, 260);
+        return;
+      }
+      if (wantTradfi()) activateTradfi();
     } catch (e) { }
   })();
 
