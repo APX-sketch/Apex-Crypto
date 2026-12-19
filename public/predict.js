@@ -190,6 +190,10 @@
 
   function renderChips() {
     var leagues = (state.data && state.data.leagues) || [];
+    if (!leagues.length && state.loading) {
+      chipsEl.innerHTML = '<span class="pd-chip pd-sk-chip"></span><span class="pd-chip pd-sk-chip" style="width:96px"></span><span class="pd-chip pd-sk-chip" style="width:74px"></span>';
+      return;
+    }
     var out = '<button class="pd-chip' + (state.league === 'all' ? ' on' : '') + '" type="button" data-a="chip" data-id="all">كل المباريات</button>';
     leagues.forEach(function (l) {
       out += '<button class="pd-chip' + (state.league === l.id ? ' on' : '') + '" type="button" data-a="chip" data-id="' + esc(l.id) + '">' + esc(l.name) + '</button>';
@@ -268,9 +272,30 @@
       }).catch(function () { state.pending[id] = 0; });
   }
 
+  /* هيكل عظمي بنفس شكل صفوف المباريات: بيمسك المكان بلا نص ولا قفزة في التصميم */
+  function skeletonRow() {
+    return '<div class="pd-match pd-sk-row">' +
+      '<div class="pd-tm">' +
+        '<div class="pd-sk-line"><i class="pd-sk-c"></i><i class="pd-sk-b" style="width:44%"></i><i class="pd-sk-p"></i></div>' +
+        '<div class="pd-sk-line"><i class="pd-sk-c"></i><i class="pd-sk-b" style="width:58%"></i><i class="pd-sk-p"></i></div>' +
+      '</div>' +
+      '<div class="pd-side"><i class="pd-sk-t"></i><div class="pd-sk-odds"><i></i><i></i><i></i></div></div>' +
+    '</div>';
+  }
+  function skeletonList() {
+    var sec = '<div class="pd-sec"><div class="pd-lg pd-sk-lg">' +
+      '<i class="pd-sk-c" style="width:16px;height:16px"></i>' +
+      '<i class="pd-sk-b" style="width:96px;height:9px"></i>' +
+      '<i class="pd-sk-grow"></i>' +
+      '<i class="pd-sk-b" style="width:12px;height:9px"></i>' +
+    '</div></div>';
+    return (sec + '<div class="pd-sec">' + skeletonRow() + skeletonRow() + skeletonRow() + '</div>') +
+      (sec + '<div class="pd-sec" style="opacity:.72">' + skeletonRow() + skeletonRow() + '</div>');
+  }
+
   function renderList() {
     if (state.loading && !state.data) {
-      listEl.innerHTML = '<div class="pd-empty"><div class="e">⏳</div>جارٍ تحميل المباريات…</div>';
+      listEl.innerHTML = skeletonList();
       return;
     }
     if (state.err) {
@@ -313,7 +338,7 @@
   function load() {
     state.loading = true; state.err = '';
     state.extra = {}; state.pending = {};
-    if (!state.data) renderList();
+    if (!state.data) { renderChips(); renderList(); }
     http(API + '/matches?day=' + encodeURIComponent(state.day))
       .then(function (b) {
         state.data = b; state.loading = false;
