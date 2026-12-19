@@ -266,14 +266,35 @@
 
   /* -------- وميض السعر الاحترافي: يلمع أخضر/أحمر عند الحركة ثم يعود أبيض -------- */
   var FX_CSS = '' +
-    '.tfx-px b,.tfx-sh-p b{color:#eaecef;transition:color .3s ease;border-radius:5px}' +
-    '@keyframes tfxPU{0%{color:#0ecb81;background:rgba(14,203,129,.20)}55%{color:#0ecb81;background:rgba(14,203,129,.10)}100%{color:#eaecef;background:rgba(0,0,0,0)}}' +
-    '@keyframes tfxPD{0%{color:#f6465d;background:rgba(246,70,93,.20)}55%{color:#f6465d;background:rgba(246,70,93,.10)}100%{color:#eaecef;background:rgba(0,0,0,0)}}' +
-    '@keyframes tfxPE{0%{background:rgba(203,213,225,.12)}100%{background:rgba(0,0,0,0)}}' +
-    '.tfx-px b.fu,.tfx-sh-p b.fu{animation:tfxPU 1.05s cubic-bezier(.25,.8,.3,1)}' +
-    '.tfx-px b.fd,.tfx-sh-p b.fd{animation:tfxPD 1.05s cubic-bezier(.25,.8,.3,1)}' +
-    '.tfx-px b.fe,.tfx-sh-p b.fe{animation:tfxPE .6s ease-out}' +
+    /* ألوان الوميض = هوية المنصّة: أخضر #0ecb81 / أحمر #f6465d / ذهبي #f0b90b للحالة المحايدة */
+    '.tfx{--px-up:#0ecb81;--px-dn:#f6465d;--px-flat:#eaecef;--px-up-tint:rgba(14,203,129,.22);' +
+      '--px-dn-tint:rgba(246,70,93,.22);--px-flat-tint:rgba(240,185,11,.16)}' +
+    '.tfx-px b,.tfx-sh-p b{color:var(--px-flat);transition:background-color .25s ease;border-radius:5px}' +
+    '.tfx-px b.up,.tfx-sh-p b.up{color:var(--px-up)}' +
+    '.tfx-px b.dn,.tfx-sh-p b.dn{color:var(--px-dn)}' +
+    '.tfx-px b.eq,.tfx-sh-p b.eq{color:var(--px-flat)}' +
+    '@keyframes tfxBgU{0%{background-color:var(--px-up-tint)}55%{background-color:var(--px-up-tint)}100%{background-color:rgba(0,0,0,0)}}' +
+    '@keyframes tfxBgD{0%{background-color:var(--px-dn-tint)}55%{background-color:var(--px-dn-tint)}100%{background-color:rgba(0,0,0,0)}}' +
+    '@keyframes tfxBgE{0%{background-color:var(--px-flat-tint)}100%{background-color:rgba(0,0,0,0)}}' +
+    '.tfx-px b.fu,.tfx-sh-p b.fu{animation:tfxBgU 1s cubic-bezier(.25,.8,.3,1)}' +
+    '.tfx-px b.fd,.tfx-sh-p b.fd{animation:tfxBgD 1s cubic-bezier(.25,.8,.3,1)}' +
+    '.tfx-px b.fe,.tfx-sh-p b.fe{animation:tfxBgE .7s ease-out}' +
     '@media (prefers-reduced-motion:reduce){.tfx-px b.fu,.tfx-px b.fd,.tfx-sh-p b.fu,.tfx-sh-p b.fd{animation-duration:.01s}}';
+
+  /* ألوان الوميض قابلة للتخصيص من خارج الملف: window.APEX_TFX_COLORS = {up:'#0ecb81',down:'#f6465d',flat:'#eaecef'} */
+  function applyColors() {
+    var c = (typeof window !== 'undefined' && window.APEX_TFX_COLORS) || null;
+    if (!c || !root) return;
+    try {
+      if (c.up) root.style.setProperty('--px-up', String(c.up));
+      if (c.down) root.style.setProperty('--px-dn', String(c.down));
+      if (c.flat) root.style.setProperty('--px-flat', String(c.flat));
+      if (c.upTint) root.style.setProperty('--px-up-tint', String(c.upTint));
+      if (c.downTint) root.style.setProperty('--px-dn-tint', String(c.downTint));
+      if (c.flatTint) root.style.setProperty('--px-flat-tint', String(c.flatTint));
+    } catch (e) { }
+  }
+
   function injectFxCss() {
     if (document.getElementById('tfxFxCss')) return;
     var st = document.createElement('style');
@@ -469,6 +490,7 @@
     bindLogoScope(sheetEl);
     injectWelcomeCss();
     injectFxCss();
+    applyColors();
     bindEvents();
   }
 
@@ -627,7 +649,7 @@
       '</span>' +
       '<span class="tfx-main">' +
         '<span class="tfx-l1"><b>' + esc(it.code) + '<em>' + (it.market === 'hk' ? 'HK' : 'US') + '</em></b>' +
-          '<span class="tfx-px"><b data-f="p">' + (q ? px(q.price) : '—') + '</b>' +
+          '<span class="tfx-px"><b data-f="p" class="' + (q ? cls : 'eq') + '">' + (q ? px(q.price) : '—') + '</b>' +
             '<span data-f="c" class="' + cls + '">' + (q ? pct(q.changePct) : '—') + '</span></span></span>' +
         '<span class="tfx-nm">' + esc(it.name) + '</span>' +
       '</span>' +
@@ -764,10 +786,14 @@
       var pEl = row.querySelector('[data-f="p"]'), cEl = row.querySelector('[data-f="c"]');
       var prev = state.prev[sym];
       if (pEl) {
-        pEl.classList.toggle('st', !!q.stale);
         var txt = px(q.price);
         var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
         if (pEl.textContent !== txt) pEl.textContent = txt;
+        var base = dirOf(q.changePct);
+        pEl.classList.toggle('up', base === 'up');
+        pEl.classList.toggle('dn', base === 'dn');
+        pEl.classList.toggle('eq', base === 'eq');
+        pEl.classList.toggle('st', !!q.stale);
         if (move) flashPrice(pEl, move);
         state.dir[sym] = move;
       }
@@ -849,6 +875,8 @@
     var prev = state.shPrev;
     var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
     shPx.textContent = px(q.price);
+    var base2 = dirOf(q.changePct);
+    ['up', 'dn', 'eq'].forEach(function (c) { shPx.classList.toggle(c, base2 === c); });
     if (prev != null && (move || state.shDir)) flashPrice(shPx, move);
     state.shDir = move; state.shPrev = q.price;
     shChg.textContent = pct(q.changePct);
