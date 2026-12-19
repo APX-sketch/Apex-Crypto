@@ -8,17 +8,20 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = 'prd-1';
+  var VERSION = 'prd-2';
   var API = '/api/predict';
   var MAX_DAYS = 7;
 
   var state = {
     day: todayKey(), league: 'all', data: null, loading: false, err: '',
     m: null, market: 'money', pick: 'home', side: 'yes', amount: 5,
-    me: null, tab: 'pos', busy: false, booted: false
+    me: null, tab: 'pos', busy: false, booted: false,
+    tbl: null, tblOpen: false, rep: null, repBusy: false,
+    alerts: (function () { try { return localStorage.getItem('pd_alerts') !== '0'; } catch (e) { return true; } })(),
+    prev: {}
   };
 
-  var root, scrollEl, chipsEl, daysEl, listEl, sheetEl, bodyEl, meEl;
+  var root, scrollEl, chipsEl, daysEl, listEl, sheetEl, bodyEl, meEl, repEl;
   var pushed = false, mounted = false;
 
   /* ------------------------------ أدوات ------------------------------ */
@@ -65,7 +68,9 @@
   var ICON = {
     back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
     refresh: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>',
-    x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+    x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    bell: '<svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
+    chart: '<svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><path d="M8 15l3-4 3 2 4-6"/></svg>'
   };
 
   /* ------------------------------ البناء ------------------------------ */
@@ -78,6 +83,7 @@
         '<div class="pd-hd">' +
           '<button class="pd-ico" type="button" data-a="close" aria-label="إغلاق">' + ICON.x + '</button>' +
           '<div class="pd-ttl"><b>توقّع</b><span>توقعات مباريات كرة القدم · أسعار لحظية</span></div>' +
+          '<button class="pd-ico pd-bell' + (state.alerts ? ' on' : '') + '" type="button" data-a="alerts" aria-label="تنبيهات الاحتمالات" title="تنبيهات تغيّر الاحتمالات">' + ICON.bell + '</button>' +
           '<button class="pd-ico" type="button" data-a="refresh" aria-label="تحديث">' + ICON.refresh + '</button>' +
         '</div>' +
         '<div class="pd-chips" role="tablist"></div>' +
@@ -90,6 +96,7 @@
           '<div data-list></div>' +
         '</div>' +
         '<div class="pd-sh" data-sheet></div>' +
+        '<div class="pd-rep" data-rep></div>' +
       '</div>';
     document.body.appendChild(root);
 
@@ -98,6 +105,7 @@
     daysEl = root.querySelector('.pd-days');
     listEl = root.querySelector('[data-list]');
     sheetEl = root.querySelector('[data-sheet]');
+    repEl = root.querySelector('[data-rep]');
     bodyEl = root.querySelector('.pd-app');
 
     root.addEventListener('click', function (e) {
@@ -115,6 +123,12 @@
       else if (a === 'side') { state.side = b.dataset.s; renderSheet(); }
       else if (a === 'amt') { state.amount = Number(b.dataset.v) || state.amount; renderSheet(); }
       else if (a === 'tab') { state.tab = b.dataset.t; renderMe(); }
+      else if (a === 'alerts') toggleAlerts();
+      else if (a === 'table') toggleTable();
+      else if (a === 'report') openReport();
+      else if (a === 'rep-close') closeReport();
+      else if (a === 'rep-csv') downloadCsv();
+      else if (a === 'rep-print') { try { window.print(); } catch (e) { } }
       else if (a === 'trade') trade();
       else if (a === 'sell') sell(b.dataset.id);
     });
@@ -229,6 +243,7 @@
     http(API + '/matches?day=' + encodeURIComponent(state.day))
       .then(function (b) {
         state.data = b; state.loading = false;
+        seedPrev(b.matches);
         renderChips(); renderList();
       })
       .catch(function (e) {
@@ -282,7 +297,7 @@
     visibleMatches().forEach(function (x) { if (x.id === id) m = x; });
     if (!m && state.data) state.data.matches.forEach(function (x) { if (x.id === id) m = x; });
     if (!m) return;
-    state.m = m; state.market = 'money'; state.pick = 'home'; state.side = 'yes';
+    state.m = m; state.market = 'money'; state.pick = 'home'; state.side = 'yes'; state.tblOpen = false; state.tbl = null;
     sheetEl.innerHTML = '<div class="pd-empty" style="padding-top:60px"><div class="e">⏳</div>جارٍ فتح السوق…</div>';
     sheetEl.classList.add('on');
     http(API + '/match/' + encodeURIComponent(id)).then(function (b) {
@@ -350,6 +365,9 @@
           '<div class="w"><b style="color:#f6465d">' + pctText(m.probs.away) + '</b><span>فوز ' + esc(m.away.short || 'الثاني') + '</span></div>' +
         '</div>' +
       '</div>' +
+      '<button class="pd-tbl-h' + (state.tblOpen ? ' on' : '') + '" type="button" data-a="table">' +
+        '<span>ترتيب ' + esc(m.league) + '</span><i>' + (state.tblOpen ? '▲' : '▼') + '</i></button>' +
+      (state.tblOpen ? '<div class="pd-tbl" data-tbl>' + tableHtml() + '</div>' : '') +
       '<div class="pd-mtabs">' + markets.map(function (x) {
         return '<button class="pd-mtab' + (state.market === x[0] ? ' on' : '') + '" type="button" data-a="market" data-m="' + x[0] + '">' + x[1] + '</button>';
       }).join('') + '</div>' +
@@ -404,7 +422,8 @@
       '<button type="button" class="' + (state.tab === 'pos' ? 'on' : '') + '" data-a="tab" data-t="pos">مراكزي' + (mine.length ? ' (' + mine.length + ')' : '') + '</button>' +
       '<button type="button" class="' + (state.tab === 'trd' ? 'on' : '') + '" data-a="tab" data-t="trd">آخر العمليات</button>' +
       (me && !me.guest ? '<span style="margin-inline-start:auto;font-size:10.5px;color:#8b95a5;font-weight:800;padding-bottom:8px">الرصيد ' + money(me.balance) + ' USDT</span>' : '') +
-      '</div>';
+      '</div>' +
+      (me && !me.guest ? '<button class="pd-rep-btn" type="button" data-a="report">' + ICON.chart + '<span>تقرير الأرباح والخسائر</span><i>‹</i></button>' : '');
     var body = '';
     if (me && me.guest) {
       body = '<div class="pd-hint">سجّل الدخول لتداول التوقعات. القائمة والأسعار متاحة للعرض بدون حساب.</div>';
@@ -459,6 +478,253 @@
       .catch(function () { toast('تعذّر البيع — حاول مرة تانية', 'err'); });
   }
 
+  /* ============================================================
+     جدول ترتيب الدوري داخل صفحة المباراة
+     • لا يطلب شيئاً قبل أن يفتحه المستخدم (صفر طلبات عند التصفح العادي).
+     • نفس بيانات السيرفر المخزَّنة أصلاً للنموذج → لا استهلاك إضافي من المصدر.
+     • كاش بالمتصفّح ١٠ دقائق (sessionStorage) فلا يتكرر الطلب لمباراة أخرى بنفس الدوري.
+     ============================================================ */
+  var tblCache = {};
+  function tblGet(id) {
+    var c = tblCache[id];
+    if (c && Date.now() - c.at < 6e5) return c;
+    try {
+      var raw = sessionStorage.getItem('pd_tbl_' + id);
+      if (raw) { var o = JSON.parse(raw); if (o && Date.now() - o.at < 6e5) { tblCache[id] = o; return o; } }
+    } catch (e) { }
+    return null;
+  }
+  function toggleTable() {
+    if (!state.m) return;
+    state.tblOpen = !state.tblOpen;
+    if (!state.tblOpen) { state.tbl = null; renderSheet(); return; }
+    var c = tblGet(state.m.leagueId);
+    state.tbl = c || null;
+    renderSheet();
+    if (!c) loadTable(state.m.leagueId);
+  }
+  function loadTable(id) {
+    state.tblLoading = true;
+    http(API + '/table/' + encodeURIComponent(id)).then(function (b) {
+      state.tblLoading = false;
+      var o = { at: Date.now(), rows: b.rows || [] };
+      tblCache[id] = o;
+      try { sessionStorage.setItem('pd_tbl_' + id, JSON.stringify(o)); } catch (e) { }
+      if (state.m && state.m.leagueId === id && state.tblOpen) {
+        state.tbl = o;
+        var box = sheetEl.querySelector('[data-tbl]');
+        if (box) box.innerHTML = tableHtml();
+      }
+    }).catch(function () {
+      state.tblLoading = false;
+      var box = sheetEl.querySelector('[data-tbl]');
+      if (box) box.innerHTML = '<div class="pd-tbl-empty">ما قدرنا نجيب الترتيب هلق — جرّب لاحقاً.</div>';
+    });
+  }
+  function tableHtml() {
+    var t = state.tbl;
+    if (!t) return '<div class="pd-tbl-empty">' + (state.tblLoading ? 'جارٍ تحميل الترتيب…' : 'اضغط للتحميل') + '</div>';
+    var rows = t.rows || [];
+    if (!rows.length) return '<div class="pd-tbl-empty">الترتيب غير متاح لهذه البطولة.</div>';
+    var home = String(state.m.home.id), away = String(state.m.away.id);
+    var body = rows.map(function (r) {
+      var me = String(r.id) === home ? ' home' : String(r.id) === away ? ' away' : '';
+      var form = (r.form || '').split('').map(function (c) {
+        return '<i class="pd-fm ' + (c === 'W' ? 'w' : c === 'D' ? 'd' : c === 'L' ? 'l' : '') + '">' + (c === 'W' ? 'ف' : c === 'D' ? 'ت' : c === 'L' ? 'خ' : '') + '</i>';
+      }).join('');
+      return '<tr class="' + me.trim() + '">' +
+        '<td class="r">' + (r.rank || '') + '</td>' +
+        '<td class="tm"><img src="' + esc(r.logo) + '" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=&#39;hidden&#39;"><b>' + esc(r.name) + '</b>' + form + '</td>' +
+        '<td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td>' +
+        '<td class="ltr">' + (r.gf - r.ga > 0 ? '+' : '') + (r.gf - r.ga) + '</td>' +
+        '<td class="pt">' + r.pts + '</td></tr>';
+    }).join('');
+    return '<div class="pd-tbl-scroll"><table class="pd-tbl-t">' +
+      '<thead><tr><th>#</th><th class="tm">الفريق</th><th>ل</th><th>ف</th><th>ت</th><th>خ</th><th>+/-</th><th>ن</th></tr></thead>' +
+      '<tbody>' + body + '</tbody></table></div>' +
+      '<div class="pd-tbl-f">ل: لعب · ف: فوز · ت: تعادل · خ: خسارة · ن: نقاط</div>';
+  }
+
+  /* ============================================================
+     تنبيهات لحظية عند تغيّر الاحتمالات
+     • طلب واحد صغير لكل الصفحة (`/moves`) وكل ٣٠ ثانية فقط.
+     • يتوقف كلياً عند إخفاء التطبيق أو إغلاق الشاشة أو إيقاف الجرس.
+     • يحدّث الأرقام في مكانها بلا إعادة رسم، والتنبيه عند تحرّك ≥ ٣ نقاط.
+     ============================================================ */
+  var alertTimer = null, polling = false, lastToast = 0, movesAt = 0;
+  function toggleAlerts() {
+    state.alerts = !state.alerts;
+    try { localStorage.setItem('pd_alerts', state.alerts ? '1' : '0'); } catch (e) { }
+    var b = root.querySelector('[data-a=alerts]');
+    if (b) b.classList.toggle('on', state.alerts);
+    toast(state.alerts ? 'تنبيهات الاحتمالات مفعّلة' : 'تنبيهات الاحتمالات موقوفة', state.alerts ? 'ok' : '');
+    if (state.alerts) { ensureAlerts(); pollMoves(); } else stopAlerts();
+  }
+  function ensureAlerts() {
+    if (alertTimer || !mounted) return;
+    alertTimer = setInterval(function () {
+      if (document.hidden) return;
+      pollMoves();
+    }, 30000);
+  }
+  function stopAlerts() { clearInterval(alertTimer); alertTimer = null; }
+  function seedPrev(ms) {
+    (ms || []).forEach(function (m) {
+      if (!state.prev[m.id] && m.probs) state.prev[m.id] = { h: m.probs.home, d: m.probs.draw, a: m.probs.away };
+    });
+  }
+  function pollMoves() {
+    if (!mounted || polling) return;
+    if (Date.now() - movesAt < 12000) return;
+    var ms = visibleMatches().slice(0, 12);
+    if (!ms.length) return;
+    movesAt = Date.now();
+    polling = true;
+    http(API + '/moves?ids=' + encodeURIComponent(ms.map(function (m) { return m.id; }).join(',')))
+      .then(function (b) { polling = false; applyMoves(b.moves || {}); })
+      .catch(function () { polling = false; });
+  }
+  function applyMoves(moves) {
+    var changedScore = false, best = null;
+    Object.keys(moves).forEach(function (id) {
+      var mv = moves[id], m = null;
+      ((state.data && state.data.matches) || []).forEach(function (x) { if (x.id === id) m = x; });
+      if (!m) return;
+      var prev = state.prev[id];
+      if (mv.sc && m.score && (mv.sc[0] !== m.score[0] || mv.sc[1] !== m.score[1])) {
+        changedScore = true; m.score = mv.sc; m.status = mv.st === 'ft' ? 'ft' : 'live'; m.minute = mv.mi || m.minute;
+      }
+      m.probs = { home: mv.h, draw: mv.d, away: mv.a };
+      if (!prev) { state.prev[id] = { h: mv.h, d: mv.d, a: mv.a }; return; }
+      var dh = mv.h - prev.h, dd = mv.d - prev.d, da = mv.a - prev.a;
+      var pickKey = Math.abs(dh) >= Math.abs(dd) && Math.abs(dh) >= Math.abs(da) ? 'h' : Math.abs(dd) >= Math.abs(da) ? 'd' : 'a';
+      var delta = mv[pickKey] - prev[pickKey];
+      var name = pickKey === 'h' ? m.home.name : pickKey === 'a' ? m.away.name : 'التعادل';
+      if (Math.abs(delta) >= 0.03) {
+        paintRow(id, mv, delta);
+        if (!best || Math.abs(delta) > Math.abs(best[1])) best = [String(name).slice(0, 22), delta, prev[pickKey], mv[pickKey]];
+      }
+      state.prev[id] = { h: mv.h, d: mv.d, a: mv.a };
+    });
+    if (changedScore) renderList();
+    if (best && Date.now() - lastToast > 9000) {
+      lastToast = Date.now();
+      var up = best[1] > 0;
+      toast((up ? 'ارتفعت فرصة ' : 'انخفضت فرصة ') + best[0] + ' من ' +
+        Math.round(best[2] * 100) + '% إلى ' + Math.round(best[3] * 100) + '%', up ? 'ok' : 'err');
+    }
+  }
+  function paintRow(id, mv, delta) {
+    var row = listEl.querySelector('[data-id="' + id + '"]');
+    if (!row) return;
+    var odds = row.querySelectorAll('.pd-odd');
+    if (odds.length === 3) {
+      [mv.h, mv.d, mv.a].forEach(function (p, i) {
+        if (odds[i].textContent !== pctText(p)) { odds[i].textContent = pctText(p); odds[i].classList.add('jump'); }
+      });
+    }
+    var t = row.querySelector('.pd-time');
+    if (t) {
+      var old = t.querySelector('.pd-mv');
+      if (old) old.remove();
+      var b = document.createElement('span');
+      b.className = 'pd-mv ' + (delta > 0 ? 'up' : 'dn');
+      b.textContent = (delta > 0 ? '▲' : '▼') + Math.abs(Math.round(delta * 100));
+      t.appendChild(b);
+    }
+  }
+
+  /* ============================================================
+     تقرير الأرباح والخسائر
+     • طلب واحد عند الفتح فقط (بلا تحديث دوري) + كاش دقيقة.
+     • التصدير CSV داخل المتصفح (Blob) → صفر استهلاك من السيرفر.
+     ============================================================ */
+  function openReport() {
+    repEl.classList.add('on');
+    document.body.classList.add('pd-rep-open');
+    if (state.rep && Date.now() - state.rep.at < 60000) { renderReport(); return; }
+    state.repErr = ''; state.repBusy = true; renderReport();
+    http(API + '/report').then(function (b) {
+      b.at = Date.now(); state.rep = b; state.repBusy = false; renderReport();
+    }).catch(function (e) {
+      state.repBusy = false;
+      state.repErr = e.code === 401 ? 'سجّل الدخول لعرض تقريرك.' : 'تعذّر تحميل التقرير — حاول مرة تانية.';
+      renderReport();
+    });
+  }
+  function closeReport() { repEl.classList.remove('on'); document.body.classList.remove('pd-rep-open'); }
+  function renderReport() {
+    var r = state.rep, t = (r && r.totals) || {};
+    var won = (t.won || 0), lost = (t.lost || 0);
+    var wr = won + lost ? Math.round((won / (won + lost)) * 100) : 0;
+    var net = Number(t.net) || 0;
+    var cards =
+      '<div class="pd-rc big ' + (net >= 0 ? 'up' : 'dn') + '"><span>صافي الربح / الخسارة</span><b>' + (net >= 0 ? '+' : '-') + '$' + money(Math.abs(net)) + '</b><small>تسويات + مبيعات − مشتريات</small></div>' +
+      '<div class="pd-rc"><span>إجمالي المشتريات</span><b>$' + money(t.buys) + '</b></div>' +
+      '<div class="pd-rc"><span>تسويات مُستلمة</span><b>$' + money(t.settlements) + '</b></div>' +
+      '<div class="pd-rc"><span>مبيعات مبكرة</span><b>$' + money(t.sells) + '</b></div>' +
+      '<div class="pd-rc"><span>مراكز مفتوحة</span><b>' + (t.open || 0) + '</b><small>تكلفة $' + money(t.openCost) + '</small></div>' +
+      '<div class="pd-rc"><span>مراكز مُسوّاة</span><b>' + (t.settled || 0) + '</b><small>من ' + (t.positions || 0) + ' مركز</small></div>' +
+      '<div class="pd-rc"><span>نسبة الفوز</span><b>' + (won + lost ? wr + '%' : '—') + '</b><small>' + won + ' ربح · ' + lost + ' خسارة</small></div>';
+
+    var rows = (r && r.rows) || [];
+    var tbl = rows.length ? '<div class="pd-rlist">' +
+      rows.map(function (x) {
+        var st = x.settled ? (x.payout > 0 ? '<span class="pd-st w">ربح</span>' : '<span class="pd-st l">خسارة</span>') : '<span class="pd-st o">مفتوح</span>';
+        var pnl = x.settled ? ((x.pnl >= 0 ? '+' : '-') + '$' + money(Math.abs(x.pnl))) : '—';
+        return '<div class="pd-rrow"><div class="x"><b>' + esc(x.title) + '</b>' +
+          '<small>' + esc(x.pickLabel) + ' · ' + (x.side === 'yes' ? 'نعم' : 'لا') + ' · ' + Number(x.shares || 0).toFixed(1) + ' سهم · $' + money(x.cost) + '</small></div>' +
+          '<div class="v"><b class="' + (x.settled ? (x.pnl >= 0 ? 'up' : 'dn') : '') + '">' + pnl + '</b><small>' + st + '</small></div></div>';
+      }).join('') + '</div>'
+      : '<div class="pd-tbl-empty">ما في مراكز مسجّلة بعد — أول شراء بيظهر هون.</div>';
+
+    repEl.innerHTML =
+      '<div class="pd-rep-body">' +
+        '<div class="pd-hd">' +
+          '<button class="pd-ico" type="button" data-a="rep-close" aria-label="إغلاق">' + ICON.x + '</button>' +
+          '<div class="pd-ttl"><b>تقرير الأرباح والخسائر</b><span>توقعات · ' + new Date().toLocaleDateString('ar-EG') + '</span></div>' +
+          '<button class="pd-ico" type="button" data-a="rep-print" aria-label="طباعة">🖨</button>' +
+        '</div>' +
+        '<div class="pd-rep-scroll">' +
+          (state.repBusy ? '<div class="pd-empty"><div class="e">⏳</div>جارٍ تجهيز التقرير…</div>' :
+           state.repErr ? '<div class="pd-empty"><div class="e">⚠️</div>' + esc(state.repErr) + '</div>' :
+           '<div class="pd-rcs">' + cards + '</div>' +
+           '<div class="pd-lbl">تفاصيل المراكز (آخر ' + rows.length + ')</div>' + tbl +
+           '<div class="pd-hint">التقرير يعتمد على عملياتك المسجّلة على المنصّة: كل شراء يخصم من USDT، وكل تسوية تدفع $١ لكل سهم صحيح. الأرقام لا تشمل مراكز مفتوحة لم تُسوَّ بعد.</div>') +
+        '</div>' +
+        '<div class="pd-rep-f">' +
+          '<button class="pd-more" type="button" data-a="rep-csv">تنزيل CSV</button>' +
+          '<button class="pd-cta" type="button" data-a="rep-print">طباعة / PDF</button>' +
+        '</div>' +
+      '</div>';
+  }
+  function downloadCsv() {
+    var r = state.rep;
+    if (!r) return;
+    var t = r.totals || {};
+    var lines = [['المباراة', 'التوقع', 'الاتجاه', 'الأسهم', 'التكلفة', 'الحالة', 'الدفعة', 'ربح/خسارة']];
+    (r.rows || []).forEach(function (x) {
+      lines.push([x.title, x.pickLabel, x.side === 'yes' ? 'نعم' : 'لا', Number(x.shares || 0).toFixed(2), Number(x.cost || 0).toFixed(2), x.settled ? 'مُسوّى' : 'مفتوح', Number(x.payout || 0).toFixed(2), x.settled ? Number(x.pnl || 0).toFixed(2) : '']);
+    });
+    lines.push([]);
+    lines.push(['إجمالي المشتريات', Number(t.buys || 0).toFixed(2)]);
+    lines.push(['المبيعات', Number(t.sells || 0).toFixed(2)]);
+    lines.push(['التسويات', Number(t.settlements || 0).toFixed(2)]);
+    lines.push(['الصافي', Number(t.net || 0).toFixed(2)]);
+    var csv = '\uFEFF' + lines.map(function (row) {
+      return row.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(',');
+    }).join('\r\n');
+    try {
+      var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'predict-pnl-' + todayKey() + '.csv';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      toast('تم تجهيز ملف CSV', 'ok');
+    } catch (e) { toast('تعذّر إنشاء الملف', 'err'); }
+  }
+
   function clamp01(v) { return Math.max(0.01, Math.min(0.99, Number(v) || 0.01)); }
 
   /* ------------------------------ الإظهار ------------------------------ */
@@ -472,11 +738,12 @@
       try { history.pushState({ pd: 1 }, ''); pushed = true; } catch (e) { }
       refresh();
     }
+    if (state.alerts) { ensureAlerts(); setTimeout(pollMoves, 4000); }
   }
   function hide(fromPop) {
     if (!mounted) return;
     mounted = false;
-    closeSheet();
+    stopAlerts(); closeSheet(); closeReport();
     root.classList.remove('on');
     document.documentElement.style.overflow = '';
     if (pushed && !fromPop) { pushed = false; try { history.back(); } catch (e) { } }
@@ -488,6 +755,11 @@
     }
   }
 
+  document.addEventListener('visibilitychange', function () {
+    if (!mounted) return;
+    if (document.hidden) stopAlerts();
+    else if (state.alerts) { ensureAlerts(); pollMoves(); }
+  });
   window.addEventListener('popstate', function () { if (mounted) { pushed = false; hide(true); } });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && mounted) hide(false); });
 

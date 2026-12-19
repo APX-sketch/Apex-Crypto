@@ -15,6 +15,7 @@ import { installFutures } from './lib/futures-router.js';
 import { createTradingAiRouter } from './lib/trading-ai-router.js';
 import { installTradFi } from './lib/tradfi-api.js';
 import { installStocksMarket } from './lib/stocks-market.js';
+import { installPredict } from './lib/predict-api.js';
 import { installTradingCatalog } from './lib/trading-catalog-service.js';
 import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
@@ -2521,6 +2522,14 @@ installTradFi({
 installStocksMarket({
   app, requireUser,
   dataDir: process.env.STOCKS_DATA_DIR || join(DATA_DIR, 'stocks'),
+  log: console,
+});
+
+// ---- توقّعات المباريات (توقّع): قراءة فقط من مصدر مجاني + محفظة المنصّة لكل رصيد ----
+// كاش يومي/جداول على القرص: طلب واحد لكل يوم، ولا كتابة إلا عند تنفيذ أمر أو تسوية.
+installPredict({
+  app, requireUser, store, db: pool,
+  dataDir: process.env.PREDICT_DATA_DIR || join(DATA_DIR, 'predict'),
   log: console,
 });
 

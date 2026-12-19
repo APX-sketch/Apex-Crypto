@@ -13,6 +13,8 @@ import express from 'express';
 import { createAdminLive } from './lib/admin-live-server.js';
 import { installFutures } from './lib/futures-router.js';
 import { createTradingAiRouter } from './lib/trading-ai-router.js';
+import { installTradFi } from './lib/tradfi-api.js';
+import { installStocksMarket } from './lib/stocks-market.js';
 import { installTradingCatalog } from './lib/trading-catalog-service.js';
 import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
@@ -2505,6 +2507,22 @@ app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method
 
 // Read-only assistant; existing authentication and financial safeguards stay unchanged.
 app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser,getApxBars:(interval,limit)=>apx.klines(interval,limit)}));
+
+// ---- التمويل التقليدي (أسهم/مؤشرات/سلع/عملات) — محفظة موحّدة ----
+// النقد = رصيد USDT نفسه، والحيازات = أرصدة بنفس الرموز داخل المحفظة.
+installTradFi({
+  app, store, markets, requireUser,
+  onChange: () => { try { walletSummaryCache.clear(); } catch (_) {} try { adminLive.publish(['orders','money']); } catch (_) {} },
+});
+
+// ---- كتالوج الأسهم (أمريكان + هونغ كونغ) وشارت الشموع — قراءة فقط ----
+// كاش كتالوج ١٢ ساعة على القرص + كاش أسعار ١٢ ثانية + شموع ٥٠٠ شمعة لكل طلب.
+// لا يكتب أي رصيد ولا يلمس المحفظة: مسارات GET فقط تحت /api/stocks.
+installStocksMarket({
+  app, requireUser,
+  dataDir: process.env.STOCKS_DATA_DIR || join(DATA_DIR, 'stocks'),
+  log: console,
+});
 
 // ---- محرّك APX المركزي: السيرفر وحده يحرّك السعر/الشموع → كل الحسابات تشوف نفس الحركة ----
 // ---- Deep public OHLCV history ----
