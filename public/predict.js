@@ -18,7 +18,7 @@
     me: null, tab: 'pos', busy: false, booted: false,
     tbl: null, tblOpen: false, rep: null, repBusy: false,
     alerts: (function () { try { return localStorage.getItem('pd_alerts') !== '0'; } catch (e) { return true; } })(),
-    prev: {}
+    prev: {}, extra: {}, pending: {}
   };
 
   var root, scrollEl, chipsEl, daysEl, listEl, sheetEl, bodyEl, meEl, repEl;
@@ -65,6 +65,40 @@
     toastT = setTimeout(function () { toastEl.className = 'pd-toast ' + (kind || ''); }, 2600);
   }
 
+  /* صور الفرق: ٣٦٥ سكورز ما عندها شعار لكل نادي صغير → 404.
+     نحلّها بمذكّرة محلية: أول مرة بس يطلب، وبعدها نعرض الأحرف بلا أي طلب. */
+  var noImgSet = {};
+  (function () {
+    try { (JSON.parse(localStorage.getItem('pd_noimg') || '[]') || []).forEach(function (k) { noImgSet[k] = 1; }); } catch (e) { }
+  })();
+  window.__pdNoImg = function (el) {
+    var id = el.getAttribute('data-t') || '';
+    if (id) {
+      noImgSet[id] = 1;
+      try {
+        var keys = Object.keys(noImgSet);
+        if (keys.length > 400) keys = keys.slice(-400);
+        localStorage.setItem('pd_noimg', JSON.stringify(keys));
+      } catch (e) { }
+    }
+    var sp = document.createElement('span');
+    sp.className = 'pd-init';
+    sp.textContent = el.getAttribute('data-s') || '?';
+    if (el.parentNode) el.parentNode.replaceChild(sp, el);
+  };
+  function initials(t) {
+    var raw = String(t.short || t.name || '').replace(/[^A-Za-z\u0600-\u06FF\s]/g, ' ').trim();
+    var w = raw.split(/\s+/).filter(Boolean);
+    if (!w.length) return '?';
+    return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '') + (w[2] ? w[2][0] : '')).toUpperCase();
+  }
+  function logoHtml(t, cls) {
+    var id = String((t && t.id) || '');
+    var ini = initials(t || {});
+    if (!t || !t.logo || noImgSet[id]) return '<span class="pd-init ' + (cls || '') + '">' + esc(ini) + '</span>';
+    return '<img class="' + (cls || '') + '" src="' + esc(t.logo) + '" alt="" loading="lazy" decoding="async" data-t="' + esc(id) + '" data-s="' + esc(ini) + '" onerror="window.__pdNoImg&&window.__pdNoImg(this)">';
+  }
+
   var ICON = {
     back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
     refresh: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>',
@@ -106,6 +140,7 @@
     listEl = root.querySelector('[data-list]');
     sheetEl = root.querySelector('[data-sheet]');
     repEl = root.querySelector('[data-rep]');
+    ensureObserver();
     bodyEl = root.querySelector('.pd-app');
 
     root.addEventListener('click', function (e) {
@@ -129,6 +164,7 @@
       else if (a === 'rep-close') closeReport();
       else if (a === 'rep-csv') downloadCsv();
       else if (a === 'rep-print') { try { window.print(); } catch (e) { } }
+      else if (a === 'more') loadMore(b.dataset.id);
       else if (a === 'trade') trade();
       else if (a === 'sell') sell(b.dataset.id);
     });
@@ -161,8 +197,17 @@
     chipsEl.innerHTML = out;
   }
 
+  function allMatches() {
+    var out = [], seen = {};
+    var ls = (state.data && state.data.leagues) || [];
+    ls.forEach(function (l) {
+      (l.matches || []).forEach(function (m) { if (!seen[m.id]) { seen[m.id] = 1; out.push(m); } });
+      (state.extra[l.id] || []).forEach(function (m) { if (!seen[m.id]) { seen[m.id] = 1; out.push(m); } });
+    });
+    return out;
+  }
   function visibleMatches() {
-    var ms = (state.data && state.data.matches) || [];
+    var ms = allMatches();
     if (state.league === 'all') return ms;
     return ms.filter(function (m) { return m.leagueId === state.league; });
   }
@@ -178,11 +223,11 @@
     return '<div class="pd-match" role="button" tabindex="0" data-a="match" data-id="' + esc(m.id) + '">' +
       '<div class="pd-tm">' +
         '<div class="pd-team ' + (hi === 0 ? 'win' : hi === 1 ? 'lose' : '') + '">' +
-          '<img src="' + esc(m.home.logo) + '" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=&#39;hidden&#39;">' +
+          logoHtml(m.home) +
           '<b>' + esc(m.home.name) + '</b>' + (sc ? '<span class="pd-sc">' + sc[0] + '</span>' : '') +
         '</div>' +
         '<div class="pd-team ' + (hi === 1 ? 'win' : hi === 0 ? 'lose' : '') + '">' +
-          '<img src="' + esc(m.away.logo) + '" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=&#39;hidden&#39;">' +
+          logoHtml(m.away) +
           '<b>' + esc(m.away.name) + '</b>' + (sc ? '<span class="pd-sc">' + sc[1] + '</span>' : '') +
         '</div>' +
       '</div>' +
@@ -197,6 +242,32 @@
     '</div>';
   }
 
+  var io = null;
+  function ensureObserver() {
+    if (io || !('IntersectionObserver' in window)) return;
+    io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting) { io.unobserve(en.target); loadMore(en.target.getAttribute('data-sent')); }
+      });
+    }, { root: scrollEl, rootMargin: '160px 0px' });
+  }
+  function loadMore(id) {
+    if (!id || state.pending[id] || !state.data) return;
+    var lg = null;
+    (state.data.leagues || []).forEach(function (l) { if (l.id === id) lg = l; });
+    if (!lg) return;
+    var shown = (lg.matches || []).length + ((state.extra[id] || []).length);
+    if (shown >= (lg.count || 0)) return;
+    state.pending[id] = 1;
+    http(API + '/league?day=' + encodeURIComponent(state.day) + '&id=' + encodeURIComponent(id) + '&offset=' + shown + '&limit=3')
+      .then(function (b) {
+        state.pending[id] = 0;
+        state.extra[id] = (state.extra[id] || []).concat(b.matches || []);
+        if (b.count) lg.count = b.count;
+        renderList();
+      }).catch(function () { state.pending[id] = 0; });
+  }
+
   function renderList() {
     if (state.loading && !state.data) {
       listEl.innerHTML = '<div class="pd-empty"><div class="e">⏳</div>جارٍ تحميل المباريات…</div>';
@@ -207,29 +278,31 @@
         '<div style="margin-top:12px"><button class="pd-more" type="button" data-a="refresh">إعادة المحاولة</button></div></div>';
       return;
     }
-    var ms = visibleMatches();
-    if (!ms.length) {
+    var leagues = (state.data && state.data.leagues) || [];
+    var out = '', n = 0;
+    leagues.forEach(function (l) {
+      if (state.league !== 'all' && l.id !== state.league) return;
+      var list = (l.matches || []).concat(state.extra[l.id] || []);
+      if (!list.length) return;
+      n += list.length;
+      out += '<div class="pd-sec"><div class="pd-lg">' +
+        (l.logo ? '<img src="' + esc(l.logo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
+        '<span>' + esc(l.name) + '</span><i></i><span>' + (l.count || list.length) + '</span></div></div>';
+      out += '<div class="pd-sec">' + list.map(rowHtml).join('') + '</div>';
+      if (list.length < (l.count || 0)) {
+        out += '<button class="pd-more-l" type="button" data-a="more" data-id="' + esc(l.id) + '">' +
+          (state.pending[l.id] ? 'جارٍ التحميل…' : 'باقي ' + ((l.count || 0) - list.length) + ' مباريات') + '</button>' +
+          '<div class="pd-sent" data-sent="' + esc(l.id) + '"></div>';
+      }
+    });
+    if (!n) {
       listEl.innerHTML = '<div class="pd-empty"><div class="e">⚽</div>لا مباريات في هذا اليوم ضمن البطولات المغطّاة.<br>جرّب يوماً آخر أو «كل المباريات».</div>';
       return;
     }
-    var byLeague = {}, order = [];
-    ms.forEach(function (m) {
-      if (!byLeague[m.leagueId]) { byLeague[m.leagueId] = { name: m.league, list: [] }; order.push(m.leagueId); }
-      byLeague[m.leagueId].list.push(m);
-    });
-    var leagues = (state.data && state.data.leagues) || [];
-    var logoOf = {};
-    leagues.forEach(function (l) { logoOf[l.id] = l.logo; });
-
-    var out = '';
-    order.forEach(function (id) {
-      var g = byLeague[id];
-      out += '<div class="pd-sec"><div class="pd-lg">' +
-        (logoOf[id] ? '<img src="' + esc(logoOf[id]) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
-        '<span>' + esc(g.name) + '</span><i></i><span>' + g.list.length + '</span></div></div>';
-      out += '<div class="pd-sec">' + g.list.map(rowHtml).join('') + '</div>';
-    });
     listEl.innerHTML = out;
+    if (io) {
+      listEl.querySelectorAll('[data-sent]').forEach(function (el) { io.observe(el); });
+    }
   }
 
   function refresh() {
@@ -239,6 +312,7 @@
 
   function load() {
     state.loading = true; state.err = '';
+    state.extra = {}; state.pending = {};
     if (!state.data) renderList();
     http(API + '/matches?day=' + encodeURIComponent(state.day))
       .then(function (b) {
@@ -295,7 +369,7 @@
   function openMatch(id) {
     var m = null;
     visibleMatches().forEach(function (x) { if (x.id === id) m = x; });
-    if (!m && state.data) state.data.matches.forEach(function (x) { if (x.id === id) m = x; });
+    if (!m) allMatches().forEach(function (x) { if (x.id === id) m = x; });
     if (!m) return;
     state.m = m; state.market = 'money'; state.pick = 'home'; state.side = 'yes'; state.tblOpen = false; state.tbl = null;
     sheetEl.innerHTML = '<div class="pd-empty" style="padding-top:60px"><div class="e">⏳</div>جارٍ فتح السوق…</div>';
@@ -339,7 +413,8 @@
     var noC = askCents(1 - cur.p);
     var price = state.side === 'yes' ? yesC / 100 : noC / 100;
     var shares = state.amount > 0 ? state.amount / Math.max(0.01, price) : 0;
-    var status = m.status === 'live' ? (m.minute || 'مباشر') : m.status === 'ft' ? 'انتهت' : hhmm(m.kickoff) + ' · ' + state.day;
+    var dlabel = state.day === todayKey() ? 'اليوم' : state.day === todayKey(new Date(Date.now() + 864e5)) ? 'غداً' : state.day.slice(5).split('-').reverse().join('/');
+    var status = m.status === 'live' ? (m.minute || 'مباشر') : m.status === 'ft' ? 'انتهت' : hhmm(m.kickoff) + ' · ' + dlabel;
 
     var markets = [['money', 'النتيجة النهائية'], ['totals', 'الأهداف'], ['score', 'النتيجة الدقيقة']];
     var opts = pickList(m).map(function (o) {
@@ -354,10 +429,10 @@
       '</div>' +
       '<div class="pd-board">' +
         '<div class="pd-vs">' +
-          '<div class="t"><img src="' + esc(m.home.logo) + '" alt="" onerror="this.remove()"><b>' + esc(m.home.name) + '</b></div>' +
+          '<div class="t">' + logoHtml(m.home, 'lg') + '<b>' + esc(m.home.name) + '</b></div>' +
           '<div class="mid"><b>' + (m.score ? m.score[0] + ' - ' + m.score[1] : 'VS') + '</b>' +
             '<span class="' + (m.status === 'live' ? 'live' : '') + '">' + esc(status) + '</span></div>' +
-          '<div class="t"><img src="' + esc(m.away.logo) + '" alt="" onerror="this.remove()"><b>' + esc(m.away.name) + '</b></div>' +
+          '<div class="t">' + logoHtml(m.away, 'lg') + '<b>' + esc(m.away.name) + '</b></div>' +
         '</div>' +
         '<div class="pd-3way">' +
           '<div class="w"><b style="color:#0ecb81">' + pctText(m.probs.home) + '</b><span>فوز ' + esc(m.home.short || 'الأول') + '</span></div>' +
@@ -534,7 +609,7 @@
       }).join('');
       return '<tr class="' + me.trim() + '">' +
         '<td class="r">' + (r.rank || '') + '</td>' +
-        '<td class="tm"><img src="' + esc(r.logo) + '" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=&#39;hidden&#39;"><b>' + esc(r.name) + '</b>' + form + '</td>' +
+        '<td class="tm">' + logoHtml(r) + '<b>' + esc(r.name) + '</b>' + form + '</td>' +
         '<td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td>' +
         '<td class="ltr">' + (r.gf - r.ga > 0 ? '+' : '') + (r.gf - r.ga) + '</td>' +
         '<td class="pt">' + r.pts + '</td></tr>';
@@ -588,7 +663,7 @@
     var changedScore = false, best = null;
     Object.keys(moves).forEach(function (id) {
       var mv = moves[id], m = null;
-      ((state.data && state.data.matches) || []).forEach(function (x) { if (x.id === id) m = x; });
+      allMatches().forEach(function (x) { if (x.id === id) m = x; });
       if (!m) return;
       var prev = state.prev[id];
       if (mv.sc && m.score && (mv.sc[0] !== m.score[0] || mv.sc[1] !== m.score[1])) {
@@ -730,15 +805,17 @@
   /* ------------------------------ الإظهار ------------------------------ */
   function show() {
     if (!root) build();
+    if (mounted) return;
     if (!mounted) {
       mounted = true;
       renderDays(); renderChips();
       root.classList.add('on');
       document.documentElement.style.overflow = 'hidden';
       try { history.pushState({ pd: 1 }, ''); pushed = true; } catch (e) { }
-      refresh();
+      if (state.data && Date.now() - (state.data.asOf || 0) < 60000) { renderChips(); renderList(); loadMe(); }
+      else refresh();
+      if (state.alerts) { ensureAlerts(); setTimeout(pollMoves, 4000); }
     }
-    if (state.alerts) { ensureAlerts(); setTimeout(pollMoves, 4000); }
   }
   function hide(fromPop) {
     if (!mounted) return;
