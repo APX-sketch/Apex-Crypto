@@ -12,10 +12,10 @@
 (function () {
   'use strict';
 
-  var VERSION = 'tfx-5';
+  var VERSION = 'tfx-7';
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
-  var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 60000, QUOTE_MAX = 50;
+  var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, QUOTE_MAX = 50;
   var qTick = null;
   var TOKEN_KEYS = ['apex_token', 'token', 'auth_token', 'apex_user_token'];
   var INTERVALS = [['1m', '1د'], ['5m', '5د'], ['15m', '15د'], ['1h', '1س'], ['4h', '4س'], ['1d', 'يوم']];
@@ -266,20 +266,20 @@
 
   /* -------- وميض السعر الاحترافي: يلمع أخضر/أحمر عند الحركة ثم يعود أبيض -------- */
   var FX_CSS = '' +
-    /* ألوان الوميض = هوية المنصّة: أخضر #0ecb81 / أحمر #f6465d / ذهبي #f0b90b للحالة المحايدة */
-    '.tfx{--px-up:#0ecb81;--px-dn:#f6465d;--px-flat:#eaecef;--px-up-tint:rgba(14,203,129,.22);' +
-      '--px-dn-tint:rgba(246,70,93,.22);--px-flat-tint:rgba(240,185,11,.16)}' +
-    '.tfx-px b,.tfx-sh-p b{color:var(--px-flat);transition:background-color .25s ease;border-radius:5px}' +
-    '.tfx-px b.up,.tfx-sh-p b.up{color:var(--px-up)}' +
-    '.tfx-px b.dn,.tfx-sh-p b.dn{color:var(--px-dn)}' +
-    '.tfx-px b.eq,.tfx-sh-p b.eq{color:var(--px-flat)}' +
-    '@keyframes tfxBgU{0%{background-color:var(--px-up-tint)}55%{background-color:var(--px-up-tint)}100%{background-color:rgba(0,0,0,0)}}' +
-    '@keyframes tfxBgD{0%{background-color:var(--px-dn-tint)}55%{background-color:var(--px-dn-tint)}100%{background-color:rgba(0,0,0,0)}}' +
-    '@keyframes tfxBgE{0%{background-color:var(--px-flat-tint)}100%{background-color:rgba(0,0,0,0)}}' +
-    '.tfx-px b.fu,.tfx-sh-p b.fu{animation:tfxBgU 1s cubic-bezier(.25,.8,.3,1)}' +
-    '.tfx-px b.fd,.tfx-sh-p b.fd{animation:tfxBgD 1s cubic-bezier(.25,.8,.3,1)}' +
-    '.tfx-px b.fe,.tfx-sh-p b.fe{animation:tfxBgE .7s ease-out}' +
-    '@media (prefers-reduced-motion:reduce){.tfx-px b.fu,.tfx-px b.fd,.tfx-sh-p b.fu,.tfx-sh-p b.fd{animation-duration:.01s}}';
+    /* ألوان الأسعار = هوية المنصّة: أخضر #0ecb81 / أحمر #f6465d / أبيض #eaecef عند الثبات */
+    '.tfx{--px-up:#0ecb81;--px-dn:#f6465d;--px-flat:#eaecef;--px-up-tint:rgba(14,203,129,.26);' +
+      '--px-dn-tint:rgba(246,70,93,.26);--px-flat-tint:rgba(240,185,11,.16)}' +
+    '.tfx-row .tfx-px b[data-f="p"],.tfx-sh-p b[data-px]{color:var(--px-flat);transition:color .22s ease;border-radius:5px;padding:0 3px}' +
+    '.tfx-row .tfx-px b[data-f="p"].up,.tfx-sh-p b[data-px].up{color:var(--px-up)}' +
+    '.tfx-row .tfx-px b[data-f="p"].dn,.tfx-sh-p b[data-px].dn{color:var(--px-dn)}' +
+    '.tfx-row .tfx-px b[data-f="p"].eq,.tfx-sh-p b[data-px].eq{color:var(--px-flat)}' +
+    '@keyframes tfxBgU{0%{background-color:var(--px-up-tint)}60%{background-color:var(--px-up-tint)}100%{background-color:transparent}}' +
+    '@keyframes tfxBgD{0%{background-color:var(--px-dn-tint)}60%{background-color:var(--px-dn-tint)}100%{background-color:transparent}}' +
+    '@keyframes tfxBgE{0%{background-color:var(--px-flat-tint)}100%{background-color:transparent}}' +
+    '.tfx-row .tfx-px b[data-f="p"].fu,.tfx-sh-p b[data-px].fu{animation:tfxBgU 2.4s cubic-bezier(.25,.8,.3,1) both}' +
+    '.tfx-row .tfx-px b[data-f="p"].fd,.tfx-sh-p b[data-px].fd{animation:tfxBgD 2.4s cubic-bezier(.25,.8,.3,1) both}' +
+    '.tfx-row .tfx-px b[data-f="p"].fe,.tfx-sh-p b[data-px].fe{animation:tfxBgE 1.4s ease-out both}' +
+    '@media (prefers-reduced-motion:reduce){.tfx-row .tfx-px b[data-f="p"].fu,.tfx-row .tfx-px b[data-f="p"].fd,.tfx-sh-p b[data-px].fu,.tfx-sh-p b[data-px].fd{animation-duration:.01s}}';
 
   /* ألوان الوميض قابلة للتخصيص من خارج الملف: window.APEX_TFX_COLORS = {up:'#0ecb81',down:'#f6465d',flat:'#eaecef'} */
   function applyColors() {
@@ -292,6 +292,12 @@
       if (c.upTint) root.style.setProperty('--px-up-tint', String(c.upTint));
       if (c.downTint) root.style.setProperty('--px-dn-tint', String(c.downTint));
       if (c.flatTint) root.style.setProperty('--px-flat-tint', String(c.flatTint));
+      /* persist:false = أسعار بيضاء دائمًا واللون في الوميض فقط */
+      if (c.persist === false) {
+        var w = c.flat || '#eaecef';
+        root.style.setProperty('--px-up', w);
+        root.style.setProperty('--px-dn', w);
+      }
     } catch (e) { }
   }
 
@@ -491,6 +497,7 @@
     injectWelcomeCss();
     injectFxCss();
     applyColors();
+    try { window.ApexTfxColorsRefresh = applyColors; } catch (e) { }
     bindEvents();
   }
 
@@ -649,7 +656,7 @@
       '</span>' +
       '<span class="tfx-main">' +
         '<span class="tfx-l1"><b>' + esc(it.code) + '<em>' + (it.market === 'hk' ? 'HK' : 'US') + '</em></b>' +
-          '<span class="tfx-px"><b data-f="p" class="eq">' + (q ? px(q.price) : '—') + '</b>' +
+          '<span class="tfx-px"><b data-f="p" class="' + (q ? cls : 'eq') + '">' + (q ? px(q.price) : '—') + '</b>' +
             '<span data-f="c" class="' + cls + '">' + (q ? pct(q.changePct) : '—') + '</span></span></span>' +
         '<span class="tfx-nm">' + esc(it.name) + '</span>' +
       '</span>' +
@@ -772,25 +779,15 @@
 
   /* وميض السعر: صعود = أخضر، هبوط = أحمر، ثبات بعد حركة = أبيض.
      دالة وحدة تُستعمل بالقائمة وبترويسة الشارت. */
-  var flashTimers = new WeakMap();
-  /* وميض ثانيتين بالضبط: أخضر للصعود، أحمر للهبوط، وبعدها يرجع السعر أبيض.
-     كل سعر إله مؤقّته — إذا تحرّك أكتر من مرة، آخر حركة هي اللي بتحدّد اللون.
-     ٥ ثواني: المستخدم بيلحق يشوف الحركة قبل ما يرجع أبيض. */
   function flashPrice(el, move) {
     if (!el) return;
-    var old = flashTimers.get(el);
-    if (old) { clearTimeout(old); flashTimers.delete(el); }
     el.classList.remove('fu', 'fd', 'fe');
     void el.offsetWidth;
-    if (!move) return;
-    el.classList.add(move > 0 ? 'fu' : 'fd');
-    flashTimers.set(el, setTimeout(function () {
-      el.classList.remove('fu', 'fd', 'fe');
-      flashTimers.delete(el);
-    }, 5000));
+    el.classList.add(move > 0 ? 'fu' : move < 0 ? 'fd' : 'fe');
   }
 
   function paint(symbols) {
+    applyColors();
     symbols.forEach(function (sym) {
       var q = state.quotes[sym]; if (!q) return;
       var row = listEl.querySelector('.tfx-row[data-sym="' + sym + '"]'); if (!row) return;
@@ -800,8 +797,10 @@
         var txt = px(q.price);
         var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
         if (pEl.textContent !== txt) pEl.textContent = txt;
-        /* السعر أبيض بالأساس — اللون بيجي من الوميض لحظة الحركة بس */
-        pEl.classList.remove('up', 'dn', 'eq');
+        var base = dirOf(q.changePct);
+        pEl.classList.toggle('up', base === 'up');
+        pEl.classList.toggle('dn', base === 'dn');
+        pEl.classList.toggle('eq', base === 'eq');
         pEl.classList.toggle('st', !!q.stale);
         if (move) flashPrice(pEl, move);
         state.dir[sym] = move;
@@ -835,14 +834,6 @@
     Array.prototype.forEach.call(listEl.querySelectorAll('.tfx-row[data-sym]'), function (el) { io.observe(el); });
   }
 
-  /* تبريد التحديث: ٦٠ ثانية بالأساس، و١٢٠ ثانية إذا المستخدم مفعّل «توفير البيانات». */
-  function refreshEvery() {
-    try {
-      var c = navigator.connection || {};
-      if (c.saveData || /2g/.test(String(c.effectiveType || ''))) return REFRESH_MS * 2;
-    } catch (e) { }
-    return REFRESH_MS;
-  }
   function startTimer() {
     stopTimer();
     timer = setInterval(function () {
@@ -850,7 +841,7 @@
       var syms = Object.keys(state.visible);
       if (state.sym) syms.push(state.sym);
       if (syms.length) loadQuotes(syms);
-    }, refreshEvery());
+    }, REFRESH_MS);
   }
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
@@ -892,8 +883,9 @@
     var prev = state.shPrev;
     var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
     shPx.textContent = px(q.price);
-    shPx.classList.remove('up', 'dn', 'eq');
-    if (prev != null && move) flashPrice(shPx, move);
+    var base2 = dirOf(q.changePct);
+    ['up', 'dn', 'eq'].forEach(function (c) { shPx.classList.toggle(c, base2 === c); });
+    if (prev != null && (move || state.shDir)) flashPrice(shPx, move);
     state.shDir = move; state.shPrev = q.price;
     shChg.textContent = pct(q.changePct);
     shChg.className = dirOf(q.changePct);

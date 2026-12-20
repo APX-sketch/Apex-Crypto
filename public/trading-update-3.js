@@ -193,7 +193,7 @@ async function pollDepth(){
   try{const d=await publicRead('depth',API_BASE+'/api/depth?symbol='+requestedSymbol+'&limit=12',requestedSymbol,null);if(!d||document.hidden||cur.s!==requestedSymbol)return;lastBook=d;if($('sheet').classList.contains('on'))renderBook();if(typeof renderMkt==='function'&&(curMkt==='book'||curMkt==='depth'))renderMkt();}catch(e){}
 }
 function renderBook(){
-  const notice=$('apxSheetSimNotice');if(notice){notice.hidden=!(window.APX&&APX.is(cur.s));notice.textContent=apxDepthNotice();}
+  const notice=$('apxSheetSimNotice');if(notice){var ntxt=apxDepthNotice();notice.hidden=!(window.APX&&APX.is(cur.s))||!ntxt;notice.textContent=ntxt;}
   if(!lastBook||!lastBook.asks)return;const dd=pdec(mark);
   const asks=lastBook.asks.slice(0,5).reverse(),bids=lastBook.bids.slice(0,5);
   const maxQ=Math.max(...asks.concat(bids).map(x=>+x[1]))||1;
@@ -1543,8 +1543,8 @@ function renderApxEntryMarkers(){
 }
 
 // A conspicuous label stays alongside every APX simulated order-book view.
-function apxDepthNotice(){return lastBook?.stale?'محاكاة متوقفة — سعر BTC الحي غير متاح':'دفتر محاكاة متحرك — الأسعار والكميات وهمية، وليست أوامر حقيقية';}
-function apxDepthBadge(){if(!(window.APX&&APX.is(cur.s)))return '';return '<div class="apx-sim-notice" role="note">'+apxDepthNotice()+'</div>';}
+function apxDepthNotice(){return '';} /* أُزيل نص تنبيه المحاكاة بناءً على طلب الإدارة */
+function apxDepthBadge(){if(!(window.APX&&APX.is(cur.s)))return '';var t=apxDepthNotice();return t?'<div class="apx-sim-notice" role="note">'+t+'</div>':'';}
 document.addEventListener('click',function(event){const row=event.target.closest('[data-book-price]');if(!row)return;const price=Number(row.dataset.bookPrice);if(price>0&&Number.isFinite(price))fillPrice(price);});
 
 // Pause public feeds while hidden; account/order semantics are not changed.

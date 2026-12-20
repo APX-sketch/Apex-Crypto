@@ -62,10 +62,70 @@ function sortList(list){
     return s*((a.pct||0)-(b.pct||0));
   });
 }
+
+/* ===== صفحة المفضلة الفارغة: اقتراح أكثر العملات تداولًا (كما في المنصّات العالمية) ===== */
+function favPickList(limit){
+  limit=limit||8;
+  const byBase=new Map();
+  ROWS.forEach(r=>{ const cur=byBase.get(r.base); if(!cur||(cur.quote!=='USDT'&&r.quote==='USDT')) byBase.set(r.base,r); });
+  const picks=[];
+  const push=r=>{ if(r&&picks.length<limit&&picks.indexOf(r)<0) picks.push(r); };
+  MAJ.forEach(b=>{ const r=byBase.get(b)||ROWS.find(x=>x.base===b&&x.quote==='USDT')||ROWS.find(x=>x.base===b); push(r); });
+  ROWS.slice().sort((a,b)=>(Number(b.vol)||0)-(Number(a.vol)||0)).forEach(r=>{ if(r.quote==='USDT') push(r); });
+  return picks;
+}
+function favIco(base){ return icoImg(base).replace('data-logo-src=','src='); }
+function favSuggestHtml(){
+  const picks=favPickList(8);
+  if(!picks.length) return '<div class="empty"><div class="big">⏳</div><b>جارٍ تجهيز الاقتراحات…</b><p>نختار لك أكثر العملات تداولًا، لحظة واحدة.</p></div>';
+  const cards=picks.map(r=>{
+    const up=r.pct>0, dn=r.pct<0;
+    return '<button type="button" class="fs-card" data-sym="'+esc(r.sym)+'" aria-pressed="false">'+
+      '<span class="fs-ck" aria-hidden="true"></span>'+
+      '<span class="fs-top">'+favIco(r.base)+'<b>'+esc(r.base)+'</b>'+(r.quote?'<i class="fs-q">/'+esc(r.quote)+'</i>':'')+'</span>'+
+      '<small>'+esc(r.name||r.base)+'</small>'+
+      '<span class="fs-px">'+(r.price?priceText(r,r.price):'—')+'</span>'+
+      '<span class="fs-pc '+(up?'up':dn?'dn':'eq')+'">'+(r.pct?((r.pct>0?'+':'')+fmt(r.pct,2)+'%'):'—')+'</span>'+
+    '</button>';
+  }).join('');
+  return '<div class="favsug">'+
+    '<div class="favsug-h"><b>مقترحة لك</b><span>أكثر العملات تداولًا — اختر ما تحب متابعته ليظهر هنا.</span></div>'+
+    '<div class="favsug-grid">'+cards+'</div>'+
+    '<button type="button" class="favsug-add" id="favSugAdd" disabled>إضافة المحدَّد إلى المفضلة</button>'+
+    '<div class="favsug-foot">تُحفظ مفضلتك على حسابك، ويمكنك إزالة أي عملة في أي وقت.</div>'+
+  '</div>';
+}
+function favSugSync(){
+  const add=document.getElementById('favSugAdd'); if(!add) return;
+  const n=document.querySelectorAll('.favsug .fs-card.on').length;
+  add.disabled=!n;
+  add.textContent=n?('إضافة '+n+' إلى المفضلة'):'إضافة المحدَّد إلى المفضلة';
+}
+function favSugToggle(card){
+  const on=!card.classList.contains('on');
+  card.classList.toggle('on',on);
+  card.setAttribute('aria-pressed',on?'true':'false');
+  favSugSync();
+}
+function favSugCommit(){
+  const cards=[].slice.call(document.querySelectorAll('.favsug .fs-card.on'));
+  if(!cards.length) return;
+  cards.forEach(c=>{ const sym=c.dataset.sym; if(window.ApexFavorites){ try{ApexFavorites.set(sym,true);}catch(_){} } });
+  if(typeof toast==='function') toast('أُضيفت '+cards.length+' عملة إلى المفضلة');
+  setTimeout(function(){ try{ render(); }catch(_){} },120);
+}
+document.addEventListener('click',function(e){
+  const c=e.target&&e.target.closest?e.target.closest('.fs-card'):null;
+  if(c){ e.preventDefault(); favSugToggle(c); return; }
+  const a=e.target&&e.target.closest?e.target.closest('#favSugAdd'):null;
+  if(a&&!a.disabled){ e.preventDefault(); favSugCommit(); }
+},true);
+
 function emptyState(){
   if(CAT==='fav'){
     if(FAVS.length&&!ROWS.length)return '<div class="empty"><div class="big">⏳</div><b>جارٍ تحميل الأسعار…</b><p>مفضلتك محفوظة على حسابك، لحظة وتظهر.</p></div>';
-    return '<div class="empty"><div class="big">⭐</div><b>لا مفضلة بعد</b><p>أضف العملة من نجمة صفحة التداول؛ ستظهر هنا وتبقى محفوظة على حسابك.</p></div>';
+    if(FAVS.length)return '<div class="empty"><div class="big">⭐</div><b>لا مفضلة بعد</b><p>أضف العملة من نجمة صفحة التداول؛ ستظهر هنا وتبقى محفوظة على حسابك.</p></div>';
+    return favSuggestHtml();
   }
   if(CAT==='tradfi')return '<div class="empty"><div class="big">🏦</div><b>التمويل التقليدي</b><p>فوركس، أسهم، سلع ومؤشرات عالمية — تُطرح قريباً على منصّة Apex.</p></div>';
   if(CAT==='predict')return '<div class="empty"><div class="big">🔮</div><b>أسواق التوقّع</b><p>راهن على نتائج الأحداث والأسعار المستقبلية — قريباً.</p></div>';
