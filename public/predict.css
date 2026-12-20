@@ -13,7 +13,35 @@
   --pd-gold2:#f8d979;
   --pd-up:#0ecb81;
   --pd-down:#f6465d;
+  /* ألوان الشارت (تتبدّل مع الوضع الليلي/النهاري) */
+  --pd-grid:#1b2431;
+  --pd-axis:#7c8798;
+  --pd-knock:#070d13;
+  --pd-chipbg:#0f141c;
 }
+/* الوضع النهاري: المنصّة بتحط data-theme=light على html، فصفحة التوقّع بتمشي معها */
+html[data-theme=light]{
+  --pd-bg:#f6f8fb;
+  --pd-panel:#ffffff;
+  --pd-panel2:#eef1f6;
+  --pd-line:rgba(13,20,33,.10);
+  --pd-txt:#0d1421;
+  --pd-mut:#6b7686;
+  --pd-grid:#e2e7ef;
+  --pd-axis:#8b95a5;
+  --pd-knock:#ffffff;
+  --pd-chipbg:#ffffff;
+}
+html[data-theme=light] #pdRoot .pd-app{box-shadow:0 0 0 1px rgba(13,20,33,.08)}
+html[data-theme=light] .pd-tbl-t td,html[data-theme=light] .pd-rt td{color:#2a3547;border-bottom-color:rgba(13,20,33,.06)}
+html[data-theme=light] .pd-rrow{border-bottom-color:rgba(13,20,33,.06)}
+html[data-theme=light] .pd-c-outs .o.md{background:rgba(13,20,33,.04);border-color:rgba(13,20,33,.06)}
+html[data-theme=light] .pd-more-l{border-color:rgba(13,20,33,.18)}
+html[data-theme=light] .pd-more-l:active{background:rgba(13,20,33,.04)}
+html[data-theme=light] .pd-sk::after{background:linear-gradient(90deg,transparent,rgba(13,20,33,.07),transparent)}
+html[data-theme=light] .pd-fm.d,html[data-theme=light] .pd-st.o{background:rgba(13,20,33,.08);color:#4a5666}
+html[data-theme=light] .pd-och{background:linear-gradient(180deg,rgba(14,203,129,.07),transparent 62%)}
+html[data-theme=light] .pd-chart.pd-och{background:linear-gradient(180deg,rgba(14,203,129,.06),transparent 62%)}
 
 #pdRoot{position:fixed;inset:0;z-index:9600;display:none;background:var(--pd-bg);color:var(--pd-txt);
   font-family:inherit;direction:rtl;opacity:0;transition:opacity .18s ease}

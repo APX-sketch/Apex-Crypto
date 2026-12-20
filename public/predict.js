@@ -8,7 +8,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = 'prd-7';
+  var VERSION = 'prd-8';
   var API = '/api/predict';
   var MAX_DAYS = 7;
 
@@ -437,9 +437,34 @@
     http(API + '/match/' + encodeURIComponent(id)).then(function (b) {
       state.m = b.match; state.board = b.board; state.history = b.history || [];
       renderSheet();
+      startLive(id);
     }).catch(function () { renderSheet(); });
   }
-  function closeSheet() { sheetEl.classList.remove('on'); state.m = null; }
+
+  /* الشارت بيكبر وهو مفتوح: طلب واحد كل دقيقة للمباراة اللي قدامك بس،
+     وبيوقف كلياً لمّا تسكّر الشيت أو تطلع من الصفحة. */
+  var liveT = null;
+  function stopLive() { if (liveT) { clearInterval(liveT); liveT = null; } }
+  function startLive(id) {
+    stopLive();
+    liveT = setInterval(function () {
+      if (document.hidden || !state.m || state.m.id !== id || !sheetEl.classList.contains('on')) return;
+      http(API + '/match/' + encodeURIComponent(id)).then(function (b) {
+        if (!state.m || state.m.id !== id || !b || !b.match) return;
+        state.m = b.match; state.board = b.board; state.history = b.history || state.history;
+        var box = sheetEl.querySelector('.pd-chart');
+        if (box) box.outerHTML = oddsChart(state.m);
+        var w = sheetEl.querySelector('.pd-3way');
+        if (w && b.match.probs) {
+          w.innerHTML =
+            '<div class="w"><b style="color:#0ecb81">' + pctText(b.match.probs.home) + '</b><span>فوز ' + esc(b.match.home.short || 'الأول') + '</span></div>' +
+            '<div class="w"><b>' + pctText(b.match.probs.draw) + '</b><span>تعادل</span></div>' +
+            '<div class="w"><b style="color:#f6465d">' + pctText(b.match.probs.away) + '</b><span>فوز ' + esc(b.match.away.short || 'الثاني') + '</span></div>';
+        }
+      }).catch(function () { });
+    }, 60000);
+  }
+  function closeSheet() { stopLive(); sheetEl.classList.remove('on'); state.m = null; }
 
   /* -------------------- شارت النسب ١X٢ (٣ خطوط) --------------------
      نفس فكرة المرجع: خط لكل نتيجة (فريق أول/تعادل/فريق ثاني)، محور نسب،
@@ -504,10 +529,10 @@
     for (gv = 0; gv <= 4; gv++) {
       gy = B - (gv / 4) * (B - T);
       grid += '<line x1="' + L + '" y1="' + gy.toFixed(1) + '" x2="' + R + '" y2="' + gy.toFixed(1) +
-        '" stroke="#1b2431" stroke-width="1" stroke-dasharray="' + (gv === 0 ? '0' : '3 4') + '"/>' +
-        '<rect x="' + (L - 32) + '" y="' + (gy - 7).toFixed(1) + '" width="30" height="13" rx="3" fill="#070d13"/>' +
+        '" style="stroke:var(--pd-grid);stroke-width:1;stroke-dasharray:' + (gv === 0 ? '0' : '3 4') + '"/>' +
+        '<rect x="' + (L - 32) + '" y="' + (gy - 7).toFixed(1) + '" width="30" height="13" rx="3" style="fill:var(--pd-knock)"/>' +
         '<text x="' + (L - 7) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" ' +
-        'style="font:700 8.5px system-ui;fill:#7c8798">' + (gv * 25) + '%</text>';
+        'style="font:700 8.5px system-ui;fill:var(--pd-axis)">' + (gv * 25) + '%</text>';
     }
 
     var paths = '', dots = '', chips = [], yOf = function (v) {
@@ -516,28 +541,31 @@
     };
     series.forEach(function (s, si) {
       if (!pts.length) return;
-      var d = '', lastY = 0;
+      var d = '', lastY = 0, prevX = L;
       pts.forEach(function (p, i) {
         var x = L + (pts.length === 1 ? (R - L) : ((p.t - t0) / span) * (R - L));
         var y = yOf(p[s.k]);
         lastY = y;
-        d += (i ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
+        if (!i) d += 'M' + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
+        else d += 'L' + prevX.toFixed(1) + ',' + y.toFixed(1) + ' L' + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
+        prevX = x;
       });
       if (pts.length === 1) d += 'L' + R + ',' + lastY.toFixed(1);
       paths += '<path d="' + d + '" fill="none" stroke="' + s.c + '" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" opacity=".95"/>';
-      dots += '<circle cx="' + R + '" cy="' + lastY.toFixed(1) + '" r="2.8" fill="' + s.c + '" stroke="#070a0f" stroke-width="1.2"/>';
-      chips.push({ y: lastY, s: s });
+      dots += '<circle cx="' + R + '" cy="' + lastY.toFixed(1) + '" r="2.8" fill="' + s.c + '" stroke-width="1.5" style="stroke:var(--pd-knock)"/>';
+      chips.push({ y: lastY, ry: lastY, s: s });
     });
     /* توزيع لصقات الأسماء على الطرف الأيمن حتى ما تتراكم فوق بعض */
     chips.sort(function (a, b) { return a.y - b.y; });
     for (var ci = 1; ci < chips.length; ci++) {
-      if (chips[ci].y - chips[ci - 1].y < 17) chips[ci].y = chips[ci - 1].y + 17;
+      if (chips[ci].y - chips[ci - 1].y < 19) chips[ci].y = chips[ci - 1].y + 19;
     }
     var over = chips.length ? chips[chips.length - 1].y - (B - 7) : 0;
     if (over > 0) chips.forEach(function (c) { c.y -= over; });
     var chipSvg = chips.map(function (c) {
       var cw = c.s.k === 'draw' ? 44 : 40;
-      return '<rect x="' + (R + 4) + '" y="' + (c.y - 7.5).toFixed(1) + '" width="' + cw + '" height="15" rx="7.5" fill="#0f141c" stroke="' + c.s.c + '" stroke-opacity=".55"/>' +
+      var lead = '<path d="M' + R + ',' + c.ry.toFixed(1) + ' L' + (R + 4) + ',' + c.y.toFixed(1) + '" fill="none" stroke="' + c.s.c + '" stroke-opacity=".45" stroke-width="1"/>';
+      return lead + '<rect x="' + (R + 4) + '" y="' + (c.y - 7.5).toFixed(1) + '" width="' + cw + '" height="15" rx="7.5" stroke="' + c.s.c + '" stroke-opacity=".55" style="fill:var(--pd-chipbg)"/>' +
         '<text x="' + (R + 4 + cw / 2) + '" y="' + (c.y + 3.2).toFixed(1) + '" text-anchor="middle" style="font:800 8px system-ui;fill:' + c.s.c + '">' + esc(c.s.t.slice(0, 5)) + '</text>';
     }).join('');
 
@@ -565,7 +593,7 @@
         '<g>' + grid + paths + dots + chipSvg + xl + '</g>' +
       '</svg>' +
       '<div class="pd-och-rng">' + rng + '</div>' +
-      '<div class="cap" title="محسوب من جدول الدوري"><span>سعر السوق</span><span>' + esc(capR) + '</span></div>' +
+      '<div class="cap" title="محسوب من جدول الدوري + صافي طلب اللاعبين"><span>سعر السوق</span><span>' + esc(capR) + '</span></div>' +
     '</div>';
   }
 
@@ -1013,7 +1041,7 @@
   function hide(fromPop) {
     if (!mounted) return;
     mounted = false;
-    stopAlerts(); closeSheet(); closeReport();
+    stopAlerts(); closeSheet(); stopLive(); closeReport();
     root.classList.remove('on');
     document.documentElement.style.overflow = '';
     if (pushed && !fromPop) { pushed = false; try { history.back(); } catch (e) { } }

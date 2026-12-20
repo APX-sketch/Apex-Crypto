@@ -15,7 +15,7 @@
   var VERSION = 'tfx-5';
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
-  var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, QUOTE_MAX = 50;
+  var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 60000, QUOTE_MAX = 50;
   var qTick = null;
   var TOKEN_KEYS = ['apex_token', 'token', 'auth_token', 'apex_user_token'];
   var INTERVALS = [['1m', '1د'], ['5m', '5د'], ['15m', '15د'], ['1h', '1س'], ['4h', '4س'], ['1d', 'يوم']];
@@ -774,7 +774,8 @@
      دالة وحدة تُستعمل بالقائمة وبترويسة الشارت. */
   var flashTimers = new WeakMap();
   /* وميض ثانيتين بالضبط: أخضر للصعود، أحمر للهبوط، وبعدها يرجع السعر أبيض.
-     كل سعر إله مؤقّته — إذا تحرّك أكتر من مرة، آخر حركة هي اللي بتحدّد اللون. */
+     كل سعر إله مؤقّته — إذا تحرّك أكتر من مرة، آخر حركة هي اللي بتحدّد اللون.
+     ٥ ثواني: المستخدم بيلحق يشوف الحركة قبل ما يرجع أبيض. */
   function flashPrice(el, move) {
     if (!el) return;
     var old = flashTimers.get(el);
@@ -786,7 +787,7 @@
     flashTimers.set(el, setTimeout(function () {
       el.classList.remove('fu', 'fd', 'fe');
       flashTimers.delete(el);
-    }, 2000));
+    }, 5000));
   }
 
   function paint(symbols) {
@@ -834,6 +835,14 @@
     Array.prototype.forEach.call(listEl.querySelectorAll('.tfx-row[data-sym]'), function (el) { io.observe(el); });
   }
 
+  /* تبريد التحديث: ٦٠ ثانية بالأساس، و١٢٠ ثانية إذا المستخدم مفعّل «توفير البيانات». */
+  function refreshEvery() {
+    try {
+      var c = navigator.connection || {};
+      if (c.saveData || /2g/.test(String(c.effectiveType || ''))) return REFRESH_MS * 2;
+    } catch (e) { }
+    return REFRESH_MS;
+  }
   function startTimer() {
     stopTimer();
     timer = setInterval(function () {
@@ -841,7 +850,7 @@
       var syms = Object.keys(state.visible);
       if (state.sym) syms.push(state.sym);
       if (syms.length) loadQuotes(syms);
-    }, REFRESH_MS);
+    }, refreshEvery());
   }
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 

@@ -105,8 +105,8 @@ const REFRESH_MS = Number(process.env.REFRESH_MS || 5000);
 // كانت خطة السحب: قائمة السوق الكاملة كل 5 ثوانٍ + BTC كل 3 ثوانٍ + شموع كل دقيقتين،
 // وهذا ما استهلك 4.5GB. صار: أسعار الصفحة الرئيسية كل 20ث، قائمة السوق الكاملة كل
 // 10 دقائق، وأكثر 150 زوجاً نشاطاً كل 45ث (هي اللي بيشوفها المستخدم فعلياً).
-const PRICE_REFRESH_MS = 10000;
-const MARKET_REFRESH_MS = Number(process.env.MARKET_REFRESH_MS || 45000);
+const PRICE_REFRESH_MS = Number(process.env.PRICE_REFRESH_MS || 15000);
+const MARKET_REFRESH_MS = Number(process.env.MARKET_REFRESH_MS || 60000);
 const MARKET_FULL_MS = Math.max(86400000, Math.min(7*86400000, Number(process.env.MARKET_FULL_MS) || 2*86400000));
 const MARKET_HOT = Number(process.env.MARKET_HOT || 150);
 const MARKET_LIST_LIMIT = Number(process.env.MARKET_LIST_LIMIT || 500);
