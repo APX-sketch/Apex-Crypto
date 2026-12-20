@@ -7,6 +7,7 @@ function fmtVol(v){v=+v;if(!isFinite(v)||v<=0)return '-';if(v>=1e9)return (v/1e9
 /* Real image icons only, served through the existing shared cache. */
 function icoImg(base){
  const b=String(base||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,20);
+ if(b==='APX'&&window.APXICO&&typeof APXICO.html==='function')return '<span class="axic apex-ico">'+APXICO.html('APX',28)+'</span>';
  return '<span class="axic"><img class="coin-real-image" data-logo-src="/api/coin-logo/'+encodeURIComponent(b)+'" alt="'+esc(b)+'" width="28" height="28" loading="lazy" decoding="async"></span>';
 }
 const QUOTES=['USDT','USDC','FDUSD','BUSD','TUSD','USD','BTC','ETH','BNB'];
@@ -92,12 +93,13 @@ function favPickList(limit){
   const byBase=new Map();
   ROWS.forEach(r=>{ const cur=byBase.get(r.base); if(!cur||(cur.quote!=='USDT'&&r.quote==='USDT')) byBase.set(r.base,r); });
   const picks=[];
-  const push=r=>{ if(r&&picks.length<limit&&picks.indexOf(r)<0&&FAVSUG_SKIP.indexOf(String(r.base).toUpperCase())<0) picks.push(r); };
-  /* عملة المنصّة أولًا إن كانت متاحة (APX/USDT) */
-  const apx=byBase.get('APX')||ROWS.find(x=>x.base==='APX'&&x.quote==='USDT')||ROWS.find(x=>x.base==='APX');
-  push(apx);
+  const cap=Math.max(1,limit-1);   /* آخر بطاقة محجوزة لعملة المنصّة APX */
+  const push=r=>{ if(r&&picks.length<cap&&picks.indexOf(r)<0&&FAVSUG_SKIP.indexOf(String(r.base).toUpperCase())<0) picks.push(r); };
   MAJ.forEach(b=>{ const r=byBase.get(b)||ROWS.find(x=>x.base===b&&x.quote==='USDT')||ROWS.find(x=>x.base===b); push(r); });
   ROWS.slice().sort((a,b)=>(Number(b.vol)||0)-(Number(a.vol)||0)).forEach(r=>{ if(r.quote==='USDT') push(r); });
+  /* عملة المنصّة APX دائمًا آخر بطاقة */
+  const apx=byBase.get('APX')||ROWS.find(x=>x.base==='APX'&&x.quote==='USDT')||ROWS.find(x=>x.base==='APX');
+  if(apx&&picks.indexOf(apx)<0){ picks.push(apx); }
   return picks;
 }
 function favIco(base){ return icoImg(base).replace('data-logo-src=','src='); }

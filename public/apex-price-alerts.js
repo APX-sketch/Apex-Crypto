@@ -145,6 +145,17 @@
       var o = load(); delete o[d.dataset.sym]; save(o); renderList(); syncBadge();
       toastMsg('حُذف التنبيه');
     });
+    /* الزر يخصّ أسواق الكريبتو — يُخفى في تبويبي التمويل التقليدي والتوقّع */
+    function syncFab() {
+      var act = document.querySelector('.cat.active');
+      var c = act ? act.dataset.c : '';
+      fab.style.display = (c === 'tradfi' || c === 'predict') ? 'none' : '';
+      if (c === 'tradfi' || c === 'predict') closeSheet();
+    }
+    document.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('#cats .cat')) setTimeout(syncFab, 0);
+    });
+    syncFab();
     syncBadge();
   }
 

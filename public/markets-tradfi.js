@@ -12,7 +12,7 @@
 (function () {
   'use strict';
 
-  var VERSION = 'tfx-7';
+  var VERSION = 'tfx-9';
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
   var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, QUOTE_MAX = 50;
@@ -266,28 +266,27 @@
 
   /* -------- وميض السعر الاحترافي: يلمع أخضر/أحمر عند الحركة ثم يعود أبيض -------- */
   var FX_CSS = '' +
-    /* السعر أبيض بالأساس. عند كل حركة: يضيء أخضر (صعود) أو أحمر (هبوط) ٥ ثوانٍ ثم يعود أبيض.
-       الألوان من هوية المنصّة وتُخصّص عبر window.APEX_TFX_COLORS. */
-    '.tfx{--px-up:#0ecb81;--px-dn:#f6465d;--px-flat:#eaecef;--px-up-tint:rgba(14,203,129,.26);' +
-      '--px-dn-tint:rgba(246,70,93,.26);--px-flat-tint:rgba(240,185,11,.16);--px-flash:5s}' +
-    '.tfx-row .tfx-px b[data-f="p"],.tfx-sh-p b[data-px]{color:var(--px-flat);border-radius:5px;padding:0 3px;' +
-      'transition:background-color .3s ease,color .3s ease}' +
-    /* ومضة ٥ ثوانٍ: لون + خلفية خفيفة تذوب بآخر ثانية ثم رجوع أبيض */
+    /* السعر أبيض بالأساس. عند كل حركة: يضيء أخضر (صعود) أو أحمر (هبوط) لمدة ٧ ثوانٍ
+       مع توهّج خلفية وسهم ▲/▼، ثم يعود أبيض. الألوان من هوية المنصّة. */
+    '.tfx{--px-up:#0ecb81;--px-dn:#f6465d;--px-flat:#eaecef;--px-up-tint:rgba(14,203,129,.32);' +
+      '--px-dn-tint:rgba(246,70,93,.32);--px-flat-tint:rgba(240,185,11,.18);--px-flash:7s}' +
+    '.tfx-row .tfx-px b[data-f="p"],.tfx-sh-p b[data-px]{color:var(--px-flat);border-radius:6px;padding:0 4px;' +
+      'transition:background-color .25s ease,color .25s ease}' +
     '@keyframes tfxGlowUp{0%{color:var(--px-up);background-color:var(--px-up-tint)}' +
-      '20%{color:var(--px-up);background-color:var(--px-up-tint)}80%{color:var(--px-up);background-color:transparent}' +
-      '100%{color:var(--px-flat);background-color:transparent}}' +
+      '75%{color:var(--px-up);background-color:var(--px-up-tint)}100%{color:var(--px-flat);background-color:transparent}}' +
     '@keyframes tfxGlowDn{0%{color:var(--px-dn);background-color:var(--px-dn-tint)}' +
-      '20%{color:var(--px-dn);background-color:var(--px-dn-tint)}80%{color:var(--px-dn);background-color:transparent}' +
-      '100%{color:var(--px-flat);background-color:transparent}}' +
-    '.tfx-row .tfx-px b[data-f="p"].fu,.tfx-sh-p b[data-px].fu{animation:tfxGlowUp var(--px-flash) cubic-bezier(.22,.61,.36,1) both}' +
-    '.tfx-row .tfx-px b[data-f="p"].fd,.tfx-sh-p b[data-px].fd{animation:tfxGlowDn var(--px-flash) cubic-bezier(.22,.61,.36,1) both}' +
+      '75%{color:var(--px-dn);background-color:var(--px-dn-tint)}100%{color:var(--px-flat);background-color:transparent}}' +
+    '.tfx-row .tfx-px b[data-f="p"].fu,.tfx-sh-p b[data-px].fu{animation:tfxGlowUp var(--px-flash) cubic-bezier(.2,.7,.3,1) both}' +
+    '.tfx-row .tfx-px b[data-f="p"].fd,.tfx-sh-p b[data-px].fd{animation:tfxGlowDn var(--px-flash) cubic-bezier(.2,.7,.3,1) both}' +
+    '.tfx-row .tfx-px b[data-f="p"].fu::after,.tfx-sh-p b[data-px].fu::after{content:"▲";font-size:.62em;' +
+      'margin-inline-start:3px;vertical-align:3px;font-weight:900}' +
+    '.tfx-row .tfx-px b[data-f="p"].fd::after,.tfx-sh-p b[data-px].fd::after{content:"▼";font-size:.62em;' +
+      'margin-inline-start:3px;vertical-align:1px;font-weight:900}' +
     '.tfx-row .tfx-px b[data-f="p"].fe,.tfx-sh-p b[data-px].fe{animation:tfxBgE 1.2s ease-out both}' +
     '@keyframes tfxBgE{0%{background-color:var(--px-flat-tint)}100%{background-color:transparent}}' +
     /* اختياري: persist=true يرجّع تلوين السعر حسب اتجاه اليوم */
     '.tfx.persist .tfx-row .tfx-px b[data-f="p"].up,.tfx.persist .tfx-sh-p b[data-px].up{color:var(--px-up)}' +
-    '.tfx.persist .tfx-row .tfx-px b[data-f="p"].dn,.tfx.persist .tfx-sh-p b[data-px].dn{color:var(--px-dn)}' +
-    '@media (prefers-reduced-motion:reduce){.tfx-row .tfx-px b[data-f="p"].fu,.tfx-row .tfx-px b[data-f="p"].fd,' +
-      '.tfx-sh-p b[data-px].fu,.tfx-sh-p b[data-px].fd{animation-duration:.4s}}';
+    '.tfx.persist .tfx-row .tfx-px b[data-f="p"].dn,.tfx.persist .tfx-sh-p b[data-px].dn{color:var(--px-dn)}';
 
   /* ألوان الوميض قابلة للتخصيص من خارج الملف: window.APEX_TFX_COLORS = {up:'#0ecb81',down:'#f6465d',flat:'#eaecef'} */
   function applyColors() {
@@ -786,9 +785,14 @@
      دالة وحدة تُستعمل بالقائمة وبترويسة الشارت. */
   function flashPrice(el, move) {
     if (!el) return;
+    if (el._fxT) { clearTimeout(el._fxT); el._fxT = null; }
     el.classList.remove('fu', 'fd', 'fe');
     void el.offsetWidth;
     el.classList.add(move > 0 ? 'fu' : move < 0 ? 'fd' : 'fe');
+    /* إزالة الصنف بعد انتهاء الوميض حتى لا يبقى السهم △/▽ ظاهرًا */
+    el._fxT = setTimeout(function () {
+      el.classList.remove('fu', 'fd', 'fe'); el._fxT = null;
+    }, 7300);
   }
 
   function paint(symbols) {
