@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>توقّع · لوحة الأرباح</title>
+<link rel="stylesheet" href="admin-predict.css?v=1">
+</head>
+<body>
+<div class="ap-wrap">
+  <header class="ap-hd">
+    <div class="ap-brand">
+      <span class="ap-logo">ت</span>
+      <div>
+        <b>توقّع · لوحة الأرباح</b>
+        <span>السيولة · العمولات · خسائر المستخدمين · صافي المنصة</span>
+      </div>
+    </div>
+    <div class="ap-actions">
+      <span class="ap-chip" id="apState">غير متصل</span>
+      <button class="ap-btn" id="apRefresh" type="button">تحديث</button>
+      <button class="ap-btn ghost" id="apLogout" type="button">خروج</button>
+    </div>
+  </header>
+
+  <section class="ap-login" id="apLogin" hidden>
+    <h2>دخول الإدارة</h2>
+    <p>الصق توكن الأدمن نفسه المستخدم بلوحة المنصة. ما بينحفظ غير بجهازك.</p>
+    <div class="ap-row">
+      <input id="apToken" type="password" placeholder="Admin token" autocomplete="off">
+      <button class="ap-btn primary" id="apConnect" type="button">اتصال</button>
+    </div>
+    <div class="ap-err" id="apErr"></div>
+  </section>
+
+  <main id="apMain" hidden>
+    <section class="ap-kpis" id="apKpis"></section>
+
+    <div class="ap-tabs" role="tablist">
+      <button class="on" data-tab="matches" type="button">المباريات</button>
+      <button data-tab="users" type="button">المستخدمون</button>
+      <button data-tab="days" type="button">الأيام</button>
+    </div>
+
+    <section class="ap-panel">
+      <div class="ap-tools">
+        <input id="apSearch" type="search" placeholder="بحث…">
+        <span class="ap-meta" id="apMeta"></span>
+        <button class="ap-btn ghost" id="apCsv" type="button">تنزيل CSV</button>
+      </div>
+      <div class="ap-tbl-wrap"><table class="ap-tbl" id="apTbl"></table></div>
+    </section>
+
+    <p class="ap-note">
+      صافي المنصة = ما حصّلناه من المستخدمين − ما دفعناه لهم (تسويات + بيع مبكر).<br>
+      العمولة هي جزء من فرق السعر (≈٢.٥٪) محصّلة داخل كل شراء، وهي داخلة ضمن الصافي مو زيادة عليه.
+    </p>
+  </main>
+</div>
+<script src="admin-predict.js?v=1"></script>
+</body>
+</html>

@@ -87,7 +87,9 @@
     if (el.parentNode) el.parentNode.replaceChild(sp, el);
   };
   function initials(t) {
-    var raw = String(t.short || t.name || '').replace(/[^A-Za-z\u0600-\u06FF\s]/g, ' ').trim();
+    var code = String(t.short || '').replace(/[^A-Za-z0-9\u0600-\u06FF]/g, '');
+    if (code.length >= 2 && code.length <= 4) return code.slice(0, 3).toUpperCase();
+    var raw = String(t.name || '').replace(/[^A-Za-z\u0600-\u06FF\s]/g, ' ').trim();
     var w = raw.split(/\s+/).filter(Boolean);
     if (!w.length) return '?';
     return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '') + (w[2] ? w[2][0] : '')).toUpperCase();
@@ -217,33 +219,63 @@
   }
 
   function pctText(p) { return Math.round(p * 100) + '%'; }
+  function phaseAr(raw, minuteNum) {
+    var t = String(raw || '').toLowerCase();
+    if (t.indexOf('half time') >= 0 || t.indexOf('halftime') >= 0) return 'بين الشوطين';
+    if (t.indexOf('1st') >= 0 || t.indexOf('first') >= 0) return 'الشوط الأول';
+    if (t.indexOf('2nd') >= 0 || t.indexOf('second') >= 0) return 'الشوط الثاني';
+    if (t.indexOf('extra') >= 0) return 'وقت إضافي';
+    if (t.indexOf('penalt') >= 0) return 'ركلات الترجيح';
+    if (t.indexOf('postpon') >= 0) return 'مؤجلة';
+    return Number.isFinite(minuteNum) && minuteNum > 45 ? 'الشوط الثاني' : 'الشوط الأول';
+  }
+  function minuteText(m) {
+    if (m.status !== 'live') return '';
+    var s = String(m.minute || '').replace("'", '').trim();
+    if (!s && Number.isFinite(m.minuteNum)) s = String(m.minuteNum);
+    return s ? s + "'" : 'مباشر';
+  }
+  function volText(v) {
+    var n = Number(v) || 0;
+    if (n >= 1e6) return '$' + (n / 1e6).toFixed(2) + 'M';
+    if (n >= 1e3) return '$' + (n / 1e3).toFixed(2) + 'K';
+    return '$' + n.toFixed(n >= 100 ? 0 : 2);
+  }
+
+  /* اسم لاتيني: نخليه LTR حتى تنقطع نهاية الكلمة لا أولها */
+  function nmHtml(n) {
+    var latin = /[\u0600-\u06FF]/.test(String(n || '')) ? '' : ' dir="ltr"';
+    return '<b' + latin + '>' + esc(n) + '</b>';
+  }
 
   function rowHtml(m) {
     var sc = m.score;
-    var hi = -1;
-    if (sc) hi = sc[0] > sc[1] ? 0 : sc[1] > sc[0] ? 1 : -1;
-    var time = m.status === 'live' ? (m.minute || 'مباشر') : m.status === 'ft' ? 'انتهت' : hhmm(m.kickoff);
-    var cls = m.status === 'live' ? 'pd-time live' : 'pd-time';
-    return '<div class="pd-match" role="button" tabindex="0" data-a="match" data-id="' + esc(m.id) + '">' +
-      '<div class="pd-tm">' +
-        '<div class="pd-team ' + (hi === 0 ? 'win' : hi === 1 ? 'lose' : '') + '">' +
-          logoHtml(m.home) +
-          '<b>' + esc(m.home.name) + '</b>' + (sc ? '<span class="pd-sc">' + sc[0] + '</span>' : '') +
-        '</div>' +
-        '<div class="pd-team ' + (hi === 1 ? 'win' : hi === 0 ? 'lose' : '') + '">' +
-          logoHtml(m.away) +
-          '<b>' + esc(m.away.name) + '</b>' + (sc ? '<span class="pd-sc">' + sc[1] + '</span>' : '') +
-        '</div>' +
+    var live = m.status === 'live';
+    var ft = m.status === 'ft';
+    var ph = [m.probs.home, m.probs.draw, m.probs.away];
+    var max = Math.max(ph[0], ph[1], ph[2]);
+    var cls = function (p) { return p === max ? 'hi' : (p === Math.min(ph[0], ph[1], ph[2]) ? 'lo' : 'md'); };
+    var dlabel = state.day === todayKey() ? 'اليوم' : state.day === todayKey(new Date(Date.now() + 864e5)) ? 'غداً' : state.day.slice(5).split('-').reverse().join('/');
+    var center = sc ? '<b>' + sc[0] + ' - ' + sc[1] + '</b>' : '<b>' + hhmm(m.kickoff) + '</b>';
+    var sub = live ? (minuteText(m) || 'مباشر') : ft ? 'انتهت' : dlabel;
+
+    return '<article class="pd-c' + (live ? ' live' : '') + '" role="button" tabindex="0" data-a="match" data-id="' + esc(m.id) + '">' +
+      (live ? '<div class="pd-c-live"><span class="dot"></span><b>مباشر الآن</b><i>' + esc(phaseAr(m.phase, m.minuteNum)) + (minuteText(m) ? ' · ' + esc(minuteText(m)) : '') + '</i></div>' : '') +
+      '<div class="pd-c-top">' +
+        '<span class="pd-c-lge">' + esc(m.league) + '</span>' +
+        '<span class="pd-c-vol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="M8 15l3-4 3 2 4-6"/></svg>' + esc(volText(m.vol)) + '</span>' +
       '</div>' +
-      '<div class="pd-side">' +
-        '<span class="' + cls + '">' + esc(time) + '</span>' +
-        (m.status === 'pre' ? '<div class="pd-odds">' +
-          '<span class="pd-odd' + (m.probs.home >= m.probs.away && m.probs.home >= m.probs.draw ? ' hi' : '') + '">' + pctText(m.probs.home) + '</span>' +
-          '<span class="pd-odd">' + pctText(m.probs.draw) + '</span>' +
-          '<span class="pd-odd' + (m.probs.away > m.probs.home && m.probs.away >= m.probs.draw ? ' hi' : '') + '">' + pctText(m.probs.away) + '</span>' +
-        '</div>' : '') +
+      '<div class="pd-c-mid">' +
+        '<div class="pd-c-tm">' + nmHtml(m.home.name) + logoHtml(m.home) + '</div>' +
+        '<div class="pd-c-sc">' + center + '<span class="' + (live ? 'live' : '') + '">' + esc(sub) + '</span></div>' +
+        '<div class="pd-c-tm">' + logoHtml(m.away) + nmHtml(m.away.name) + '</div>' +
       '</div>' +
-    '</div>';
+      '<div class="pd-c-outs">' +
+        '<div class="o ' + cls(ph[0]) + '"><b>' + esc(m.home.short || 'الأول') + '</b><span>' + pctText(ph[0]) + '</span></div>' +
+        '<div class="o ' + cls(ph[1]) + '"><b>تعادل</b><span>' + pctText(ph[1]) + '</span></div>' +
+        '<div class="o ' + cls(ph[2]) + '"><b>' + esc(m.away.short || 'الثاني') + '</b><span>' + pctText(ph[2]) + '</span></div>' +
+      '</div>' +
+    '</article>';
   }
 
   var io = null;
@@ -293,6 +325,7 @@
       (sec + '<div class="pd-sec" style="opacity:.72">' + skeletonRow() + skeletonRow() + '</div>');
   }
 
+
   function renderList() {
     if (state.loading && !state.data) {
       listEl.innerHTML = skeletonList();
@@ -310,9 +343,6 @@
       var list = (l.matches || []).concat(state.extra[l.id] || []);
       if (!list.length) return;
       n += list.length;
-      out += '<div class="pd-sec"><div class="pd-lg">' +
-        (l.logo ? '<img src="' + esc(l.logo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
-        '<span>' + esc(l.name) + '</span><i></i><span>' + (l.count || list.length) + '</span></div></div>';
       out += '<div class="pd-sec">' + list.map(rowHtml).join('') + '</div>';
       if (list.length < (l.count || 0)) {
         out += '<button class="pd-more-l" type="button" data-a="more" data-id="' + esc(l.id) + '">' +
