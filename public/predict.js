@@ -8,7 +8,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = 'prd-2';
+  var VERSION = 'prd-7';
   var API = '/api/predict';
   var MAX_DAYS = 7;
 
@@ -16,7 +16,7 @@
     day: todayKey(), league: 'all', data: null, loading: false, err: '',
     m: null, market: 'money', pick: 'home', side: 'yes', amount: 5,
     me: null, tab: 'pos', busy: false, booted: false,
-    tbl: null, tblOpen: false, rep: null, repBusy: false,
+    tbl: null, tblOpen: false, rep: null, repBusy: false, range: '1d',
     alerts: (function () { try { return localStorage.getItem('pd_alerts') !== '0'; } catch (e) { return true; } })(),
     prev: {}, extra: {}, pending: {}
   };
@@ -106,7 +106,9 @@
     refresh: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>',
     x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     bell: '<svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 5-2 6-2 6h16s-2-1-2-6"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
-    chart: '<svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><path d="M8 15l3-4 3 2 4-6"/></svg>'
+    chart: '<svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16"/><path d="M8 15l3-4 3 2 4-6"/></svg>',
+    star: '<svg viewBox="0 0 24 24"><path d="M12 4.5l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 10.2l5.4-.8z"/></svg>',
+    share: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-8.5 8.5"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>'
   };
 
   /* ------------------------------ البناء ------------------------------ */
@@ -155,6 +157,9 @@
       else if (a === 'chip') { state.league = b.dataset.id; renderChips(); renderList(); }
       else if (a === 'match') openMatch(b.dataset.id);
       else if (a === 'sheet-close') closeSheet();
+      else if (a === 'fav') toggleFav();
+      else if (a === 'share') shareMatch();
+      else if (a === 'range') { state.range = b.dataset.r; renderSheet(); }
       else if (a === 'market') { state.market = b.dataset.m; state.pick = firstPick(); renderSheet(); }
       else if (a === 'pick') { state.pick = b.dataset.p; renderSheet(); }
       else if (a === 'side') { state.side = b.dataset.s; renderSheet(); }
@@ -436,28 +441,160 @@
   }
   function closeSheet() { sheetEl.classList.remove('on'); state.m = null; }
 
-  function chartSvg(hist, pick) {
-    var key = pick === 'away' ? 'away' : pick === 'draw' ? 'draw' : 'home';
-    var pts = (hist || []).map(function (h) { return h[key]; });
-    if (!pts.length) return '';
-    if (pts.length === 1) pts = [pts[0], pts[0]];
-    var w = 300, h = 96, min = Math.min.apply(null, pts), max = Math.max.apply(null, pts);
-    if (max - min < 0.02) { max += 0.01; min -= 0.01; }
-    var up = pts[pts.length - 1] >= pts[0];
-    var col = up ? '#0ecb81' : '#f6465d';
-    var step = w / (pts.length - 1);
-    var d = '', area = 'M0,' + h + ' ';
-    pts.forEach(function (v, i) {
-      var x = i * step;
-      var y = h - ((v - min) / (max - min)) * (h - 16) - 8;
-      d += (i ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
-      area += 'L' + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
+  /* -------------------- شارت النسب ١X٢ (٣ خطوط) --------------------
+     نفس فكرة المرجع: خط لكل نتيجة (فريق أول/تعادل/فريق ثاني)، محور نسب،
+     محور وقت، ومدى زمني تختاره. البيانات نقاط حقيقية مخزّنة على السيرفر
+     (history) — ما في ولا نقطة مُختلقة. */
+  var RANGES = [
+    ['1h', 'ساعة', 36e5],
+    ['6h', '٦ ساعات', 216e5],
+    ['1d', 'يوم', 864e5],
+    ['7d', '٧ أيام', 6048e5],
+    ['30d', 'شهر', 2592e6],
+    ['all', 'الكل', 0]
+  ];
+  function clockOf(t) { var d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function dayOf(t) { var d = new Date(t); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1); }
+  function codeOf(t) { return (t && (t.short || t.code)) || (t && t.name ? String(t.name).slice(0, 3).toUpperCase() : '—'); }
+
+  function chartSeries(live) {
+    var hist = (state.history || []).slice().sort(function (a, b) { return a.t - b.t; });
+    var rng = RANGES.filter(function (r) { return r[0] === state.range; })[0] || RANGES[0];
+    var cut = rng[2] ? Date.now() - rng[2] : 0;
+    var pts = hist.filter(function (h) { return h.t >= cut; });
+    var limited = false;
+    if (pts.length < 2 && hist.length > 1) { pts = hist.slice(-80); limited = true; }
+    /* آخر نقطة = سعر السوق الحالي (نفس رقم اللوحة فوق) حتى ما يختلف الرقمان */
+    if (pts.length && live && live.home != null) {
+      var tail = pts[pts.length - 1];
+      if (Date.now() - tail.t > 45000 || Math.abs(Number(tail.home) - Number(live.home)) > 0.01) {
+        pts = pts.concat([{ t: Date.now(), home: live.home, draw: live.draw, away: live.away }]);
+      }
+    }
+    if (pts.length > 100) {
+      var keep = [], stepN = (pts.length - 1) / 99, i;
+      for (i = 0; i < 100; i++) keep.push(pts[Math.round(i * stepN)]);
+      pts = keep;
+    }
+    return { pts: pts, limited: limited };
+  }
+
+  function oddsChart(m) {
+    var S = chartSeries(m.probs), pts = S.pts;
+    var host = sheetEl ? sheetEl.clientWidth : 390;
+    var W = Math.max(250, Math.round((host || 390) - 30));
+    var H = 130, L = 40, T = 12, B = H - 22, R = W - 48;
+
+    var series = [
+      { k: 'home', c: '#0ecb81', t: codeOf(m.home) },
+      { k: 'draw', c: '#9aa4b2', t: 'تعادل' },
+      { k: 'away', c: '#f6465d', t: codeOf(m.away) }
+    ];
+    var now = pts.length ? pts[pts.length - 1] : null;
+    var t0 = pts.length ? pts[0].t : Date.now(), t1 = pts.length ? pts[pts.length - 1].t : Date.now();
+    var span = Math.max(1, t1 - t0);
+
+    var legend = series.map(function (s) {
+      var v = now ? Number(now[s.k]) : Number((m.probs || {})[s.k] || 0);
+      return '<span class="lg"><i style="background:' + s.c + '"></i>' + esc(s.t) +
+        '<b style="color:' + s.c + '">' + pctText(v) + '</b></span>';
+    }).join('');
+
+    var grid = '', gv, gy;
+    for (gv = 0; gv <= 4; gv++) {
+      gy = B - (gv / 4) * (B - T);
+      grid += '<line x1="' + L + '" y1="' + gy.toFixed(1) + '" x2="' + R + '" y2="' + gy.toFixed(1) +
+        '" stroke="#1b2431" stroke-width="1" stroke-dasharray="' + (gv === 0 ? '0' : '3 4') + '"/>' +
+        '<rect x="' + (L - 32) + '" y="' + (gy - 7).toFixed(1) + '" width="30" height="13" rx="3" fill="#070d13"/>' +
+        '<text x="' + (L - 7) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" ' +
+        'style="font:700 8.5px system-ui;fill:#7c8798">' + (gv * 25) + '%</text>';
+    }
+
+    var paths = '', dots = '', chips = [], yOf = function (v) {
+      v = Math.max(0, Math.min(1, Number(v) || 0));
+      return B - v * (B - T);
+    };
+    series.forEach(function (s, si) {
+      if (!pts.length) return;
+      var d = '', lastY = 0;
+      pts.forEach(function (p, i) {
+        var x = L + (pts.length === 1 ? (R - L) : ((p.t - t0) / span) * (R - L));
+        var y = yOf(p[s.k]);
+        lastY = y;
+        d += (i ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1) + ' ';
+      });
+      if (pts.length === 1) d += 'L' + R + ',' + lastY.toFixed(1);
+      paths += '<path d="' + d + '" fill="none" stroke="' + s.c + '" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" opacity=".95"/>';
+      dots += '<circle cx="' + R + '" cy="' + lastY.toFixed(1) + '" r="2.8" fill="' + s.c + '" stroke="#070a0f" stroke-width="1.2"/>';
+      chips.push({ y: lastY, s: s });
     });
-    area += 'L' + w + ',' + h + ' Z';
-    return '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
-      '<defs><linearGradient id="pdg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + col + '" stop-opacity=".28"/><stop offset="1" stop-color="' + col + '" stop-opacity="0"/></linearGradient></defs>' +
-      '<path d="' + area + '" fill="url(#pdg)"/>' +
-      '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+    /* توزيع لصقات الأسماء على الطرف الأيمن حتى ما تتراكم فوق بعض */
+    chips.sort(function (a, b) { return a.y - b.y; });
+    for (var ci = 1; ci < chips.length; ci++) {
+      if (chips[ci].y - chips[ci - 1].y < 17) chips[ci].y = chips[ci - 1].y + 17;
+    }
+    var over = chips.length ? chips[chips.length - 1].y - (B - 7) : 0;
+    if (over > 0) chips.forEach(function (c) { c.y -= over; });
+    var chipSvg = chips.map(function (c) {
+      var cw = c.s.k === 'draw' ? 44 : 40;
+      return '<rect x="' + (R + 4) + '" y="' + (c.y - 7.5).toFixed(1) + '" width="' + cw + '" height="15" rx="7.5" fill="#0f141c" stroke="' + c.s.c + '" stroke-opacity=".55"/>' +
+        '<text x="' + (R + 4 + cw / 2) + '" y="' + (c.y + 3.2).toFixed(1) + '" text-anchor="middle" style="font:800 8px system-ui;fill:' + c.s.c + '">' + esc(c.s.t.slice(0, 5)) + '</text>';
+    }).join('');
+
+    var xl = '';
+    if (pts.length) {
+      var marks = [0, 0.5, 1], fmtT = span > 36e5 * 20 ? dayOf : clockOf;
+      xl = marks.map(function (f, i) {
+        var x = L + f * (R - L), anchor = i === 0 ? 'start' : i === 1 ? 'middle' : 'end';
+        return '<text x="' + x.toFixed(1) + '" y="' + (H - 7) + '" text-anchor="' + anchor + '" style="font:700 8.5px system-ui;fill:#6b7686">' +
+          fmtT(t0 + f * span) + '</text>';
+      }).join('');
+    }
+
+    var rng = RANGES.map(function (r) {
+      return '<button type="button" class="pd-rng' + (state.range === r[0] ? ' on' : '') + '" data-a="range" data-r="' + r[0] + '">' + r[1] + '</button>';
+    }).join('');
+
+    var capR = !pts.length ? 'بينرسم مع أول تحديثين للسوق'
+      : (pts.length === 1 ? 'نقطة وحدة · بينرسم مع التالي'
+        : pts.length + ' نقطة · ' + (S.limited ? 'أقرب نقاط متاحة' : 'منذ ' + clockOf(t0)));
+
+    return '<div class="pd-chart pd-och">' +
+      '<div class="pd-och-lg">' + legend + '</div>' +
+      '<svg class="pd-och-svg" viewBox="0 0 ' + W + ' ' + H + '" dir="ltr" role="img" aria-label="شارت النسب">' +
+        '<g>' + grid + paths + dots + chipSvg + xl + '</g>' +
+      '</svg>' +
+      '<div class="pd-och-rng">' + rng + '</div>' +
+      '<div class="cap" title="محسوب من جدول الدوري"><span>سعر السوق</span><span>' + esc(capR) + '</span></div>' +
+    '</div>';
+  }
+
+  function isLatin(v) { return !/[\u0600-\u06FF]/.test(String(v || '')); }
+
+  /* المفضلة: محلية على الجهاز — ما تكلّف ولا طلب للسيرفر */
+  var favSet = {};
+  try { (JSON.parse(localStorage.getItem('pd_favs') || '[]') || []).forEach(function (k) { favSet[k] = 1; }); } catch (e) { }
+  function isFav(id) { return !!favSet[id]; }
+  function toggleFav() {
+    var m = state.m; if (!m) return;
+    if (favSet[m.id]) { delete favSet[m.id]; toast('انشالت من المفضلة'); }
+    else { favSet[m.id] = 1; toast('انضافت للمفضلة ⭐', 'ok'); }
+    try { localStorage.setItem('pd_favs', JSON.stringify(Object.keys(favSet).slice(-200))); } catch (e) { }
+    var btn = sheetEl.querySelector('[data-a="fav"]');
+    if (btn) btn.classList.toggle('on', isFav(m.id));
+  }
+  function shareMatch() {
+    var m = state.m; if (!m) return;
+    var url = location.origin + location.pathname + '#pd=' + encodeURIComponent(m.id);
+    var title = codeOf(m.home) + ' vs ' + codeOf(m.away) + ' — توقّع';
+    var text = m.home.name + ' × ' + m.away.name + ' · ' + m.league;
+    if (navigator.share) {
+      navigator.share({ title: title, text: text, url: url }).catch(function () { });
+      return;
+    }
+    var done = function () { toast('تم نسخ رابط المباراة', 'ok'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, done);
+    else { try { var t = document.createElement('textarea'); t.value = url; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); done(); } catch (e) { toast('انسخ الرابط من شريط العنوان'); } }
   }
 
   function renderSheet() {
@@ -480,7 +617,11 @@
     sheetEl.innerHTML =
       '<div class="pd-sh-h">' +
         '<button class="pd-ico" type="button" data-a="sheet-close" aria-label="رجوع">' + ICON.back + '</button>' +
-        '<div class="pd-ttl"><b>' + esc(m.league) + '</b><span>' + esc(m.home.name) + ' × ' + esc(m.away.name) + '</span></div>' +
+        '<div class="pd-sh-ttl"><b' + (isLatin(codeOf(m.home) + codeOf(m.away)) ? ' dir="ltr"' : '') + '>' +
+          esc(codeOf(m.home)) + ' <i>vs</i> ' + esc(codeOf(m.away)) + '</b>' +
+          '<span>' + esc(m.league) + '</span></div>' +
+        '<button class="pd-ico pd-fav' + (isFav(m.id) ? ' on' : '') + '" type="button" data-a="fav" aria-label="أضف للمفضلة">' + ICON.star + '</button>' +
+        '<button class="pd-ico" type="button" data-a="share" aria-label="مشاركة المباراة">' + ICON.share + '</button>' +
       '</div>' +
       '<div class="pd-board">' +
         '<div class="pd-vs">' +
@@ -502,10 +643,7 @@
         return '<button class="pd-mtab' + (state.market === x[0] ? ' on' : '') + '" type="button" data-a="market" data-m="' + x[0] + '">' + x[1] + '</button>';
       }).join('') + '</div>' +
       '<div class="pd-sh-body">' +
-        '<div class="pd-chart">' +
-          (chartSvg(state.history || [], state.pick) || '<div style="height:96px;display:flex;align-items:center;justify-content:center;color:#8b95a5;font-size:11px">يبدأ رسم السعر بعد أول تحديث للسوق</div>') +
-          '<div class="cap"><span>سعر السوق</span><span>' + cents(cur.p) + '¢ · ' + esc(m.known ? 'محسوب من جدول الدوري' : 'تقديري') + '</span></div>' +
-        '</div>' +
+        oddsChart(m) +
         opts +
         '<div class="pd-lbl">اختر الاتجاه</div>' +
         '<div class="pd-buy">' +
@@ -922,6 +1060,14 @@
   function boot() {
     hookMarkets();
     hookTrading();
+    /* رابط مشاركة: markets.html#pd=<id> بيفتح المباراة نفسها */
+    var h = location.hash || '';
+    if (h.indexOf('#pd=') === 0 && !state.booted) {
+      state.booted = true;
+      var id = decodeURIComponent(h.slice(4));
+      show();
+      if (id) setTimeout(function () { openMatch(id); }, 260);
+    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

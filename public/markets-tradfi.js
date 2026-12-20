@@ -649,7 +649,7 @@
       '</span>' +
       '<span class="tfx-main">' +
         '<span class="tfx-l1"><b>' + esc(it.code) + '<em>' + (it.market === 'hk' ? 'HK' : 'US') + '</em></b>' +
-          '<span class="tfx-px"><b data-f="p" class="' + (q ? cls : 'eq') + '">' + (q ? px(q.price) : '—') + '</b>' +
+          '<span class="tfx-px"><b data-f="p" class="eq">' + (q ? px(q.price) : '—') + '</b>' +
             '<span data-f="c" class="' + cls + '">' + (q ? pct(q.changePct) : '—') + '</span></span></span>' +
         '<span class="tfx-nm">' + esc(it.name) + '</span>' +
       '</span>' +
@@ -772,11 +772,21 @@
 
   /* وميض السعر: صعود = أخضر، هبوط = أحمر، ثبات بعد حركة = أبيض.
      دالة وحدة تُستعمل بالقائمة وبترويسة الشارت. */
+  var flashTimers = new WeakMap();
+  /* وميض ثانيتين بالضبط: أخضر للصعود، أحمر للهبوط، وبعدها يرجع السعر أبيض.
+     كل سعر إله مؤقّته — إذا تحرّك أكتر من مرة، آخر حركة هي اللي بتحدّد اللون. */
   function flashPrice(el, move) {
     if (!el) return;
+    var old = flashTimers.get(el);
+    if (old) { clearTimeout(old); flashTimers.delete(el); }
     el.classList.remove('fu', 'fd', 'fe');
     void el.offsetWidth;
-    el.classList.add(move > 0 ? 'fu' : move < 0 ? 'fd' : 'fe');
+    if (!move) return;
+    el.classList.add(move > 0 ? 'fu' : 'fd');
+    flashTimers.set(el, setTimeout(function () {
+      el.classList.remove('fu', 'fd', 'fe');
+      flashTimers.delete(el);
+    }, 2000));
   }
 
   function paint(symbols) {
@@ -789,10 +799,8 @@
         var txt = px(q.price);
         var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
         if (pEl.textContent !== txt) pEl.textContent = txt;
-        var base = dirOf(q.changePct);
-        pEl.classList.toggle('up', base === 'up');
-        pEl.classList.toggle('dn', base === 'dn');
-        pEl.classList.toggle('eq', base === 'eq');
+        /* السعر أبيض بالأساس — اللون بيجي من الوميض لحظة الحركة بس */
+        pEl.classList.remove('up', 'dn', 'eq');
         pEl.classList.toggle('st', !!q.stale);
         if (move) flashPrice(pEl, move);
         state.dir[sym] = move;
@@ -875,9 +883,8 @@
     var prev = state.shPrev;
     var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
     shPx.textContent = px(q.price);
-    var base2 = dirOf(q.changePct);
-    ['up', 'dn', 'eq'].forEach(function (c) { shPx.classList.toggle(c, base2 === c); });
-    if (prev != null && (move || state.shDir)) flashPrice(shPx, move);
+    shPx.classList.remove('up', 'dn', 'eq');
+    if (prev != null && move) flashPrice(shPx, move);
     state.shDir = move; state.shPrev = q.price;
     shChg.textContent = pct(q.changePct);
     shChg.className = dirOf(q.changePct);

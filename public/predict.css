@@ -381,3 +381,34 @@ body.pd-rep-open .pd-toast{bottom:calc(92px + env(safe-area-inset-bottom))}
 .pd-sk .b i:nth-child(2){flex:0 0 46px;height:16px;border-radius:5px}
 .pd-sk .c{display:flex;gap:5px}
 .pd-sk .c u{display:block;flex:1;height:34px;border-radius:9px;background:#141c28}
+
+/* ===== ترويسة صفحة المباراة: رجوع + العنوان + مفضلة + مشاركة ===== */
+.pd-sh-h .pd-sh-ttl{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.pd-sh-h .pd-sh-ttl b{font-size:14.5px;font-weight:800;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pd-sh-h .pd-sh-ttl b i{font-style:normal;font-weight:600;font-size:10px;color:var(--pd-mut);margin:0 2px}
+.pd-sh-h .pd-sh-ttl span{font-size:10px;color:var(--pd-mut);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pd-sh-h .pd-fav{color:#8b95a5}
+.pd-sh-h .pd-fav.on{color:#f0b90b;border-color:rgba(240,185,11,.45);background:rgba(240,185,11,.1)}
+.pd-sh-h .pd-fav.on svg{fill:rgba(240,185,11,.28)}
+
+/* ===== شارت النسب ١X٢ ===== */
+.pd-chart.pd-och{padding:8px 8px 3px;background:linear-gradient(180deg,rgba(14,203,129,.055),transparent 62%)}
+.pd-och-lg{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:2px 4px 6px;font-size:10px;font-weight:800;color:var(--pd-mut)}
+.pd-och-lg .lg{display:inline-flex;align-items:center;gap:5px;direction:ltr}
+.pd-och-lg .lg i{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
+.pd-och-lg .lg b{font-size:10.5px;font-weight:900}
+.pd-chart .pd-och-svg{display:block;width:100%;height:auto;overflow:visible}
+.pd-och-rng{display:flex;gap:5px;overflow-x:auto;padding:6px 2px 4px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.pd-och-rng::-webkit-scrollbar{display:none}
+.pd-rng{flex:0 0 auto;border:1px solid var(--pd-line);background:transparent;color:var(--pd-mut);
+  font:700 10px inherit;padding:4px 6px;border-radius:999px;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
+.pd-rng.on{background:rgba(224,166,21,.14);border-color:rgba(224,166,21,.45);color:#f3c344}
+.pd-rng:active{transform:scale(.96)}
+.pd-och .cap{white-space:nowrap;gap:8px}
+.pd-och .cap span{overflow:hidden;text-overflow:ellipsis}
+.pd-och .cap span:last-child{flex:0 0 auto}
+@media(max-width:360px){
+  .pd-och-rng{gap:4px}
+  .pd-rng{padding:4px 5px;font-size:9.5px}
+  .pd-och-lg{gap:8px}
+}
