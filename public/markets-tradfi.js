@@ -266,20 +266,28 @@
 
   /* -------- وميض السعر الاحترافي: يلمع أخضر/أحمر عند الحركة ثم يعود أبيض -------- */
   var FX_CSS = '' +
-    /* ألوان الأسعار = هوية المنصّة: أخضر #0ecb81 / أحمر #f6465d / أبيض #eaecef عند الثبات */
+    /* السعر أبيض بالأساس. عند كل حركة: يضيء أخضر (صعود) أو أحمر (هبوط) ٥ ثوانٍ ثم يعود أبيض.
+       الألوان من هوية المنصّة وتُخصّص عبر window.APEX_TFX_COLORS. */
     '.tfx{--px-up:#0ecb81;--px-dn:#f6465d;--px-flat:#eaecef;--px-up-tint:rgba(14,203,129,.26);' +
-      '--px-dn-tint:rgba(246,70,93,.26);--px-flat-tint:rgba(240,185,11,.16)}' +
-    '.tfx-row .tfx-px b[data-f="p"],.tfx-sh-p b[data-px]{color:var(--px-flat);transition:color .22s ease;border-radius:5px;padding:0 3px}' +
-    '.tfx-row .tfx-px b[data-f="p"].up,.tfx-sh-p b[data-px].up{color:var(--px-up)}' +
-    '.tfx-row .tfx-px b[data-f="p"].dn,.tfx-sh-p b[data-px].dn{color:var(--px-dn)}' +
-    '.tfx-row .tfx-px b[data-f="p"].eq,.tfx-sh-p b[data-px].eq{color:var(--px-flat)}' +
-    '@keyframes tfxBgU{0%{background-color:var(--px-up-tint)}60%{background-color:var(--px-up-tint)}100%{background-color:transparent}}' +
-    '@keyframes tfxBgD{0%{background-color:var(--px-dn-tint)}60%{background-color:var(--px-dn-tint)}100%{background-color:transparent}}' +
+      '--px-dn-tint:rgba(246,70,93,.26);--px-flat-tint:rgba(240,185,11,.16);--px-flash:5s}' +
+    '.tfx-row .tfx-px b[data-f="p"],.tfx-sh-p b[data-px]{color:var(--px-flat);border-radius:5px;padding:0 3px;' +
+      'transition:background-color .3s ease,color .3s ease}' +
+    /* ومضة ٥ ثوانٍ: لون + خلفية خفيفة تذوب بآخر ثانية ثم رجوع أبيض */
+    '@keyframes tfxGlowUp{0%{color:var(--px-up);background-color:var(--px-up-tint)}' +
+      '20%{color:var(--px-up);background-color:var(--px-up-tint)}80%{color:var(--px-up);background-color:transparent}' +
+      '100%{color:var(--px-flat);background-color:transparent}}' +
+    '@keyframes tfxGlowDn{0%{color:var(--px-dn);background-color:var(--px-dn-tint)}' +
+      '20%{color:var(--px-dn);background-color:var(--px-dn-tint)}80%{color:var(--px-dn);background-color:transparent}' +
+      '100%{color:var(--px-flat);background-color:transparent}}' +
+    '.tfx-row .tfx-px b[data-f="p"].fu,.tfx-sh-p b[data-px].fu{animation:tfxGlowUp var(--px-flash) cubic-bezier(.22,.61,.36,1) both}' +
+    '.tfx-row .tfx-px b[data-f="p"].fd,.tfx-sh-p b[data-px].fd{animation:tfxGlowDn var(--px-flash) cubic-bezier(.22,.61,.36,1) both}' +
+    '.tfx-row .tfx-px b[data-f="p"].fe,.tfx-sh-p b[data-px].fe{animation:tfxBgE 1.2s ease-out both}' +
     '@keyframes tfxBgE{0%{background-color:var(--px-flat-tint)}100%{background-color:transparent}}' +
-    '.tfx-row .tfx-px b[data-f="p"].fu,.tfx-sh-p b[data-px].fu{animation:tfxBgU 2.4s cubic-bezier(.25,.8,.3,1) both}' +
-    '.tfx-row .tfx-px b[data-f="p"].fd,.tfx-sh-p b[data-px].fd{animation:tfxBgD 2.4s cubic-bezier(.25,.8,.3,1) both}' +
-    '.tfx-row .tfx-px b[data-f="p"].fe,.tfx-sh-p b[data-px].fe{animation:tfxBgE 1.4s ease-out both}' +
-    '@media (prefers-reduced-motion:reduce){.tfx-row .tfx-px b[data-f="p"].fu,.tfx-row .tfx-px b[data-f="p"].fd,.tfx-sh-p b[data-px].fu,.tfx-sh-p b[data-px].fd{animation-duration:.01s}}';
+    /* اختياري: persist=true يرجّع تلوين السعر حسب اتجاه اليوم */
+    '.tfx.persist .tfx-row .tfx-px b[data-f="p"].up,.tfx.persist .tfx-sh-p b[data-px].up{color:var(--px-up)}' +
+    '.tfx.persist .tfx-row .tfx-px b[data-f="p"].dn,.tfx.persist .tfx-sh-p b[data-px].dn{color:var(--px-dn)}' +
+    '@media (prefers-reduced-motion:reduce){.tfx-row .tfx-px b[data-f="p"].fu,.tfx-row .tfx-px b[data-f="p"].fd,' +
+      '.tfx-sh-p b[data-px].fu,.tfx-sh-p b[data-px].fd{animation-duration:.4s}}';
 
   /* ألوان الوميض قابلة للتخصيص من خارج الملف: window.APEX_TFX_COLORS = {up:'#0ecb81',down:'#f6465d',flat:'#eaecef'} */
   function applyColors() {
@@ -292,12 +300,9 @@
       if (c.upTint) root.style.setProperty('--px-up-tint', String(c.upTint));
       if (c.downTint) root.style.setProperty('--px-dn-tint', String(c.downTint));
       if (c.flatTint) root.style.setProperty('--px-flat-tint', String(c.flatTint));
-      /* persist:false = أسعار بيضاء دائمًا واللون في الوميض فقط */
-      if (c.persist === false) {
-        var w = c.flat || '#eaecef';
-        root.style.setProperty('--px-up', w);
-        root.style.setProperty('--px-dn', w);
-      }
+      /* persist=true (اختياري) = تلوين دائم حسب اتجاه اليوم، الافتراضي: ومضة ٥ ثوانٍ ثم أبيض */
+      try { root.classList.toggle('persist', c.persist === true); } catch (e) { }
+      if (c.flashDur) root.style.setProperty('--px-flash', String(c.flashDur));
     } catch (e) { }
   }
 
