@@ -31,16 +31,12 @@
 
   /* ---------- الأنماط ---------- */
   var CSS = '' +
-    '#apaFab{position:fixed;left:14px;bottom:84px;z-index:920;width:52px;height:52px;border:0;border-radius:50%;' +
-      'background:linear-gradient(135deg,#f0b90b,#e0a615);color:#151a20;display:flex;align-items:center;justify-content:center;' +
-      'box-shadow:0 10px 26px rgba(240,185,11,.30),0 2px 10px rgba(0,0,0,.28);cursor:pointer}' +
-    '#apaFab svg{width:23px;height:23px;fill:none;stroke:#151a20;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
-    '#apaFab:active{transform:scale(.96)}' +
-    '#apaBadge{position:absolute;top:-3px;right:-3px;min-width:19px;height:19px;border-radius:999px;background:#f6465d;color:#fff;' +
-      'font:900 10.5px/19px system-ui;text-align:center;padding:0 4px;box-shadow:0 0 0 2px var(--bg,#0b0e11);display:none}' +
-    '#apaBadge.on{display:block}' +
-    '#apaFab.live{animation:apaPulse 1.4s ease-out 2}' +
-    '@keyframes apaPulse{0%{box-shadow:0 0 0 0 rgba(240,185,11,.55)}100%{box-shadow:0 0 0 16px rgba(240,185,11,0)}}' +
+    '#apaBell{position:absolute;left:8px;top:50%;transform:translateY(-50%);width:26px;height:26px;border:0;background:transparent;' +
+      'color:var(--muted,#8a94a3);opacity:.72;display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:8px;padding:0}' +
+    '#apaBell svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
+    '#apaBell:active{background:rgba(138,148,163,.14)}' +
+    '#apaDot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:#f0b90b;display:none}' +
+    '#apaDot.on{display:block}' +
     '.apa-back{position:fixed;inset:0;z-index:930;background:rgba(4,7,11,.62);backdrop-filter:blur(3px);opacity:0;visibility:hidden;transition:opacity .22s}' +
     '.apa-back.on{opacity:1;visibility:visible}' +
     '.apa-sheet{position:fixed;left:0;right:0;bottom:0;z-index:940;max-height:88vh;overflow-y:auto;background:var(--panel,#12161c);' +
@@ -91,11 +87,15 @@
 
   function build() {
     injectCss();
+    var host = document.querySelector('.hsearch') || document.querySelector('.hdr') || document.body;
+    try { host.style.position = 'relative'; } catch (e) { }
     fab = document.createElement('button');
-    fab.id = 'apaFab'; fab.type = 'button'; fab.setAttribute('aria-label', 'تنبيهات الأسعار');
-    fab.innerHTML = '<svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span id="apaBadge"></span>';
-    document.body.appendChild(fab);
-    badge = fab.querySelector('#apaBadge');
+    fab.id = 'apaBell'; fab.type = 'button'; fab.setAttribute('aria-label', 'تنبيهات الأسعار');
+    fab.innerHTML = '<svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span id="apaDot"></span>';
+    host.appendChild(fab);
+    var qin = host.querySelector('input');
+    if (qin) { try { qin.style.paddingLeft = '38px'; } catch (e) { } }
+    badge = fab.querySelector('#apaDot');
 
     back = document.createElement('div'); back.className = 'apa-back'; document.body.appendChild(back);
 
@@ -149,8 +149,8 @@
     function syncFab() {
       var act = document.querySelector('.cat.active');
       var c = act ? act.dataset.c : '';
-      fab.style.display = (c === 'tradfi' || c === 'predict') ? 'none' : '';
-      if (c === 'tradfi' || c === 'predict') closeSheet();
+      if (c === 'tradfi' || c === 'predict') { fab.style.display = 'none'; closeSheet(); }
+      else fab.style.display = '';
     }
     document.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('#cats .cat')) setTimeout(syncFab, 0);
@@ -224,7 +224,6 @@
 
   function syncBadge() {
     var o = load(), n = Object.keys(o).filter(function (k) { return !o[k].triggered; }).length;
-    badge.textContent = n > 99 ? '99+' : String(n);
     badge.classList.toggle('on', n > 0);
   }
 

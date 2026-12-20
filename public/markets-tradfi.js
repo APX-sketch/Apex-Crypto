@@ -12,7 +12,7 @@
 (function () {
   'use strict';
 
-  var VERSION = 'tfx-9';
+  var VERSION = 'tfx-10';
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
   var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, QUOTE_MAX = 50;
@@ -266,16 +266,16 @@
 
   /* -------- وميض السعر الاحترافي: يلمع أخضر/أحمر عند الحركة ثم يعود أبيض -------- */
   var FX_CSS = '' +
-    /* السعر أبيض بالأساس. عند كل حركة: يضيء أخضر (صعود) أو أحمر (هبوط) لمدة ٧ ثوانٍ
+    /* السعر أبيض بالأساس. عند كل حركة: يضيء أخضر (صعود) أو أحمر (هبوط) لمدة ١٠ ثوانٍ
        مع توهّج خلفية وسهم ▲/▼، ثم يعود أبيض. الألوان من هوية المنصّة. */
     '.tfx{--px-up:#0ecb81;--px-dn:#f6465d;--px-flat:#eaecef;--px-up-tint:rgba(14,203,129,.32);' +
-      '--px-dn-tint:rgba(246,70,93,.32);--px-flat-tint:rgba(240,185,11,.18);--px-flash:7s}' +
+      '--px-dn-tint:rgba(246,70,93,.32);--px-flat-tint:rgba(240,185,11,.18);--px-flash:10s}' +
     '.tfx-row .tfx-px b[data-f="p"],.tfx-sh-p b[data-px]{color:var(--px-flat);border-radius:6px;padding:0 4px;' +
       'transition:background-color .25s ease,color .25s ease}' +
     '@keyframes tfxGlowUp{0%{color:var(--px-up);background-color:var(--px-up-tint)}' +
-      '75%{color:var(--px-up);background-color:var(--px-up-tint)}100%{color:var(--px-flat);background-color:transparent}}' +
+      '90%{color:var(--px-up);background-color:var(--px-up-tint)}100%{color:var(--px-flat);background-color:transparent}}' +
     '@keyframes tfxGlowDn{0%{color:var(--px-dn);background-color:var(--px-dn-tint)}' +
-      '75%{color:var(--px-dn);background-color:var(--px-dn-tint)}100%{color:var(--px-flat);background-color:transparent}}' +
+      '90%{color:var(--px-dn);background-color:var(--px-dn-tint)}100%{color:var(--px-flat);background-color:transparent}}' +
     '.tfx-row .tfx-px b[data-f="p"].fu,.tfx-sh-p b[data-px].fu{animation:tfxGlowUp var(--px-flash) cubic-bezier(.2,.7,.3,1) both}' +
     '.tfx-row .tfx-px b[data-f="p"].fd,.tfx-sh-p b[data-px].fd{animation:tfxGlowDn var(--px-flash) cubic-bezier(.2,.7,.3,1) both}' +
     '.tfx-row .tfx-px b[data-f="p"].fu::after,.tfx-sh-p b[data-px].fu::after{content:"▲";font-size:.62em;' +
@@ -792,7 +792,7 @@
     /* إزالة الصنف بعد انتهاء الوميض حتى لا يبقى السهم △/▽ ظاهرًا */
     el._fxT = setTimeout(function () {
       el.classList.remove('fu', 'fd', 'fe'); el._fxT = null;
-    }, 7300);
+    }, 10300);
   }
 
   function paint(symbols) {

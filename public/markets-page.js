@@ -102,7 +102,10 @@ function favPickList(limit){
   if(apx&&picks.indexOf(apx)<0){ picks.push(apx); }
   return picks;
 }
-function favIco(base){ return icoImg(base).replace('data-logo-src=','src='); }
+function favIco(base){
+  if(String(base||'').toUpperCase()==='APX') return '<span class="apexlogo" aria-label="APX">A</span>';
+  return icoImg(base).replace('data-logo-src=','src=');
+}
 function favSuggestHtml(){
   const picks=favPickList(8);
   if(!picks.length) return '<div class="empty"><div class="big">⏳</div><b>جارٍ تجهيز الاقتراحات…</b><p>نختار لك أكثر العملات تداولًا، لحظة واحدة.</p></div>';
