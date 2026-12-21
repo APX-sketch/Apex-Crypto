@@ -445,3 +445,48 @@ body.pd-rep-open .pd-toast{bottom:calc(92px + env(safe-area-inset-bottom))}
 .pd-c-sc b.sc,.pd-vs .mid b.sc{display:inline-flex;direction:rtl;align-items:baseline;gap:5px;font-variant-numeric:tabular-nums;letter-spacing:0}
 .pd-c-sc b.sc i,.pd-vs .mid b.sc i{font-style:normal;font-weight:900}
 .pd-c-sc b.sc u,.pd-vs .mid b.sc u{text-decoration:none;font-size:.55em;opacity:.5;font-weight:700;transform:translateY(-3px)}
+
+/* ============================================================
+   الوضع الفاتح: البطاقة نفسها + شريط المباشر + البانر + الخيارات
+   (كانت ألوانها ثابتة غامقة، فكانت تضل سودا رغم تحويل الصفحة)
+   ============================================================ */
+html[data-theme=light] .pd-c{
+  background:linear-gradient(180deg,#ffffff,#fbfcfe);
+  border-color:rgba(13,20,33,.10);
+  box-shadow:0 3px 14px -10px rgba(13,20,33,.28);
+}
+html[data-theme=light] .pd-c-tm b{color:#101a2b}
+html[data-theme=light] .pd-c-sc b,html[data-theme=light] .pd-c-sc b.sc i{color:#0d1421}
+html[data-theme=light] .pd-c-vol{color:#5d6a7d}
+html[data-theme=light] .pd-c-vol svg{stroke:#8b95a5}
+html[data-theme=light] .pd-c-outs .o b{color:#5d6a7d}
+html[data-theme=light] .pd-c-outs .o span{color:#16233a}
+html[data-theme=light] .pd-c-outs .o.hi{background:rgba(14,203,129,.10);border-color:rgba(14,203,129,.28)}
+html[data-theme=light] .pd-c-outs .o.hi span{color:#0a9c64}
+html[data-theme=light] .pd-c-outs .o.lo{background:rgba(246,70,93,.09);border-color:rgba(246,70,93,.26)}
+html[data-theme=light] .pd-c-outs .o.lo span{color:#d8324a}
+html[data-theme=light] .pd-c.live{border-color:rgba(14,203,129,.45);box-shadow:0 0 0 1px rgba(14,203,129,.14)}
+html[data-theme=light] .pd-c-live{background:linear-gradient(90deg,rgba(14,203,129,.14),rgba(14,203,129,.02));border-bottom-color:rgba(14,203,129,.20)}
+html[data-theme=light] .pd-c-live b{color:#0a9c64}
+html[data-theme=light] .pd-c-live i{color:#0d8a5c}
+html[data-theme=light] .pd-banner{
+  background:radial-gradient(120% 140% at 100% 0%,rgba(224,166,21,.20),transparent 62%),linear-gradient(135deg,#ffffff,#f5f7fb);
+  border-color:rgba(224,166,21,.38);
+}
+html[data-theme=light] .pd-banner p{color:#4a5666}
+html[data-theme=light] .pd-banner b{color:#0d1421}
+/* صفحة المباراة (VS) */
+html[data-theme=light] .pd-vs .mid b,html[data-theme=light] .pd-vs .mid b.sc i{color:#0d1421}
+html[data-theme=light] .pd-vs .t b{color:#101a2b}
+
+/* باقي العناصر اللي كانت ألوانها ثابتة غامقة (سكيلتون + رؤوس الجداول + شعارات بديلة + توست) */
+html[data-theme=light] .pd-sk{background:linear-gradient(180deg,#ffffff,#fafbfd);border-color:rgba(13,20,33,.10)}
+html[data-theme=light] .pd-sk .a,html[data-theme=light] .pd-sk .b i{background:#e8edf5}
+html[data-theme=light] .pd-sk .c u{background:#eef2f8}
+html[data-theme=light] .pd-sk::after{background:linear-gradient(90deg,transparent,rgba(13,20,33,.06),transparent)}
+html[data-theme=light] .pd-sk-c,html[data-theme=light] .pd-sk-b,html[data-theme=light] .pd-sk-p,
+html[data-theme=light] .pd-sk-odds i,html[data-theme=light] .pd-sk-lg i,html[data-theme=light] .pd-sk-chip{
+  background:linear-gradient(90deg,#eef2f8 25%,#f6f8fc 37%,#eef2f8 63%)}
+html[data-theme=light] .pd-tbl-t th,html[data-theme=light] .pd-rt th{background:#f1f4f9;color:#5d6a7d}
+html[data-theme=light] .pd-init{background:#e6ebf3;color:#6b7686}
+html[data-theme=light] .pd-toast{background:#ffffff;color:#0d1421;border-color:rgba(13,20,33,.12);box-shadow:0 10px 30px -14px rgba(13,20,33,.4)}
