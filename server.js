@@ -2177,6 +2177,12 @@ setInterval(() => {
 const portfolios = new PortfolioStore(prices);
 
 const app = express();
+
+app.get('/health', (req, res) => {
+  res.status(200).send('ok');
+});
+
+
 app.disable('x-powered-by');
 app.set('trust proxy', 1); // needed for correct client IPs behind a proxy
 // CSP مفعّلة الآن. الصفحات تستخدم سكربتات inline، لذلك نسمح بـ 'unsafe-inline'
@@ -2207,9 +2213,6 @@ app.use(helmet({
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
 }));
-app.get('/health', (req, res) => {
-  res.status(200).send('OK');
-});
 
 // SECURITY EMERGENCY CONTAINMENT: unsupported client-authoritative money paths.
 const securityBlockedWrites = new Set([
