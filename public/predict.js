@@ -8,7 +8,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = 'prd-9';
+  var VERSION = 'prd-10';
   var API = '/api/predict';
   var MAX_DAYS = 7;
 
@@ -255,6 +255,34 @@
 
   /* نتيجة المباراة: رقم كل فريق جنب فريقه (صاحب الأرض يمين) — span منفصل لكل رقم
      حتى ما يعكس الـ bidi ترتيب الأرقام متل ما كان يصير بالنص الواحد "2 - 0". */
+  /* شبكة أمان للوضع الفاتح: نفس قواعد البطاقة موجودة بـ predict.css،
+     بس إذا المتصفّح لسا ماسك نسخة قديمة من الـCSS هدول بيضمنوا البطاقات تفتح فاتحة. */
+  (function pdThemeGuard() {
+    try {
+      if (document.getElementById('pdThemeGuard')) return;
+      var st = document.createElement('style'); st.id = 'pdThemeGuard';
+      st.textContent =
+        'html[data-theme=light] .pd-c{background:linear-gradient(180deg,#fff,#fbfcfe);border-color:rgba(13,20,33,.10);box-shadow:0 3px 14px -10px rgba(13,20,33,.28)}' +
+        'html[data-theme=light] .pd-c-tm b,html[data-theme=light] .pd-c-sc b,html[data-theme=light] .pd-c-sc b.sc i{color:#0d1421}' +
+        'html[data-theme=light] .pd-c-vol{color:#5d6a7d}html[data-theme=light] .pd-c-vol svg{stroke:#8b95a5}' +
+        'html[data-theme=light] .pd-c-outs .o b{color:#5d6a7d}html[data-theme=light] .pd-c-outs .o span{color:#16233a}' +
+        'html[data-theme=light] .pd-c-outs .o.md{background:rgba(13,20,33,.04);border-color:rgba(13,20,33,.06)}' +
+        'html[data-theme=light] .pd-c-outs .o.hi{background:rgba(14,203,129,.10);border-color:rgba(14,203,129,.28)}' +
+        'html[data-theme=light] .pd-c-outs .o.hi span{color:#0a9c64}' +
+        'html[data-theme=light] .pd-c-outs .o.lo{background:rgba(246,70,93,.09);border-color:rgba(246,70,93,.26)}' +
+        'html[data-theme=light] .pd-c-outs .o.lo span{color:#d8324a}' +
+        'html[data-theme=light] .pd-c-live{background:linear-gradient(90deg,rgba(14,203,129,.14),rgba(14,203,129,.02));border-bottom-color:rgba(14,203,129,.20)}' +
+        'html[data-theme=light] .pd-c-live b{color:#0a9c64}html[data-theme=light] .pd-c-live i{color:#0d8a5c}' +
+        'html[data-theme=light] .pd-banner{background:radial-gradient(120% 140% at 100% 0%,rgba(224,166,21,.20),transparent 62%),linear-gradient(135deg,#fff,#f5f7fb);border-color:rgba(224,166,21,.38)}' +
+        'html[data-theme=light] .pd-banner b{color:#0d1421}html[data-theme=light] .pd-banner p{color:#4a5666}' +
+        'html[data-theme=light] .pd-sk{background:linear-gradient(180deg,#fff,#fafbfd);border-color:rgba(13,20,33,.10)}' +
+        'html[data-theme=light] .pd-sk .a,html[data-theme=light] .pd-sk .b i{background:#e8edf5}html[data-theme=light] .pd-sk .c u{background:#eef2f8}' +
+        'html[data-theme=light] .pd-tbl-t th,html[data-theme=light] .pd-rt th{background:#f1f4f9;color:#5d6a7d}' +
+        'html[data-theme=light] .pd-vs .mid b,html[data-theme=light] .pd-vs .mid b.sc i,html[data-theme=light] .pd-vs .t b{color:#0d1421}';
+      (document.head || document.documentElement).appendChild(st);
+    } catch (e) { }
+  })();
+
   function scoreHtml(a, b) {
     if (a == null || b == null || a === '' || b === '') return '';
     return '<b class="sc"><i dir="ltr">' + esc(String(a)) + '</i><u>:</u><i dir="ltr">' + esc(String(b)) + '</i></b>';

@@ -171,3 +171,9 @@ html[data-theme=light] .tfx-av.dk .tfx-lg{background:#1b2431}
   .tfx-title b{font-size:15px}
 }
 @media(min-width:520px){ .tfx,.tfx-sh{box-shadow:0 0 0 1px #1b232e} }
+
+/* ---- الوضع الفاتح: سعر السهم يبقى أسود واضح حتى لو السوق مسكّر (stale) —— كان يطلع رمادي ---- */
+html[data-theme=light] .tfx-px b,html[data-theme=light] .tfx-sh-p b{color:#0d1421}
+html[data-theme=light] .tfx-px b.st,html[data-theme=light] .tfx-sh-p b.st{opacity:1;color:#0d1421}
+html[data-theme=light] .tfx-px b.up{color:#0a9c64}
+html[data-theme=light] .tfx-px b.dn{color:#d8324a}
