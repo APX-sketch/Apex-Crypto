@@ -2255,7 +2255,13 @@ app.use((req, res, next) => {
   const otpIssuers = ['/api/auth/login', '/api/auth/login/resend-otp', '/api/auth/forgot-password',
     '/api/auth/change-email', '/api/wallet/withdraw/request-otp'];
   const localLoginOtp = ['/api/auth/login', '/api/auth/login/resend-otp'].includes(p) && isLocalOtpDevelopment(req);
-  if (req.method === 'POST' && otpIssuers.includes(p) && !isMailerConfigured() && !localLoginOtp)
+  /* حاجز عام: أي مسار يُصدر رمز بريد يُرفض إذا لم تكن خدمة البريد مهيّأة.
+     استثناء مقصود: تسجيل الدخول نفسه — حتى يستطيع المالك/المستخدم الدخول بكلمة المرور
+     عندما لا يوجد بريد، ثم يعود OTP تلقائياً بعد ضبط البريد.
+     لإرجاع المنع الصارم: LOGIN_OTP_NO_MAIL=block */
+  const _noMailLoginAllowed = String(process.env.LOGIN_OTP_NO_MAIL || 'skip').toLowerCase() !== 'block'
+    && ['/api/auth/login', '/api/auth/login/verify-otp'].includes(p);
+  if (req.method === 'POST' && otpIssuers.includes(p) && !isMailerConfigured() && !localLoginOtp && !_noMailLoginAllowed)
     return res.status(503).json({ error: 'mail_unavailable' });
   if (p.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(req.method) &&
       p !== '/api/auth/oauth/apple/callback') {
