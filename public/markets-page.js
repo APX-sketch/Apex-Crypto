@@ -585,9 +585,11 @@ function paintPrice(sym,price,pct){
   var pxEl=row.querySelector('.mpx'),valueEl=pxEl?.querySelector('.price-value')||pxEl,prev=pxPrev[sym];
   if(pxEl){
     var item=ROWS.find(function(x){return x.sym===sym;})||{};var txt=priceText(item,price);if(valueEl.textContent!==txt)valueEl.textContent=txt;
-    /* اللون يتبع الحركة نفسها: صعد أخضر، نزل أحمر، ثبت أبيض (نفس منطق updateRows) */
+    /* وميض ١٠ ثوانٍ عند الحركة فقط: صعد أخضر، نزل أحمر، ثم يرجع للون النص الطبيعي.
+       نعيد تشغيل الومضة حتى لو تكرّر الاتجاه (سعر أعلى من آخر سعر) لنُظهر كل حركة. */
+    var moved=prev!=null&&price!==prev;
     var want=(prev==null||price===prev)?'eq':(price>prev?'up':'dn');
-    if(!pxEl.classList.contains(want)){pxEl.classList.remove('up','dn','eq');void pxEl.offsetWidth;pxEl.classList.add(want);}
+    if(!pxEl.classList.contains(want)||(moved&&want!=='eq')){pxEl.classList.remove('up','dn','eq');void pxEl.offsetWidth;pxEl.classList.add(want);}
   }
   pxPrev[sym]=price;
   if(pct!=null&&isFinite(pct)){

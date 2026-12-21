@@ -1,0 +1,240 @@
+/* =====================================================================
+   Apex — صفحة الأسواق: وضوح الخطوط + تباين الوضع الفاتح + وميض السعر ١٠ ثوانٍ
+   يُحمَّل آخر ملف في الصفحة حتى يتقدّم على بقية الأنماط القديمة.
+   ===================================================================== */
+
+/* ========== ١) وضوح الخط في كل الأقسام ========== */
+body{font-family:'Segoe UI',Tahoma,'Noto Sans Arabic','Noto Kufi Arabic',system-ui,-apple-system,sans-serif;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
+.hdr .ttl{font-size:20px;font-weight:800;letter-spacing:0}
+.hsearch input{font-size:14px;font-weight:500}
+.hsearch input::placeholder{font-size:13.5px}
+#cats{gap:16px}
+#subs{gap:5px}
+.cat{font-size:13.5px;font-weight:800}
+.sub{font-size:12px;font-weight:700;padding:7px 10px}
+.sortbar{font-size:11.5px}
+.sortbar .sortopt{font-size:11.5px;font-weight:700}
+.mrow{padding-block:14px}
+.mrow>.nm>b,.mrow .nm .pair-base{font-size:14.5px;font-weight:800;line-height:1.35}
+.mrow .nm .pair-quote{font-size:12px;font-weight:600}
+.mrow .nm .leverage-badge{font-size:10px}
+.mrow .nm .coin-name{font-size:11px;font-weight:600}
+.mrow .nm .coin-volume{font-size:10.5px;font-weight:500}
+.mrow>.nm>.coin-meta{flex-wrap:wrap;row-gap:2px;white-space:normal}
+.mrow>.mpx{font-size:14px;font-weight:800}
+.mrow>.mpx .price-value{white-space:nowrap}
+.mrow>.mpx .price-unit{font-size:10.5px;font-weight:500;margin-top:3px}
+.mrow>.mpc{font-size:12px;font-weight:800;padding:7px 4px;border-radius:7px}
+.bnav a{font-size:11px;font-weight:600}
+.bnav a svg{width:22px;height:22px}
+.empty b{font-size:16px}
+.empty p{font-size:13px}
+.tf-grp{font-size:12px;letter-spacing:0}
+.pm-q{font-size:15px}
+.pm-meta{font-size:12px}
+.pm-btns button{font-size:14px}
+.opt-head{font-size:11px}
+.opt-cell{font-size:13.5px}
+.opt-cell small{font-size:10px}
+.opt-strike{font-size:13.5px}
+.opt-exp button{font-size:12.5px}
+.opt-seg button{font-size:13px}
+.mdl-h{font-size:18px}
+.mdl-sub{font-size:12.5px}
+.mdl-row{font-size:12.5px}
+
+/* قسم الأسهم / التمويل التقليدي */
+.tfx-title b{font-size:18px}
+.tfx-title span{font-size:11px}
+.tfx-nav button{font-size:12.5px;font-weight:800;letter-spacing:0;padding:11px 5px 12px}
+.tfx-srch{height:42px}
+.tfx-srch input{font-size:14.5px}
+.tfx-l1>b{font-size:15px}
+.tfx-l1>b em{font-size:10px;padding:2px 5px}
+.tfx-nm{font-size:11.5px;line-height:1.45}
+.tfx-px b{font-size:15px}
+.tfx-px span{font-size:11.5px;min-width:58px;padding:3px 7px}
+.tfx-more{font-size:12px}
+.tfx-st b{font-size:15px}
+.tfx-st p{font-size:13px}
+.tfx-st button{font-size:13px}
+.tfx-sh-t b{font-size:18px}
+.tfx-sh-t b em{font-size:10px}
+.tfx-sh-t span{font-size:12px}
+.tfx-sh-p b{font-size:24px}
+.tfx-sh-p span{font-size:12.5px}
+.tfx-tools button{font-size:11.5px}
+.tfx-stats dt{font-size:10.5px}
+.tfx-stats dd{font-size:13px}
+.tfx-hint,.tfx-note{font-size:10.5px}
+.tfx-wl-p{font-size:13px}
+.tfx-wl-u li{font-size:12.5px}
+.tfx-wl-f{font-size:11px}
+
+@media(max-width:360px){
+  .mrow>.nm>b,.mrow .nm .pair-base{font-size:13px}
+  .mrow>.mpx{font-size:13px}
+  .mrow>.mpc{font-size:11.5px}
+  .mrow .nm .coin-name{font-size:10.5px}
+  .mrow .nm .coin-volume{font-size:10px}
+  .cat{font-size:13px}
+  .tfx-px b,.tfx-l1>b{font-size:14px}
+  .tfx-nm{font-size:11px}
+}
+
+/* ========== ٢) وميض السعر: ١٠ ثوانٍ ثم يرجع لطبيعته (كل الأقسام) ==========
+   السعر بلون النص العادي دائمًا. عند الحركة فقط يضيء أخضر (صعود) أو أحمر (هبوط)
+   ١٠ ثوانٍ ثم يعود للون النص الطبيعي — لا تلوين دائم حسب اتجاه اليوم. */
+:root{--flash-up:#0ecb81;--flash-dn:#f6465d;--flash-flat:#eaecef}
+html[data-theme="light"]{--flash-up:#0a8a52;--flash-dn:#c62840;--flash-flat:#0b1220}
+html[data-cpref="reverse"]{--flash-up:#f6465d;--flash-dn:#0ecb81}
+html[data-theme="light"][data-cpref="reverse"]{--flash-up:#c62840;--flash-dn:#0a8a52}
+
+/* قائمة العملات (العملات الرقمية / المفضلة / أي قسم فيه صفوف أسعار) */
+.mrow .mpx.px{color:var(--flash-flat);text-shadow:none;transition:color .35s ease}
+.mrow .mpx.px.up,.mrow .mpx.px.dn{color:var(--flash-flat)}
+.mrow .mpx.px.up{animation:apexPxUp 10s cubic-bezier(.2,.7,.3,1) both}
+.mrow .mpx.px.dn{animation:apexPxDn 10s cubic-bezier(.2,.7,.3,1) both}
+.mrow .mpx.px.eq{animation:none}
+@keyframes apexPxUp{0%{color:var(--flash-up)}90%{color:var(--flash-up)}100%{color:var(--flash-flat)}}
+@keyframes apexPxDn{0%{color:var(--flash-dn)}90%{color:var(--flash-dn)}100%{color:var(--flash-flat)}}
+
+/* قسم الأسهم: القائمة + ترويسة الشارت — لا لون دائم حسب اتجاه اليوم */
+html body .tfx .tfx-row .tfx-px b[data-f="p"],
+html body .tfx-sh .tfx-sh-p b[data-px]{color:var(--flash-flat)}
+html body .tfx .tfx-row .tfx-px b[data-f="p"].up,
+html body .tfx .tfx-row .tfx-px b[data-f="p"].dn,
+html body .tfx-sh .tfx-sh-p b[data-px].up,
+html body .tfx-sh .tfx-sh-p b[data-px].dn{color:var(--flash-flat)}
+/* ألوان الوميض في الوضع الفاتح (كانت ألوان الوضع الداكن تُقرأ باهتة على الأبيض) */
+html[data-theme="light"] body .tfx,
+html[data-theme="light"] body .tfx-sh{--px-flat:#0b1220;--px-up:#0a8a52;--px-dn:#c62840;
+  --px-up-tint:rgba(10,138,82,.16);--px-dn-tint:rgba(198,40,64,.16);--px-flat-tint:rgba(11,18,32,.10)}
+
+/* ========== ٣) الوضع الفاتح: تباين النصوص بالكامل ========== */
+html[data-theme="light"]{
+  --txt:#0b1220;--muted:#3d4a5c;--mut:#3d4a5c;
+  --border:#d6dde8;--line:#d6dde8;--panel:#ffffff;--panel2:#edf0f5;--card:#ffffff;--card2:#edf0f5;--bg:#f4f6f9;
+}
+html[data-theme="light"] .hdr{background:#fff;border-bottom-color:#d6dde8}
+html[data-theme="light"] .hdr .ttl{color:#0b1220}
+html[data-theme="light"] .hsearch{background:#edf0f5;border-color:#d6dde8}
+html[data-theme="light"] .hsearch input{color:#0b1220}
+html[data-theme="light"] .hsearch input::placeholder{color:#5b6676;opacity:1}
+html[data-theme="light"] .icobtn{color:#0b1220;background:#edf0f5;border-color:#d6dde8}
+
+/* التبويبات */
+html[data-theme="light"] .cat{color:#3d4a5c}
+html[data-theme="light"] .cat.active{color:#7a5a00}
+html[data-theme="light"] .sub{color:#3d4a5c;background:#fff;border-color:#d6dde8}
+html[data-theme="light"] .sub.active{color:#5c4200;background:#f6ebc9;border-color:#d9b75a}
+
+/* شريط الترتيب */
+html[data-theme="light"] .sortbar{color:#3d4a5c;background:#edf0f5;border-bottom-color:#d6dde8}
+html[data-theme="light"] .sortopt{color:#3d4a5c}
+html[data-theme="light"] .sortopt .ar{color:#4a5666}
+html[data-theme="light"] .sortopt.on,html[data-theme="light"] .sortopt.on .ar{color:#7a5a00}
+
+/* صفوف العملات */
+html[data-theme="light"] .mrow .nm .pair-base,
+html[data-theme="light"] .mrow>.nm>b{color:#0b1220}
+html[data-theme="light"] .mrow .nm .pair-quote,
+html[data-theme="light"] .mrow .nm .coin-name,
+html[data-theme="light"] .mrow .nm .coin-volume,
+html[data-theme="light"] .mrow>.nm>span{color:#3d4a5c}
+html[data-theme="light"] .mrow>.mpx{color:#0b1220}
+html[data-theme="light"] .mrow>.mpx .price-unit{color:#3d4a5c}
+html[data-theme="light"] .leverage-badge{background:#f5e7bf;border-color:#d6b25c;color:#664b00}
+
+/* التنقل السفلي والحالات الفارغة */
+html[data-theme="light"] .bnav{background:#fff;border-top-color:#d6dde8}
+html[data-theme="light"] .bnav a{color:#3d4a5c}
+html[data-theme="light"] .bnav a.active{color:#7a5a00}
+html[data-theme="light"] .empty{color:#3d4a5c}
+html[data-theme="light"] .empty b{color:#0b1220}
+html[data-theme="light"] .tf-grp{color:#3d4a5c}
+
+/* أسواق التوقع */
+html[data-theme="light"] .pm-card{background:#fff;border-color:#d6dde8}
+html[data-theme="light"] .pm-q{color:#0b1220}
+html[data-theme="light"] .pm-meta{color:#3d4a5c}
+html[data-theme="light"] .pm-yes{color:#0a7a48;background:rgba(10,138,82,.10);border-color:rgba(10,138,82,.45)!important}
+html[data-theme="light"] .pm-no{color:#b0203a;background:rgba(198,40,64,.09);border-color:rgba(198,40,64,.45)!important}
+
+/* عقود الخيارات */
+html[data-theme="light"] .opt-seg{background:#edf0f5}
+html[data-theme="light"] .opt-seg button{color:#3d4a5c}
+html[data-theme="light"] .opt-seg button.on{color:#231a02}
+html[data-theme="light"] .opt-exp button{color:#3d4a5c;background:#fff;border-color:#d6dde8}
+html[data-theme="light"] .opt-exp button.on{color:#7a5a00;border-color:#b8860b;background:#f8efd4}
+html[data-theme="light"] .opt-head{color:#3d4a5c}
+html[data-theme="light"] .opt-head .c{color:#0a7a48}
+html[data-theme="light"] .opt-head .p{color:#b0203a}
+html[data-theme="light"] .opt-cell.call{color:#0a7a48;background:linear-gradient(90deg,rgba(10,138,82,.08),transparent)}
+html[data-theme="light"] .opt-cell.put{color:#b0203a;background:linear-gradient(270deg,rgba(198,40,64,.07),transparent)}
+html[data-theme="light"] .opt-cell small{color:#3d4a5c}
+html[data-theme="light"] .opt-strike{background:#edf0f5;color:#0b1220}
+html[data-theme="light"] .opt-strike.atm{color:#7a5a00}
+
+/* النوافذ المنبثقة */
+html[data-theme="light"] .mdl-sheet{background:#fff}
+html[data-theme="light"] .mdl-h{color:#0b1220}
+html[data-theme="light"] .mdl-sub,html[data-theme="light"] .mdl-row,html[data-theme="light"] .mdl-x{color:#3d4a5c}
+html[data-theme="light"] .mdl-row b{color:#0b1220}
+html[data-theme="light"] .mdl-amt{background:#edf0f5;border-color:#d6dde8}
+html[data-theme="light"] .mdl-amt input{color:#0b1220}
+html[data-theme="light"] .mdl-amt .cur{color:#3d4a5c}
+html[data-theme="light"] .mdl-quick button{color:#0b1220;background:#edf0f5;border-color:#d6dde8}
+
+/* قسم الأسهم / التمويل التقليدي */
+html[data-theme="light"] body .tfx,
+html[data-theme="light"] body .tfx-sh{--tfx-txt:#0b1220;--tfx-muted:#3d4a5c;--tfx-panel:#ffffff;
+  --tfx-panel2:#edf0f5;--tfx-line:#d6dde8;--tfx-bg:#f4f6f9}
+html[data-theme="light"] body .tfx-h{background:#fff;border-bottom-color:#d6dde8}
+html[data-theme="light"] body .tfx-back,html[data-theme="light"] body .tfx-act{color:#0b1220;background:#edf0f5;border-color:#d6dde8}
+html[data-theme="light"] body .tfx-nav{border-bottom-color:#d6dde8}
+html[data-theme="light"] body .tfx-nav button{color:#3d4a5c}
+html[data-theme="light"] body .tfx-nav button.on{color:#0b1220}
+html[data-theme="light"] body .tfx-srch input::placeholder{color:#5b6676;opacity:1}
+html[data-theme="light"] body .tfx-l1>b em,
+html[data-theme="light"] body .tfx-sh-t b em{background:#e6ecf4;color:#3d4a5c}
+html[data-theme="light"] body .tfx-nm{color:#3d4a5c}
+html[data-theme="light"] body .tfx-px span.up{color:#0b7a4a;background:rgba(10,138,82,.12)}
+html[data-theme="light"] body .tfx-px span.dn{color:#b0203a;background:rgba(198,40,64,.10)}
+html[data-theme="light"] body .tfx-px span.eq{color:#3d4a5c;background:#e9eef4}
+html[data-theme="light"] body .tfx-sh-p span.up{color:#0b7a4a;background:rgba(10,138,82,.12)}
+html[data-theme="light"] body .tfx-sh-p span.dn{color:#b0203a;background:rgba(198,40,64,.10)}
+html[data-theme="light"] body .tfx-more{color:#3d4a5c}
+html[data-theme="light"] body .tfx-st{color:#3d4a5c}
+html[data-theme="light"] body .tfx-st b{color:#0b1220}
+html[data-theme="light"] body .tfx-st button{color:#0b1220;background:#edf0f5;border-color:#d6dde8}
+html[data-theme="light"] body .tfx-hint,
+html[data-theme="light"] body .tfx-note{color:#3d4a5c}
+html[data-theme="light"] body .tfx-stats div{background:#fff}
+html[data-theme="light"] body .tfx-stats dt{color:#3d4a5c}
+html[data-theme="light"] body .tfx-tools button{color:#3d4a5c;background:#edf0f5;border-color:#d6dde8}
+html[data-theme="light"] body .tfx-tools button[data-i].on{color:#231a02;background:linear-gradient(135deg,#f8d979,#e0a615);border-color:transparent}
+html[data-theme="light"] body .tfx-tools button[data-ind].on{color:#1d4ed8;background:rgba(37,99,235,.10);border-color:rgba(37,99,235,.40)}
+html[data-theme="light"] body .tfx-sh .pane{background:#fff}
+html[data-theme="light"] body .tfx-cv .ld{background:rgba(255,255,255,.78);color:#3d4a5c}
+html[data-theme="light"] body .tfx-help{color:#3d4a5c;border-color:#d6dde8}
+
+/* رسالة الترحيب بقسم الأسهم */
+html[data-theme="light"] body .tfx-wl{background:rgba(11,18,32,.35)}
+html[data-theme="light"] body .tfx-wl-c{background:#fff;border-color:#d6dde8;box-shadow:0 24px 60px rgba(11,18,32,.18)}
+html[data-theme="light"] body .tfx-wl-t{color:#0b1220}
+html[data-theme="light"] body .tfx-wl-t em{color:#7a5a00}
+html[data-theme="light"] body .tfx-wl-p{color:#3d4a5c}
+html[data-theme="light"] body .tfx-wl-u li{color:#1f2937}
+html[data-theme="light"] body .tfx-wl-u i{color:#0a7a48;background:rgba(10,138,82,.12)}
+html[data-theme="light"] body .tfx-wl-b{color:#7a5a00;background:#f8efd4;border-color:#e0c27a}
+html[data-theme="light"] body .tfx-wl-b2{color:#1f2937;border-color:#d6dde8}
+html[data-theme="light"] body .tfx-wl-b2:hover{background:#f1f4f9;border-color:#c3ccd9}
+html[data-theme="light"] body .tfx-wl-x{background:#edf0f5;color:#3d4a5c}
+html[data-theme="light"] body .tfx-wl-x:hover{background:#e2e7ef;color:#0b1220}
+html[data-theme="light"] body .tfx-wl-f{color:#3d4a5c}
+html[data-theme="light"] body .tfx-wl-ic{background:rgba(224,166,21,.12);border-color:rgba(180,130,10,.35)}
+
+/* طبقة «توقّع» (تُفتح من تبويب توقّع داخل نفس الصفحة) */
+html[data-theme="light"] #pdRoot{--pd-mut:#3d4a5c;--pd-txt:#0b1220;--pd-line:rgba(13,20,33,.14)}

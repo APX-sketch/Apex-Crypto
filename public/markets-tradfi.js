@@ -12,7 +12,7 @@
 (function () {
   'use strict';
 
-  var VERSION = 'tfx-10';
+  var VERSION = 'tfx-11';
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
   var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, QUOTE_MAX = 50;
@@ -270,6 +270,10 @@
        مع توهّج خلفية وسهم ▲/▼، ثم يعود أبيض. الألوان من هوية المنصّة. */
     '.tfx{--px-up:#0ecb81;--px-dn:#f6465d;--px-flat:#eaecef;--px-up-tint:rgba(14,203,129,.32);' +
       '--px-dn-tint:rgba(246,70,93,.32);--px-flat-tint:rgba(240,185,11,.18);--px-flash:10s}' +
+    /* الوضع الفاتح: السعر الداكن + وميض أخضر/أحمر أغمق حتى يُقرأ بوضوح على الأبيض */
+    'html[data-theme=light] .tfx,html[data-theme=light] .tfx-sh{--px-flat:#0b1220;--px-up:#0a8a52;' +
+      '--px-dn:#c62840;--px-up-tint:rgba(10,138,82,.16);--px-dn-tint:rgba(198,40,64,.16);' +
+      '--px-flat-tint:rgba(11,18,32,.10)}' +
     '.tfx-row .tfx-px b[data-f="p"],.tfx-sh-p b[data-px]{color:var(--px-flat);border-radius:6px;padding:0 4px;' +
       'transition:background-color .25s ease,color .25s ease}' +
     '@keyframes tfxGlowUp{0%{color:var(--px-up);background-color:var(--px-up-tint)}' +
@@ -283,10 +287,7 @@
     '.tfx-row .tfx-px b[data-f="p"].fd::after,.tfx-sh-p b[data-px].fd::after{content:"▼";font-size:.62em;' +
       'margin-inline-start:3px;vertical-align:1px;font-weight:900}' +
     '.tfx-row .tfx-px b[data-f="p"].fe,.tfx-sh-p b[data-px].fe{animation:tfxBgE 1.2s ease-out both}' +
-    '@keyframes tfxBgE{0%{background-color:var(--px-flat-tint)}100%{background-color:transparent}}' +
-    /* اختياري: persist=true يرجّع تلوين السعر حسب اتجاه اليوم */
-    '.tfx.persist .tfx-row .tfx-px b[data-f="p"].up,.tfx.persist .tfx-sh-p b[data-px].up{color:var(--px-up)}' +
-    '.tfx.persist .tfx-row .tfx-px b[data-f="p"].dn,.tfx.persist .tfx-sh-p b[data-px].dn{color:var(--px-dn)}';
+    '@keyframes tfxBgE{0%{background-color:var(--px-flat-tint)}100%{background-color:transparent}}';
 
   /* ألوان الوميض قابلة للتخصيص من خارج الملف: window.APEX_TFX_COLORS = {up:'#0ecb81',down:'#f6465d',flat:'#eaecef'} */
   function applyColors() {
@@ -299,8 +300,8 @@
       if (c.upTint) root.style.setProperty('--px-up-tint', String(c.upTint));
       if (c.downTint) root.style.setProperty('--px-dn-tint', String(c.downTint));
       if (c.flatTint) root.style.setProperty('--px-flat-tint', String(c.flatTint));
-      /* persist=true (اختياري) = تلوين دائم حسب اتجاه اليوم، الافتراضي: ومضة ٥ ثوانٍ ثم أبيض */
-      try { root.classList.toggle('persist', c.persist === true); } catch (e) { }
+      /* دائمًا: ومضة ١٠ ثوانٍ عند الحركة ثم يرجع السعر للونه الطبيعي (لا تلوين دائم). */
+      try { root.classList.remove('persist'); } catch (e) { }
       if (c.flashDur) root.style.setProperty('--px-flash', String(c.flashDur));
     } catch (e) { }
   }
@@ -660,7 +661,7 @@
       '</span>' +
       '<span class="tfx-main">' +
         '<span class="tfx-l1"><b>' + esc(it.code) + '<em>' + (it.market === 'hk' ? 'HK' : 'US') + '</em></b>' +
-          '<span class="tfx-px"><b data-f="p" class="' + (q ? cls : 'eq') + '">' + (q ? px(q.price) : '—') + '</b>' +
+          '<span class="tfx-px"><b data-f="p" class="eq">' + (q ? px(q.price) : '—') + '</b>' +
             '<span data-f="c" class="' + cls + '">' + (q ? pct(q.changePct) : '—') + '</span></span></span>' +
         '<span class="tfx-nm">' + esc(it.name) + '</span>' +
       '</span>' +
@@ -806,10 +807,9 @@
         var txt = px(q.price);
         var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
         if (pEl.textContent !== txt) pEl.textContent = txt;
-        var base = dirOf(q.changePct);
-        pEl.classList.toggle('up', base === 'up');
-        pEl.classList.toggle('dn', base === 'dn');
-        pEl.classList.toggle('eq', base === 'eq');
+        /* لا نلوّن السعر حسب اتجاه اليوم؛ اللون يتغيّر فقط لحظة الحركة (fu/fd) ثم يرجع طبيعي. */
+        pEl.classList.remove('up', 'dn');
+        pEl.classList.add('eq');
         pEl.classList.toggle('st', !!q.stale);
         if (move) flashPrice(pEl, move);
         state.dir[sym] = move;
@@ -893,7 +893,8 @@
     var move = prev == null ? 0 : (q.price > prev ? 1 : q.price < prev ? -1 : 0);
     shPx.textContent = px(q.price);
     var base2 = dirOf(q.changePct);
-    ['up', 'dn', 'eq'].forEach(function (c) { shPx.classList.toggle(c, base2 === c); });
+    shPx.classList.remove('up', 'dn');
+    shPx.classList.add('eq');
     if (prev != null && (move || state.shDir)) flashPrice(shPx, move);
     state.shDir = move; state.shPrev = q.price;
     shChg.textContent = pct(q.changePct);
