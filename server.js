@@ -280,6 +280,13 @@ initMailer({
   logPath: join(__dirname, 'data', 'mail-log.jsonl'),
 });
 
+// تنبيه تشغيلي: إذا لم يكن البريد مهيّأ فلن يُرسَل رمز الدخول، وسيُسمح بالدخول بكلمة المرور.
+try {
+  if (String(process.env.LOGIN_OTP_NO_MAIL || 'skip').toLowerCase() !== 'block' && !mailReallyConfigured()) {
+    console.warn('[boot] البريد غير مهيّأ (لا SMTP ولا API) → تسجيل الدخول يعمل بكلمة المرور فقط بدون OTP. لتفعيل OTP اضبط بيانات البريد ثم أعد التشغيل.');
+  }
+} catch (e) {}
+
 // ---- APX platform coin central store (price / history / big-order alerts) ----
 // كاش شموع BTC لكل فاصل زمني (يستخدم لبذر شكل شارت APX مثل BTC تماماً)
 let _apxBtcKl = {};
@@ -3093,6 +3100,22 @@ app.post('/api/auth/login', strictLimiter, authSecurity.middleware('login'), asy
         setSessionCookie(res, token); return res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), trusted: true });
       }
 
+      /* لا يمكن إرسال رمز إذا لم يكن البريد مهيّأ على الخادم (503 mail_unavailable).
+         في هذه الحالة نسمح بالدخول بكلمة المرور فقط حتى تُفعّل خدمة البريد،
+         ثم يعود OTP تلقائياً. لإرجاع المنع الصارم: LOGIN_OTP_NO_MAIL=block */
+      let mailReady = false;
+      try { mailReady = mailReallyConfigured(); } catch (e) { mailReady = false; }
+      const allowNoMail = String(process.env.LOGIN_OTP_NO_MAIL || 'skip').toLowerCase() !== 'block';
+      if (!mailReady && allowNoMail) {
+        try { await pool.query('UPDATE users SET last_seen = ? WHERE id = ?', [Date.now(), user.id]); } catch (e) {}
+        const token = signUserToken(user.id);
+        setSessionCookie(res, token);
+        try {
+          console.warn('[login] تم الدخول بكلمة المرور فقط (البريد غير مهيّأ — OTP متوقف مؤقتاً) userId=' + user.id);
+        } catch (e) {}
+        return res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), otpRequired: false, otpSkipped: 'mail_unconfigured' });
+      }
+
       const emailNorm = String(user.email || '').trim().toLowerCase();
       // مقفول بعد 3 رموز فاشلة؟ → 24 ساعة انتظار
       const _lk = await loginGuard.lockedFor(emailNorm);
@@ -3102,7 +3125,23 @@ app.post('/api/auth/login', strictLimiter, authSecurity.middleware('login'), asy
       const { code, expiresInSec } = issued;
       const devMode = isLocalOtpDevelopment(req);
       res.setHeader('Cache-Control', 'no-store');
-      if (!devMode) { try { const sent = await sendOtp({ to: user.email, code, purpose: 'login' }); if (sent === false) throw new Error('mail_unavailable'); } catch (e) { await loginOtps.clear(emailNorm); return res.status(503).json({ error: 'mail_unavailable' }); } }
+      if (!devMode) {
+        let sent = false;
+        try { sent = await sendOtp({ to: user.email, code, purpose: 'login' }); } catch (e) { sent = false; }
+        if (sent === false) {
+          await loginOtps.clear(emailNorm);
+          /* فشل إرسال البريد: لا نحبس صاحب المنصّة خارج حسابه.
+             نسمح بالدخول بكلمة المرور (يمكن منعه بـ LOGIN_OTP_NO_MAIL=block). */
+          if (allowNoMail) {
+            try { await pool.query('UPDATE users SET last_seen = ? WHERE id = ?', [Date.now(), user.id]); } catch (e) {}
+            const token = signUserToken(user.id);
+            setSessionCookie(res, token);
+            try { console.warn('[login] تعذّر إرسال رمز البريد → دخول بكلمة المرور فقط userId=' + user.id); } catch (e) {}
+            return res.json({ ok: true, token, status: user.status || 'pending', user: dbPublicUser(user), otpRequired: false, otpSkipped: 'mail_send_failed' });
+          }
+          return res.status(503).json({ error: 'mail_unavailable' });
+        }
+      }
       return res.json({ ok: true, otpRequired: true, email: user.email || '',
         expiresInSec, devCode: devMode ? code : undefined });
     }

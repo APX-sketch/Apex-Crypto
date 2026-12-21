@@ -469,7 +469,7 @@ $('email').addEventListener('input',function(){setFieldErr('fldEmail','emailErr'
 (function(){syncClear();})();
 $('email').setAttribute('placeholder','name@email.com');
 
-/* ===== الدخول السريع بالبصمة/الوجه (WebAuthn) =====
+/* ===== الدخول السريع ببصمة الإصبع (WebAuthn / Passkey) =====
    إن وجد رمز بيومتري محفوظ على هذا الجهاز نعرض زر الدخول السريع.
    مفتاح المرور يتحقق على السيرفر بتحدٍّ أحادي الاستخدام. */
 function _bufFromB64u(str){str=String(str||'').replace(/-/g,'+').replace(/_/g,'/');while(str.length%4)str+='=';var bin=atob(str),b=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b.buffer;}
@@ -481,7 +481,10 @@ function _randBuf(n){var b=new Uint8Array(n);(window.crypto||{}).getRandomValues
     }
   }catch(e){}
 })();
-function doBioLogin(){return window.ApexPasskeyLogin?.();}
+function doBioLogin(){
+  if(window.ApexPasskeyLogin&&typeof window.ApexPasskeyLogin==='function')return window.ApexPasskeyLogin();
+  showMsg('بصمة الإصبع غير متاحة على هذا المتصفح — استخدم البريد وكلمة المرور، وسجّل بصمتك من إعدادات الأمان بعد الدخول.','warn');
+}
 
 /* رسالة فشل الدخول عبر Google/Apple */
 (function(){

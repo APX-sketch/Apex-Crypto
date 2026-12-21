@@ -25,10 +25,15 @@ export function installPasskeyRoutes(app, deps) {
   }
   // Trust explicit configuration, never an arbitrary Host header as an RP/origin.
   function config(req){
-    const configured=String(process.env.WEBAUTHN_ORIGIN||'').split(',').map(x=>x.trim()).filter(Boolean);
-    const origin=String(req.headers.origin||'');
-    const fallback=String(process.env.PUBLIC_BASE_URL||'https://apex-crypto-1.onrender.com').trim();
-    const allowed=configured.length?configured:[fallback,'http://localhost:3000','http://127.0.0.1:3000'];
+    const norm=u=>String(u||'').trim().replace(/\/+$/,'');
+    const configured=String(process.env.WEBAUTHN_ORIGIN||'').split(',').map(norm).filter(Boolean);
+    const origin=norm(req.headers.origin);
+    /* نطاقات مسموحة: WEBAUTHN_ORIGIN إن ضُبط، وإلا نطاق النشر الحقيقي
+       (PUBLIC_BASE_URL أو RENDER_EXTERNAL_URL الذي يضبطه Render تلقائياً)
+       + التطوير المحلي. هذا يمنع فشل البصمة بسبب نطاق مختلف عن الموقع المنشور. */
+    const fallbacks=[process.env.PUBLIC_BASE_URL,process.env.RENDER_EXTERNAL_URL].map(norm).filter(Boolean);
+    if(!fallbacks.length)fallbacks.push('https://apex-crypto-1.onrender.com');
+    const allowed=configured.length?configured:fallbacks.concat(['http://localhost:3000','http://127.0.0.1:3000']);
     if(!allowed.includes(origin))throw failure('passkey_origin_invalid');
     const url=new URL(origin);
     if(url.protocol!=='https:'&&!['localhost','127.0.0.1'].includes(url.hostname))throw failure('passkey_https_required');
