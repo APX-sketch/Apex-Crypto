@@ -8,7 +8,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = 'prd-8';
+  var VERSION = 'prd-9';
   var API = '/api/predict';
   var MAX_DAYS = 7;
 
@@ -253,6 +253,13 @@
     return '<b' + latin + '>' + esc(n) + '</b>';
   }
 
+  /* نتيجة المباراة: رقم كل فريق جنب فريقه (صاحب الأرض يمين) — span منفصل لكل رقم
+     حتى ما يعكس الـ bidi ترتيب الأرقام متل ما كان يصير بالنص الواحد "2 - 0". */
+  function scoreHtml(a, b) {
+    if (a == null || b == null || a === '' || b === '') return '';
+    return '<b class="sc"><i dir="ltr">' + esc(String(a)) + '</i><u>:</u><i dir="ltr">' + esc(String(b)) + '</i></b>';
+  }
+
   function rowHtml(m) {
     var sc = m.score;
     var live = m.status === 'live';
@@ -261,7 +268,7 @@
     var max = Math.max(ph[0], ph[1], ph[2]);
     var cls = function (p) { return p === max ? 'hi' : (p === Math.min(ph[0], ph[1], ph[2]) ? 'lo' : 'md'); };
     var dlabel = state.day === todayKey() ? 'اليوم' : state.day === todayKey(new Date(Date.now() + 864e5)) ? 'غداً' : state.day.slice(5).split('-').reverse().join('/');
-    var center = sc ? '<b>' + sc[0] + ' - ' + sc[1] + '</b>' : '<b>' + hhmm(m.kickoff) + '</b>';
+    var center = sc ? scoreHtml(sc[0], sc[1]) : '<b>' + hhmm(m.kickoff) + '</b>';
     var sub = live ? (minuteText(m) || 'مباشر') : ft ? 'انتهت' : dlabel;
 
     return '<article class="pd-c' + (live ? ' live' : '') + '" role="button" tabindex="0" data-a="match" data-id="' + esc(m.id) + '">' +
@@ -654,7 +661,7 @@
       '<div class="pd-board">' +
         '<div class="pd-vs">' +
           '<div class="t">' + logoHtml(m.home, 'lg') + '<b>' + esc(m.home.name) + '</b></div>' +
-          '<div class="mid"><b>' + (m.score ? m.score[0] + ' - ' + m.score[1] : 'VS') + '</b>' +
+          '<div class="mid">' + (m.score ? scoreHtml(m.score[0], m.score[1]) : '<b>VS</b>') +
             '<span class="' + (m.status === 'live' ? 'live' : '') + '">' + esc(status) + '</span></div>' +
           '<div class="t">' + logoHtml(m.away, 'lg') + '<b>' + esc(m.away.name) + '</b></div>' +
         '</div>' +

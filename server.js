@@ -16,6 +16,7 @@ import { createTradingAiRouter } from './lib/trading-ai-router.js';
 import { installTradFi } from './lib/tradfi-api.js';
 import { installStocksMarket } from './lib/stocks-market.js';
 import { installPredict } from './lib/predict-api.js';
+import { installCopyProfile } from './lib/copy-profile-api.js';
 import { installTradingCatalog } from './lib/trading-catalog-service.js';
 import otpDemoRouter from './otp-demo-router.js';
 import helmet from 'helmet';
@@ -2532,6 +2533,9 @@ installPredict({
   dataDir: process.env.PREDICT_DATA_DIR || join(DATA_DIR, 'predict'),
   log: console,
 });
+
+// ---- النسخ: بروفايل المتداول + لوحة المتداولين (قراءة فقط، أرقام من copy_perf) ----
+installCopyProfile({ app, requireUser, db: pool, log: console });
 
 // ---- محرّك APX المركزي: السيرفر وحده يحرّك السعر/الشموع → كل الحسابات تشوف نفس الحركة ----
 // ---- Deep public OHLCV history ----
@@ -6424,8 +6428,18 @@ app.post('/api/copy/apply', requireUser, async (req, res) => {
     const kind = (String(b.kind || 'futures') === 'spot') ? 'spot' : 'futures';
     const profitShare = Math.max(0, Math.min(50, (b.profit_share == null ? 10 : Number(b.profit_share)) || 0));
     const walletType = (String(b.wallet || 'public') === 'private') ? 'private' : 'public';
-    const roi30 = Math.max(-100, Math.min(100000, Number(b.roi30) || 0));
-    const win = Math.max(0, Math.min(100, Number(b.win_rate) || 0));
+    // نِسَب الصفحة بتنحسب من صفقاتك المسجّلة (copy_perf) + رأس المال — ولا بتنكتب من الفورم
+    let roi30 = 0, win = 0;
+    try {
+      const [[base0]] = await pool.query('SELECT COALESCE(vault_amt,0) AS v FROM copy_traders WHERE user_id = ?', [req.user.uid]);
+      const baseCap = Math.max(Number(base0 && base0.v) || 0, Number(vault) || 0);
+      const [[perf]] = await pool.query(
+        'SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN pnl > 0 THEN 1 ELSE 0 END),0) AS w, COALESCE(SUM(pnl),0) AS p ' +
+        'FROM copy_perf WHERE trader_id = ? AND closed_at >= ?', [req.user.uid, Date.now() - 30 * 864e5]);
+      const nPerf = Number(perf && perf.n) || 0;
+      if (baseCap > 0) roi30 = Math.max(-100, Math.min(100000, +(Number(perf.p) / baseCap * 100).toFixed(2)));
+      if (nPerf > 0) win = Math.max(0, Math.min(100, +(Number(perf.w) / nPerf * 100).toFixed(1)));
+    } catch (e) { }
     const vault = Math.max(0, Number(b.amount) || 0);
     // الربط التلقائي: خصم المبلغ المطلوب فعلياً من محفظة النسخ إلى محفظة المتداول المعزولة
     let deducted = 0;
