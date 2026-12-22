@@ -1,5 +1,5 @@
 /* ============================================================
-   Apex — تبويب «الأسهم» داخل صفحة المحفظة (قراءة فقط)
+   Apex — تبويب «الأسهم» داخل صفحة المحفظة
    · يعرض فقط: نقد الأسهم + الأسهم التي يملكها المستخدم.
    · المصدر الأول: GET /api/stocks/account (إن كان مركّباً بالسيرفر).
    · الاحتياط: /api/wallet/me + /api/stocks/quotes (مفاتيح CODE / CODEBUSDT).
@@ -191,7 +191,7 @@
 
     var big = $('stkBig'), day = $('stkDay'), dayVal = $('stkDayVal');
     var hid = hideBal();
-    if (big) big.textContent = (hid ? MASK : fmt(state.stockVal + state.cash)) + ' USDT';
+    if (big) big.innerHTML = esc(hid ? MASK : fmt(state.stockVal + state.cash)) + ' <small>USDT</small>';
     if (day && dayVal) {
       if (state.dayPnl === null) {
         day.classList.remove('up', 'dn');
@@ -199,19 +199,20 @@
       } else {
         var d = dirOf(state.dayPnl);
         day.classList.remove('up', 'dn'); if (d !== 'flat') day.classList.add(d);
-        dayVal.textContent = (state.dayPnl > 0 ? '▲ ' : state.dayPnl < 0 ? '▼ ' : '') + signed(state.dayPnl) + ' USDT' + (state.dayPct === null ? '' : ' (' + pctStr(state.dayPct) + ')');
+        dayVal.innerHTML = esc((state.dayPnl > 0 ? '▲ ' : state.dayPnl < 0 ? '▼ ' : '') + signed(state.dayPnl)) + ' <span class="stk-u">USDT</span>' + (state.dayPct === null ? '' : ' <span class="stk-pct-txt">(' + esc(pctStr(state.dayPct)) + ')</span>');
       }
     }
-    if ($('stkVal')) $('stkVal').textContent = hid ? MASK : fmt(state.stockVal);
-    if ($('stkCash')) $('stkCash').textContent = hid ? MASK : fmt(state.cash);
+    if ($('stkVal')) $('stkVal').innerHTML = esc(hid ? MASK : fmt(state.stockVal)) + '<i class="stk-cu">USDT</i>';
+    if ($('stkCash')) $('stkCash').innerHTML = esc(hid ? MASK : fmt(state.cash)) + '<i class="stk-cu">USDT</i>';
     if ($('stkCnt')) $('stkCnt').textContent = String(state.holdings.length);
     if ($('stkAsOf')) $('stkAsOf').textContent = state.asOf ? 'تحديث ' + stamp(state.asOf) : '—';
     list.setAttribute('aria-busy', 'false');
 
     if (!state.holdings.length) {
-      list.innerHTML = '<div class="stk-empty"><b>ما عندك أسهم بعد</b>' +
-        'لما تشتري أسهم من سوق الأسهم، تظهر هون مع قيمتها ونسبة آخر 24 ساعة.' +
-        '<br><a class="stk-btn" href="markets.html">تصفّح سوق الأسهم</a></div>';
+      list.innerHTML = '<div class="stk-empty"><span class="stk-eico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"></path></svg></span>' +
+        '<b>ما عندك أسهم بعد</b>' +
+        '<p>لما تشتري أسهم من سوق الأسهم، تظهر هون مع قيمتها ونسبة آخر 24 ساعة.</p>' +
+        '<a class="stk-btn" href="markets.html">تصفّح سوق الأسهم</a></div>';
     } else {
       list.innerHTML = state.holdings.slice().sort(function (a, b) { return (b.value || 0) - (a.value || 0); }).map(function (h) {
         var d = dirOf(h.changePct);
@@ -238,7 +239,7 @@
     var noteEl = $('stkNote');
     if (noteEl) {
       noteEl.className = 'stk-note' + (state.error ? ' warn' : '');
-      noteEl.textContent = notes.length ? notes.join(' ') : 'الأرقام من محفظة المنصة · الصفحة قراءة فقط ولا تنفّذ أوامر ولا تعدّل الأرصدة.';
+      noteEl.textContent = notes.length ? notes.join(' ') : 'الأرقام محدّثة من محفظة المنصة.';
     }
   }
 
