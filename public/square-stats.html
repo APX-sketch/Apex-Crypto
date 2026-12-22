@@ -7,7 +7,19 @@
 <title>Apex — إحصائيات Square</title>
 <style>
 :root{--bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;--txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;--green:#0ecb81;--red:#f6465d;--blue:#2f83fb}
-html[data-theme=light]{--bg:#f6f8fb;--panel:#ffffff;--panel2:#eef1f6;--border:#e2e7ef;--txt:#0d1421;--muted:#6b7686}
+html[data-theme=light]{--bg:#f6f8fb;--panel:#ffffff;--panel2:#eef1f6;--border:#e2e7ef;--txt:#0d1421;--muted:#5d6a7c;--gold1:#c79a26;--gold2:#946a00;--green:#0b8a54;--red:#c62840;--blue:#1f5fd0;color-scheme:light}
+html[data-theme=dark],:root{color-scheme:dark}
+html[data-theme=light] .kpi,html[data-theme=light] .card{box-shadow:0 2px 10px rgba(13,20,33,.05)}
+html[data-theme=light] .kpi .k{color:#4a5666}
+html[data-theme=light] .chart .cbar{fill:#b07d10}
+html[data-theme=light] .clbl{fill:#4a5666}
+html[data-theme=light] .toprow .tm,html[data-theme=light] .toprow .tc .ta{color:#4a5666}
+html[data-theme=light] .avg .a .l{color:#4a5666}
+html[data-theme=light] .tag b{color:#5d6a7c}
+html[data-theme=light] .empty,html[data-theme=light] .load{color:#4a5666}
+html[data-theme=light] .card h3 .hint{color:#5d6a7c}
+html[data-theme=light] .hdr .sub{color:#5d6a7c}
+html[data-theme=light] .hdr .back{background:#eef1f6;border-color:#e2e7ef;color:#0d1421}
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:40px;min-height:100vh}
 .hdr{display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 14px 10px;background:linear-gradient(135deg,#1b1f24,#0f1216);position:sticky;top:0;z-index:20;border-bottom:1px solid var(--border)}
@@ -51,6 +63,7 @@ html[data-theme=light] .hdr{background:linear-gradient(135deg,#fff,#eef1f6)}
 .load{color:var(--muted);text-align:center;padding:40px 10px;font-size:13px}
 </style>
 <script src="apex-offline.js?v=off-1"></script>
+<script src="i18n.js?v=theme-stats-1"></script>
 </head>
 <body>
 <div class="hdr">

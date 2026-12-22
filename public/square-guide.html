@@ -6,6 +6,16 @@
 <title>Apex — دليل Square السريع</title>
 <style>
 :root{--bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;--txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;--green:#0ecb81;--red:#f6465d;}
+html[data-theme=light]{--bg:#f6f8fb;--panel:#ffffff;--panel2:#eef1f6;--border:#e2e7ef;--txt:#0d1421;--muted:#5d6a7c;--gold1:#c79a26;--gold2:#946a00;--green:#0b8a54;--red:#c62840;color-scheme:light}
+html[data-theme=light] .hdr{background:linear-gradient(135deg,#fff,#eef1f6)}
+html[data-theme=light] .hdr a.back{background:#eef1f6;color:#0d1421}
+html[data-theme=light] .card{box-shadow:0 2px 10px rgba(13,20,33,.05)}
+html[data-theme=light] .ic{background:linear-gradient(135deg,rgba(199,154,38,.16),rgba(199,154,38,.05));border-color:rgba(148,106,0,.28)}
+html[data-theme=light] .card li b{color:#8a6200}
+html[data-theme=light] .note{color:#0b6b44;background:rgba(14,203,129,.10);border-color:rgba(11,138,84,.35)}
+html[data-theme=light] .warn{color:#a3273c;background:rgba(246,70,93,.08);border-color:rgba(198,40,64,.3)}
+html[data-theme=light] .pill{color:#4a5666}
+html[data-theme=light] .cta{color:#231a02}
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;padding-bottom:40px;min-height:100vh;line-height:1.75}
 .hdr{display:flex;align-items:center;gap:10px;padding:calc(14px + env(safe-area-inset-top)) 14px 12px;background:linear-gradient(135deg,#1b1f24,#0f1216);position:sticky;top:0;z-index:20;border-bottom:1px solid var(--border)}
@@ -27,6 +37,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .footer{text-align:center;color:var(--muted);font-size:12px;margin:22px 14px 0}
 .cta{display:block;margin:18px 14px 0;text-align:center;text-decoration:none;padding:14px;border-radius:14px;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;font-weight:900;font-size:15px}
 </style>
+<script src="i18n.js"></script>
 </head>
 <body>
 <div class="hdr">

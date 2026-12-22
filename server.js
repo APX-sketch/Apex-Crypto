@@ -7451,35 +7451,56 @@ app.get('/api/square/hashtags/trending', requireUser, async (req, res) => {
   } catch (e) { console.error('[square/trending]', e.message); res.status(500).json({ error: 'server_error' }); }
 });
 
-// ---- لوحة إحصائيات المنشورات العامة (نظرة شاملة) ----
+// ---- إحصائيات Square — لحساب المستخدم المسجّل فقط (منشوراته هو، لا كل الحسابات) ----
 app.get('/api/square/stats/overview', requireUser, async (req, res) => {
   try {
-    const [[t]]  = await pool.query('SELECT COUNT(*) AS n FROM square_posts WHERE deleted_at IS NULL');
-    const [[lk]] = await pool.query('SELECT COUNT(*) AS n FROM square_likes');
-    const [[cm]] = await pool.query('SELECT COUNT(*) AS n FROM square_comments');
-    const [[rp]] = await pool.query('SELECT COUNT(*) AS n FROM square_reposts');
-    const [[vw]] = await pool.query('SELECT COUNT(*) AS n FROM square_views');
+    const uid = Number(req.user.uid) || 0;
+    const [[t]]  = await pool.query('SELECT COUNT(*) AS n FROM square_posts WHERE deleted_at IS NULL AND user_id = ?', [uid]);
+    const [[lk]] = await pool.query(
+      'SELECT COUNT(*) AS n FROM square_likes l JOIN square_posts p ON p.id = l.post_id ' +
+      'WHERE p.deleted_at IS NULL AND p.user_id = ?', [uid]);
+    const [[cm]] = await pool.query(
+      'SELECT COUNT(*) AS n FROM square_comments c JOIN square_posts p ON p.id = c.post_id ' +
+      'WHERE p.deleted_at IS NULL AND p.user_id = ?', [uid]);
+    const [[rp]] = await pool.query(
+      'SELECT COUNT(*) AS n FROM square_reposts r JOIN square_posts p ON p.id = r.post_id ' +
+      'WHERE p.deleted_at IS NULL AND p.user_id = ?', [uid]);
+    const [[vw]] = await pool.query(
+      'SELECT COUNT(*) AS n FROM square_views v JOIN square_posts p ON p.id = v.post_id ' +
+      'WHERE p.deleted_at IS NULL AND p.user_id = ?', [uid]);
     const [top] = await pool.query(
       'SELECT p.id, p.author, p.content, p.created_at, ' +
       ' (SELECT COUNT(*) FROM square_likes l WHERE l.post_id = p.id) AS likes, ' +
       ' (SELECT COUNT(*) FROM square_comments c WHERE c.post_id = p.id) AS comments, ' +
       ' (SELECT COUNT(*) FROM square_reposts r WHERE r.post_id = p.id) AS reposts, ' +
       ' (SELECT COUNT(*) FROM square_views v WHERE v.post_id = p.id) AS views ' +
-      'FROM square_posts p WHERE p.deleted_at IS NULL ORDER BY (' +
+      'FROM square_posts p WHERE p.deleted_at IS NULL AND p.user_id = ? ORDER BY (' +
       ' (SELECT COUNT(*) FROM square_likes l WHERE l.post_id = p.id) + ' +
       ' (SELECT COUNT(*) FROM square_comments c WHERE c.post_id = p.id) * 2 + ' +
       ' (SELECT COUNT(*) FROM square_reposts r WHERE r.post_id = p.id) * 3' +
-      ') DESC, p.created_at DESC LIMIT 6');
-    const [authors] = await pool.query('SELECT author, COUNT(*) AS posts FROM square_posts WHERE deleted_at IS NULL GROUP BY author ORDER BY posts DESC LIMIT 6');
-    const [tags] = await pool.query('SELECT tag, COUNT(*) AS n FROM square_tags GROUP BY tag ORDER BY n DESC LIMIT 10');
+      ') DESC, p.created_at DESC LIMIT 6', [uid]);
+    const [tags] = await pool.query(
+      'SELECT t.tag, COUNT(*) AS n FROM square_tags t JOIN square_posts p ON p.id = t.post_id ' +
+      'WHERE p.deleted_at IS NULL AND p.user_id = ? GROUP BY t.tag ORDER BY n DESC LIMIT 10', [uid]);
     const days = 14; const now = Date.now(); const dayMs = 86400000;
-    const [recent] = await pool.query('SELECT created_at FROM square_posts WHERE created_at >= ?', [now - days * dayMs]);
+    const [recent] = await pool.query(
+      'SELECT created_at FROM square_posts WHERE deleted_at IS NULL AND user_id = ? AND created_at >= ?',
+      [uid, now - days * dayMs]);
     const daily = new Array(days).fill(0);
     for (const row of recent) {
       const idx = Math.floor((now - Number(row.created_at)) / dayMs);
       if (idx >= 0 && idx < days) daily[days - 1 - idx]++;
     }
-    res.json({ ok: true, totals: { posts: t.n, likes: lk.n, comments: cm.n, reposts: rp.n, views: vw.n }, top, authors, tags, daily });
+    const posts = Number(t && t.n) || 0;
+    const per = (v) => posts ? Math.round(((Number(v) || 0) / posts) * 10) / 10 : 0;
+    const avg = { likes: per(lk && lk.n), comments: per(cm && cm.n), reposts: per(rp && rp.n), views: per(vw && vw.n) };
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      me: { id: uid, name: req.user.name || req.user.username || req.user.email || '' },
+      totals: { posts, likes: Number(lk && lk.n) || 0, comments: Number(cm && cm.n) || 0, reposts: Number(rp && rp.n) || 0, views: Number(vw && vw.n) || 0 },
+      avg, top, tags, daily
+    });
   } catch (e) { console.error('[square/overview]', e.message); res.status(500).json({ error: 'server_error' }); }
 });
 

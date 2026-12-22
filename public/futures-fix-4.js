@@ -30,7 +30,13 @@
     var nav = document.querySelector('.bnav');
     var h = nav ? Math.ceil(nav.getBoundingClientRect().height) : 72;
     if (!h || h < 30) h = 72;
+    h = Math.ceil(document.querySelector('.bnav') ? document.querySelector('.bnav').getBoundingClientRect().height : h) || h;
     document.documentElement.style.setProperty('--bnav-safe', (h + 26) + 'px');
+    /* مهم: html,body عندهم height:100% فالبادينغ تحت ما بيزيد طول السكرول.
+       الحل الصح: عنصر مسافة حقيقي بآخر الصفحة بعد كل المحتوى. */
+    var sp = document.getElementById('fx4Spacer');
+    if (!sp) { sp = document.createElement('div'); sp.id = 'fx4Spacer'; sp.setAttribute('aria-hidden', 'true'); document.body.appendChild(sp); }
+    sp.style.cssText = 'display:block;height:' + (h + 26) + 'px;width:100%;pointer-events:none;flex:0 0 auto';
   }
   function paintRange(el) {
     var mn = Number(el.min || 0), mx = Number(el.max || 100), v = Number(el.value || mn);
@@ -73,8 +79,8 @@
         LINES.push(candleSeries.createPriceLine({
           price: e,
           color: long ? '#0ecb81' : '#f6465d',
-          lineWidth: 2,
-          lineStyle: LS.Solid,
+          lineWidth: 1,
+          lineStyle: LS.Dashed,
           axisLabelVisible: true,
           axisLabelColor: long ? '#0ecb81' : '#f6465d',
           axisLabelTextColor: '#04110b',
@@ -83,11 +89,11 @@
         /* حد الربح / حد الخسارة (متقطّع خفيف) */
         var tp = Number(p.tp), sl = Number(p.sl);
         if (isFinite(tp) && tp > 0) LINES.push(candleSeries.createPriceLine({
-          price: tp, color: 'rgba(14,203,129,.75)', lineWidth: 1, lineStyle: LS.Dashed,
+          price: tp, color: 'rgba(14,203,129,.75)', lineWidth: 1, lineStyle: LS.Dotted,
           axisLabelVisible: false, title: 'حد الربح'
         }));
         if (isFinite(sl) && sl > 0) LINES.push(candleSeries.createPriceLine({
-          price: sl, color: 'rgba(246,70,93,.75)', lineWidth: 1, lineStyle: LS.Dashed,
+          price: sl, color: 'rgba(246,70,93,.75)', lineWidth: 1, lineStyle: LS.Dotted,
           axisLabelVisible: false, title: 'حد الخسارة'
         }));
       }
