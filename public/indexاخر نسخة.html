@@ -136,8 +136,8 @@ html.guest-mode .qacts a,html.guest-mode .qacts .qact{cursor:pointer}
 
 /* markets */
 .sec-head{display:flex;align-items:center;justify-content:space-between;padding:20px 18px 10px}
-.sec-head b{font-size:15px;font-weight:800}
-.sec-head a{font-size:12px;color:var(--gold2);font-weight:700;text-decoration:none;cursor:pointer}
+.sec-head b{font-size:17.5px;font-weight:900;letter-spacing:-.2px}
+.sec-head a{font-size:13px;color:var(--gold2);font-weight:700;text-decoration:none;cursor:pointer}
 
 /* secondary quick actions (صف الأزرار مثل Binance) */
 .qacts{display:flex;gap:12px;justify-content:space-around;padding:14px 14px 2px;scrollbar-width:none}
@@ -154,7 +154,7 @@ html.guest-mode .qacts a,html.guest-mode .qacts .qact{cursor:pointer}
 .mcats{display:flex;gap:8px;overflow-x:auto;padding:4px 14px 2px;scrollbar-width:none}
 .mcats::-webkit-scrollbar{display:none}
 .mcat{flex:0 0 auto;background:var(--panel);border:1px solid var(--border);color:var(--muted);
-  border-radius:20px;padding:8px 15px;font-size:12.5px;font-weight:800;cursor:pointer;white-space:nowrap;transition:.15s;display:flex;align-items:center;gap:5px}
+  border-radius:22px;padding:10px 18px;font-size:14.5px;font-weight:900;letter-spacing:-.1px;cursor:pointer;white-space:nowrap;transition:.15s;display:flex;align-items:center;gap:5px}
 .mcat:active{transform:scale(.96)}
 .mcat.on{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;border-color:transparent}
 
@@ -435,7 +435,7 @@ body .cmp-tbl td .px{font-size:12.5px!important;padding-inline:0!important}
 body .cmp-tbl .price-unit{font-size:10px!important;margin-top:3px!important;color:var(--muted)}
 body .cmp-tbl .pc{font-size:11px!important;padding-inline:5px!important}
 body #supFab{display:flex!important}body #supDot{display:none!important}
-</style><script src="apx-brand-fix.js?v=auth-brand-20261214-4"></script><script src="apx-ico.js?v=auth-brand-20261214-4"></script></head>
+</style><link rel="stylesheet" href="apex-pages-theme.css?v=pages-1"><script src="apx-brand-fix.js?v=auth-brand-20261214-4"></script><script src="apx-ico.js?v=auth-brand-20261214-4"></script></head>
 <body>
 <!-- ===== HEADER ===== -->
 <div class="hdr">
@@ -503,15 +503,15 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
 <!-- ===== MARKETS TABLE (جدول واحد مرتّب مثل Binance) ===== -->
 <div class="sec-head"><b data-i18n="liveMarkets">الأسواق</b><a data-i18n="viewAll" href="markets.html">عرض الكل ›</a></div>
 <div class="mcats">
-<div class="mcat" data-cat="fav" data-pro-event-click="p3-13">★ المفضلات</div>
-<div class="mcat on" data-cat="trending" data-pro-event-click="p3-14">🔥 رائج</div>
-<div class="mcat" data-cat="new" data-pro-event-click="p3-15">✨ جديدة</div>
-<div class="mcat" data-cat="gain" data-pro-event-click="p3-16">▲ الأعلى ربحاً</div>
-<div class="mcat" data-cat="lose" data-pro-event-click="p3-17">▼ الأعلى خسارة</div>
+<div class="mcat" data-cat="fav" data-pro-event-click="p3-13" data-i18n="catFav">المفضلة</div>
+<div class="mcat on" data-cat="trending" data-pro-event-click="p3-14" data-i18n="catTrending">رائج</div>
+<div class="mcat" data-cat="new" data-pro-event-click="p3-15" data-i18n="catNew">جديدة</div>
+<div class="mcat" data-cat="gain" data-pro-event-click="p3-16" data-i18n="catGain">الأعلى ربحاً</div>
+<div class="mcat" data-cat="lose" data-pro-event-click="p3-17" data-i18n="catLoser">الأعلى خسارة</div>
 </div>
 <div class="cmp"><table class="cmp-tbl">
 <thead><tr>
-<th style="text-align:start"><div class="market-sort-group"><button class="market-sort" data-home-label="name" data-market-sort="name" type="button">الاسم ↕</button><button class="market-sort" data-home-label="volume" data-market-sort="volume" type="button">الحجم ↕</button></div></th>
+<th style="text-align:start"><div class="market-sort-group"><button class="market-sort" data-home-label="name" data-market-sort="name" type="button" data-i18n="sortName">الاسم</button><button class="market-sort" data-home-label="volume" data-market-sort="volume" type="button" data-i18n="sortVolume">الحجم</button></div></th>
 <th data-home-label="price" style="text-align:end">السعر</th>
 <th data-home-label="change" style="text-align:end">التغير 24س</th>
 </tr></thead>
@@ -810,5 +810,6 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
 <script src="index-ui-events.js?v=home-news-en-20261212-2"></script><script src="passkeys-client.js?v=elegant-8"></script><script src="notification-toast.js?v=experience-12"></script><script src="home-market-layout.js?v=experience-12"></script>
 <script src="account-balance-client.js?v=final-20261211-3"></script>
 <link rel="stylesheet" href="market-change-badges.css?v=auth-brand-20261214-4">
+<script src="apex-pages-fix.js?v=pages-1"></script>
 </body>
 </html>

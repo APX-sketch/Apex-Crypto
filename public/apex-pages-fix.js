@@ -173,4 +173,36 @@ ready(function(){
     if(e.key==='apex_lang'){var l=localStorage.getItem('apex_lang')||'ar';if(window.APEX_I18N&&APEX_I18N.apply)APEX_I18N.apply(l);syncLabels();}
   });
 });
+
+/* ===== 7) شارة الإشعارات بالصفحة الرئيسية: إشعارات الإدارة فقط (بدون أوامر شراء/بيع) ===== */
+function bellAdminOnly(){
+  var badge=doc.getElementById('bellBadge');if(!badge)return;
+  var adminCount=null;
+  function paint(){
+    if(adminCount==null)return;
+    if(adminCount>0){
+      var txt=adminCount>99?'99+':String(adminCount);
+      if(badge.textContent!==txt)badge.textContent=txt;
+      if(badge.style.display!=='flex')badge.style.display='flex';
+    }else{
+      if(badge.textContent!=='0')badge.textContent='0';
+      if(badge.style.display!=='none')badge.style.display='none';
+    }
+  }
+  function readTok(){try{var x=JSON.parse(localStorage.getItem('skygo_session')||'{}')||{};return x.token||localStorage.getItem('apex_token')||'';}catch(_){return '';}}
+  function refresh(){
+    var tk=readTok();if(!tk)return;
+    fetch('/api/notifications',{headers:{Accept:'application/json',Authorization:'Bearer '+tk},cache:'no-store'})
+     .then(function(r){return r.ok?r.json():null;})
+     .then(function(d){if(!d||d.ok===false)return;
+       var list=d.notifications||[];
+       adminCount=list.filter(function(n){return !n.read&&!n.isRead&&String(n.kind||'')==='admin';}).length;
+       paint();})
+     .catch(function(){});
+  }
+  refresh();setInterval(function(){if(!doc.hidden)refresh();},30000);
+  doc.addEventListener('visibilitychange',function(){if(!doc.hidden)refresh();});
+  new MutationObserver(paint).observe(badge,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['style','class']});
+}
+ready(bellAdminOnly);
 })();
