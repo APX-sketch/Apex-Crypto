@@ -228,12 +228,38 @@ html[data-theme=light] .bnav{background:#ffffff}
 <script src="markets-tradfi.js?v=tfx-11"></script>
 <link href="stocks-asset.css?v=stx-3" rel="stylesheet"/>
 <script src="stocks-asset.js?v=stx-3"></script>
-<script src="markets-page.js?v=tradfi-3"></script>
+<style>
+/* ===== تبويب المفضلة: شبكة بطاقات بعمودين (نمط منصات التداول) ===== */
+.fvg-wrap{padding:12px 12px 0}
+.fvg-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.fvg-card{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:13px 12px;cursor:pointer;transition:border-color .15s,transform .12s}
+.fvg-card:active{transform:scale(.985);border-color:var(--gold2)}
+.fvg-info{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.fvg-top{display:flex;align-items:center;gap:7px;min-width:0;max-width:100%;direction:ltr}
+.fvg-lg{flex:0 0 auto;width:24px;height:24px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:var(--panel2)}
+.fvg-lg img{width:100%;height:100%;object-fit:contain;display:block}
+.fvg-pair{font-size:15px;font-weight:900;white-space:nowrap;letter-spacing:-.2px;color:var(--txt)}
+.fvg-pair span{font-size:11.5px;font-weight:700;color:var(--muted)}
+.fvg-pc{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:800;direction:ltr;font-variant-numeric:tabular-nums}
+.fvg-pc i{font-style:normal;font-size:9px}
+.fvg-pc.up{color:var(--green)}
+.fvg-pc.dn{color:var(--red)}
+.fvg-chk{flex:0 0 auto;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;border:1.5px solid var(--border);background:var(--panel2);cursor:pointer;transition:.15s}
+.fvg-chk svg{width:15px;height:15px;fill:none;stroke:var(--muted);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+.fvg-chk.on{background:linear-gradient(135deg,var(--gold1),var(--gold2));border-color:transparent}
+.fvg-chk.on svg{opacity:1;stroke:#231a02}
+.fvg-acts{padding:14px 0 8px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.fvg-add{width:100%;height:46px;border:0;border-radius:14px;font-family:inherit;font-size:14px;font-weight:900;cursor:pointer;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02}
+.fvg-add:active{transform:scale(.99)}
+.fvg-more{background:none;border:0;color:var(--muted);font-family:inherit;font-size:12.5px;font-weight:800;cursor:pointer;padding:4px 8px}
+@media(min-width:720px){.fvg-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:360px){.fvg-card{padding:11px 10px;gap:6px}.fvg-pair{font-size:13.5px}.fvg-lg{width:22px;height:22px}.fvg-chk{width:24px;height:24px}}
+</style>
+<script src="markets-page.js?v=favgrid-3"></script>
 <link href="predict.css?v=prd-10" rel="stylesheet"/>
 <script src="predict.js?v=prd-10"></script>
 <script src="market-list-cleanup.js?v=pairs-7"></script><script src="notification-toast.js?v=experience-12"></script>
 <link rel="stylesheet" href="market-change-badges.css?v=auth-brand-20261214-4">
 <link href="markets-clarity.css?v=clarity-2" rel="stylesheet"/>
-<script src="favorites-grid.js?v=favgrid-2"></script>
 </body>
 </html>

@@ -123,6 +123,7 @@ function applySymByIndex(i){
   [].slice.call(document.querySelectorAll('.symtab')).forEach(function(x){x.classList.toggle('on',+x.dataset.i===i);});
   $('pairName').innerHTML=cur.b+'<small>/'+quoteCcy()+'</small>';updatePairSub();$('chartLd').style.display='flex';statsFromTicker=false;$('hi').textContent='--';$('lo').textContent='--';$('vol').textContent='--';
   var on=document.querySelector('.symtab.on');if(on&&on.scrollIntoView)on.scrollIntoView({inline:'center',block:'nearest'});
+  mktTr={sym:'',at:0,rows:[]};netState={sym:'',rows:null,err:false,busy:false,internal:false,at:0};if(curMkt==='trades'||curMkt==='grid'){setTimeout(function(){try{renderMkt();}catch(e){}},0);}
   chartFit=true;stopFeed();startFeed();loadKlines();updateBalDisplay();renderPending();if(typeof loadPerf==='function')loadPerf();if(typeof aiReset==='function'){aiReset();if($('aiChat')&&$('aiChat').classList.contains('on'))openAiChat();}
   if(typeof curCView!=='undefined'&&curCView!=='price'){try{switchCView(curCView);}catch(e){}}}
 function pickIv(el){[...document.querySelectorAll('.ivtab')].forEach(x=>x.classList.remove('on'));el.classList.add('on');iv=el.dataset.v;$('chartLd').style.display='flex';lastCandle=null;lastKRaw=null;lastKData=null;chartFit=true;loadKlines();}
@@ -154,7 +155,9 @@ function startFeed(){if(document.hidden||timers.length)return;pollTicker();if(bo
   timers.push(setInterval(function(){if(document.hidden)return;if(window.APX&&APX.is(cur.s)&&typeof loadApxOrders==='function')loadApxOrders();},10000));
   /* مراقبة أوامر APX المعلّقة دائماً (حتى وأنت على زوج آخر) */
   timers.push(setInterval(checkApxPending,2000));
-  timers.push(setInterval(function(){if(!document.hidden&&bookVisible()&&window.APX&&APX.is(cur.s))pollDepth();},1000));}
+  timers.push(setInterval(function(){if(!document.hidden&&bookVisible()&&window.APX&&APX.is(cur.s))pollDepth();},1000));
+  timers.push(setInterval(function(){if(!document.hidden&&curMkt==='trades'&&!(window.APX&&APX.is(cur.s)))loadMktTrades();},6000));
+  timers.push(setInterval(function(){if(!document.hidden&&curMkt==='grid')loadNetworks();},120000));}
 async function pollTicker(){
   if(document.hidden)return;const requestedSymbol=cur.s;
   if(window.APX&&APX.is(cur.s)){updateTicker(APX.ticker());setConn(!!APX.cfg().asOf&&Date.now()-APX.cfg().asOf<=30000);return;}
@@ -1395,7 +1398,7 @@ async function loadPerf(){const w=$('perfRow');if(!w)return;const periods=[['ا�
 function pickMkt(k){curMkt=k;var tabs=document.querySelectorAll('.mkt-tab');[].slice.call(tabs).forEach(function(e){e.classList.toggle('on',e.dataset.mk===k);});
   var map={book:'mkBook',depth:'mkDepth',trades:'mkTrades',grid:'mkGrid'};for(var key in map){var el=$(map[key]);if(el)el.style.display=(key===k)?'':'none';}
   renderMkt();}
-function renderMkt(){if(curMkt==='book')renderMkBook();else if(curMkt==='depth')renderMkDepth();else if(curMkt==='trades')renderMkTrades();else if(curMkt==='grid')renderGrid();}
+function renderMkt(){if(curMkt==='book')renderMkBook();else if(curMkt==='depth')renderMkDepth();else if(curMkt==='trades')renderMkTrades();else if(curMkt==='grid')renderMkNetworks();}
 function renderMkBook(){var el=$('mkBook');if(!el)return;if(!lastBook||!lastBook.asks){el.innerHTML='<div class="mk-empty">جارٍ تحميل دفتر الأوامر...</div>';return;}
   var dd=pdec(mark);var N=10;
   var asks=lastBook.asks.slice(0,N),bids=lastBook.bids.slice(0,N);
@@ -1425,8 +1428,66 @@ function renderMkDepth(){var el=$('mkDepth');if(!el)return;if(!lastBook||!lastBo
   var aPoly=X(aa[0].p)+','+(H-pad)+' '+aPts.join(' ')+' '+X(aa[aa.length-1].p)+','+(H-pad);
   var midX=X(mark);
   el.innerHTML=apxDepthBadge()+'<div class="dpchart"><svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none"><defs><linearGradient id="gBid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0ecb81" stop-opacity=".45"/><stop offset="1" stop-color="#0ecb81" stop-opacity="0"/></linearGradient><linearGradient id="gAsk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6465d" stop-opacity=".45"/><stop offset="1" stop-color="#f6465d" stop-opacity="0"/></linearGradient></defs><polygon points="'+bPoly+'" fill="url(#gBid)" stroke="#0ecb81" stroke-width="1.6"/><polygon points="'+aPoly+'" fill="url(#gAsk)" stroke="#f6465d" stroke-width="1.6"/><line x1="'+midX+'" y1="'+pad+'" x2="'+midX+'" y2="'+(H-pad)+'" stroke="#8a94a3" stroke-width="1" stroke-dasharray="3 3"/></svg><div class="dp-axis"><span class="up">'+fmt(loP,dd)+'</span><span class="mid">'+fmt(mark,dd)+'</span><span class="down">'+fmt(hiP,dd)+'</span></div></div>';}
-function renderMkTrades(){var el=$('mkTrades');if(!el)return;if(!tape.length){el.innerHTML='<div class="mk-empty">لا تنفيذات لك بعد — أي تنفيذ يظهر هنا بعد تسويته على السيرفر</div>';return;}
-  var dd=pdec(mark);el.innerHTML='<div class="tr-head"><span>السعر('+quoteCcy()+')</span><span>الكمية('+cur.b+')</span><span>الوقت</span></div>'+tape.slice(0,30).map(function(x){return '<div class="tr-row"><span class="'+(x.buy?'up':'down')+'">'+fmt(x.p,dd)+'</span><span>'+fmt(x.q,qdec())+'</span><span class="tr-t">'+timeStr(x.t)+'</span></div>';}).join('');}
+/* ===== (4-أ) التداولات — أحدث صفقات السوق من Binance (نمط قائمة Binance: الوقت | السعر | المبلغ) ===== */
+var mktTr={sym:'',at:0,rows:[]};
+function loadMktTrades(){
+  var sym=cur.s;
+  if(window.APX&&APX.is(sym)){mktTr={sym:sym,at:Date.now(),rows:[]};renderMkTrades();return;}
+  publicRead('mktr',API_BASE+'/api/trades?symbol='+encodeURIComponent(sym)+'&limit=60',sym,null,4000).then(function(d){
+    if(!d||cur.s!==sym)return;
+    mktTr={sym:sym,at:Date.now(),rows:Array.isArray(d.trades)?d.trades:[]};
+    if(curMkt==='trades'&&cur.s===sym)renderMkTrades();
+  });
+}
+function renderMkTrades(){
+  var el=$('mkTrades');if(!el)return;
+  if(window.APX&&APX.is(cur.s)){el.innerHTML='<div class="mk-empty">APX هي عملة المنصة الداخلية — التداولات متاحة في دفتر الأوامر.</div>';return;}
+  if(mktTr.sym!==cur.s||(!mktTr.rows.length&&!mktTr.at)){el.innerHTML='<div class="mk-empty">جارٍ تحميل التداولات…</div>';loadMktTrades();return;}
+  if(!mktTr.rows.length){el.innerHTML='<div class="mk-empty">لا توجد تداولات حديثة على Binance لهذا الزوج حالياً.</div>';return;}
+  var dd=pdec(mark);
+  var rows=mktTr.rows.slice(0,50).map(function(x){
+    var buy=!!x.buy,p=+x.p,amt=+x.q;
+    return '<div class="tr-row"><span class="tr-t">'+timeStr(x.t)+'</span><span class="tr-p '+(buy?'up':'down')+'">'+fmt(p,dd)+'</span><span class="tr-a">'+fmt(amt,amt>=1?2:4)+'</span></div>';
+  }).join('');
+  el.innerHTML='<div class="tr-chain"><span class="tr-ttl">أحدث التداولات</span><span class="tr-live"><i></i> مباشر · Binance</span></div>'
+   +'<div class="tr-head"><span>الوقت</span><span>السعر('+quoteCcy()+')</span><span>المبلغ('+esc2(cur.b)+')</span></div>'+rows;
+}
+/* ===== (4-ب) الشبكة — شبكات الإيداع والسحب لكل عملة من Binance ===== */
+var netState={sym:'',rows:null,err:false,busy:false,internal:false,at:0};
+function loadNetworks(){
+  var sym=cur.s,coin=cur.b;
+  if(window.APX&&APX.is(sym)){netState={sym:sym,rows:[],err:false,busy:false,internal:true,at:Date.now()};renderMkNetworks();return;}
+  if(netState.busy)return;
+  var keep=(netState.sym===sym&&netState.rows!==null)?netState.rows:null;
+  netState={sym:sym,rows:keep,err:false,busy:true,internal:false,at:netState.at||0};
+  fetch(API_BASE+'/api/coin/networks?coin='+encodeURIComponent(coin)+'&symbol='+encodeURIComponent(sym),{headers:{Accept:'application/json'},cache:'no-cache'})
+   .then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.json();})
+   .then(function(d){if(cur.s!==sym)return;netState={sym:sym,rows:Array.isArray(d.networks)?d.networks:[],err:false,busy:false,internal:false,at:Date.now()};if(curMkt==='grid'&&cur.s===sym)renderMkNetworks();})
+   .catch(function(){if(cur.s!==sym)return;netState={sym:sym,rows:[],err:true,busy:false,internal:false,at:Date.now()};if(curMkt==='grid'&&cur.s===sym)renderMkNetworks();});
+  if(curMkt==='grid')renderMkNetworks();
+}
+function renderMkNetworks(){
+  var el=$('netWrap');if(!el)return;
+  if(window.APX&&APX.is(cur.s)){el.innerHTML='<div class="mk-empty">APX هي عملة المنصة الداخلية — لا تستخدم شبكات إيداع/سحب خارجية.</div>';return;}
+  if(netState.sym!==cur.s||netState.rows===null){
+    el.innerHTML='<div class="mk-empty">جارٍ جلب الشبكات من Binance…</div>';
+    if(netState.sym!==cur.s||!netState.busy)loadNetworks();
+    return;
+  }
+  if(netState.err){el.innerHTML='<div class="mk-empty">تعذّر جلب الشبكات من Binance حالياً.<br><button type="button" class="net-retry" onclick="loadNetworks()">إعادة المحاولة</button></div>';return;}
+  var rows=netState.rows||[];
+  if(!rows.length){el.innerHTML='<div class="mk-empty">لا توجد شبكات إيداع/سحب لهذه العملة على Binance.</div>';return;}
+  var html='<div class="net-top"><span class="net-coin">'+esc2(cur.b)+' <em>('+rows.length+' '+(rows.length===1?'شبكة':'شبكات')+')</em></span><span class="net-src">Binance</span></div>'
+   +'<div class="net-head"><span>السلسلة</span><span>إيداع</span><span>سحب</span></div>';
+  html+=rows.map(function(n){
+    var dOK=n.deposit===true,wOK=n.withdraw===true;
+    return '<div class="net-row"><span class="net-nm"><b>'+esc2(n.network||'')+'</b>'+(n.name&&n.name!==n.network?'<small>'+esc2(n.name)+'</small>':'')+'</span>'
+      +'<span class="net-st '+(dOK?'ok':'no')+'">'+(dOK?'✓ عادي':'✗ موقوف')+'</span>'
+      +'<span class="net-st '+(wOK?'ok':'no')+'">'+(wOK?'✓ عادي':'✗ موقوف')+'</span></div>';
+  }).join('');
+  html+='<div class="net-foot">تُجلب الشبكات مباشرة من Binance وتُحدَّث تلقائياً.</div>';
+  el.innerHTML=html;
+}
 /* ===== (5) التداول بالشبكة (Grid) — محلي عبر localStorage ===== */
 function gridKey(){return 'apex_grids_'+_uid(TSESS.email);}
 function gridLoad(){try{return JSON.parse(localStorage.getItem(gridKey())||'[]')||[];}catch(e){return [];}}
@@ -1551,3 +1612,6 @@ document.addEventListener('click',function(event){const row=event.target.closest
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopFeed();else{startFeed();if(!lastKRaw?.length)loadKlines();}});
 window.addEventListener('pagehide',stopFeed);window.addEventListener('pageshow',()=>{if(!document.hidden)startFeed();});
 let chartWakeTimer;document.addEventListener('scroll',()=>{clearTimeout(chartWakeTimer);chartWakeTimer=setTimeout(()=>{if(chartVisible()&&!lastKRaw?.length)loadKlines();if(bookVisible())pollDepth();},180);},{passive:true,capture:true});
+
+/* إزالة أي نص تنبيه محاكاة قديم إن وُجد في نسخة محفوظة بالمتصفح */
+(function(){try{document.querySelectorAll('.apx-sim-notice').forEach(function(n){n.parentNode&&n.parentNode.removeChild(n);});}catch(e){}})();
