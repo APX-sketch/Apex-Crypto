@@ -1,2 +1,135 @@
-<!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>APEX — الرسائل</title><link rel="stylesheet" href="notification-toast.css?v=inbox-4"></head><body class="apx-inbox-page"><header class="inbox-header"><a href="index.html" aria-label="العودة للرئيسية">‹</a><div><small>APEX</small><h1>الرسائل والإشعارات</h1></div><button id="refreshInbox" type="button">تحديث</button></header><main><div class="inbox-toolbar"><span>رسائل الإدارة — آخر 30 يوم</span><button id="markAll" type="button" disabled>قراءة الكل</button></div><p id="inboxStatus" role="status" aria-live="polite">عم نحمّل الرسائل…</p><a id="loginLink" href="login.html?next=notifications.html" hidden>تسجيل الدخول</a><p id="actionStatus" role="status"></p><section id="inboxList" aria-label="قائمة الرسائل"></section></main><script src="api-config.js"></script><script src="notification-toast.js?v=inbox-4"></script><script src="notifications-page.js?v=inbox-4"></script></body></html>
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<script src="i18n.js?v=pages-1"></script>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
+<title>Apex — الرسائل والإشعارات</title>
+<link rel="stylesheet" href="apex-pages-theme.css?v=pages-1"/>
+<style>
+:root{--bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;--txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;--green:#0ecb81;--red:#f6465d}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{min-height:100%}
+body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);color:var(--txt);max-width:480px;margin:0 auto;min-height:100vh;overflow-x:hidden}
+.nf-hdr{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 14px 12px;background:linear-gradient(135deg,#1b1f24,#0f1216);border-bottom:1px solid var(--border)}
+html[data-theme=light] .nf-hdr{background:linear-gradient(180deg,#fff,#f1f4f9);box-shadow:0 4px 14px rgba(13,20,33,.05)}
+.nf-back{width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:11px;background:var(--panel2);border:1px solid var(--border);color:var(--txt);text-decoration:none}
+.nf-back svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.nf-ttl{flex:1;font-size:16.5px;font-weight:900;letter-spacing:-.2px}
+.nf-icobtn{width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--panel2);border:1px solid var(--border);color:var(--txt);cursor:pointer}
+.nf-icobtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.nf-icobtn.busy svg{animation:nfSpin .8s linear infinite}
+@keyframes nfSpin{to{transform:rotate(360deg)}}
+.nf-list{padding:12px 12px calc(120px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px}
+.nf-row{display:flex;gap:11px;align-items:flex-start;padding:13px 13px;border-radius:16px;background:var(--panel);border:1px solid var(--border);cursor:pointer;transition:background .15s}
+.nf-row:active{background:var(--panel2)}
+.nf-ico{width:38px;height:38px;flex:none;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,rgba(224,166,21,.18),rgba(224,166,21,.04));border:1px solid rgba(224,166,21,.28);color:var(--gold2)}
+.nf-ico svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.nf-mid{flex:1;min-width:0}
+.nf-l1{display:flex;align-items:center;gap:7px}
+.nf-l1 b{font-size:13.5px;font-weight:900;line-height:1.5;min-width:0;overflow-wrap:anywhere}
+.nf-dot{width:8px;height:8px;border-radius:50%;background:var(--gold2);flex:none;box-shadow:0 0 0 3px rgba(224,166,21,.18)}
+.nf-body{font-size:12px;font-weight:600;color:var(--muted);line-height:1.85;margin-top:3px;overflow-wrap:anywhere;white-space:pre-line}
+.nf-time{font-size:10.5px;font-weight:700;color:var(--muted);opacity:.8;margin-top:6px}
+.nf-row.read{opacity:.72}
+.nf-row.read .nf-ico{background:var(--panel2);border-color:var(--border);color:var(--muted)}
+.nf-empty,.nf-err{padding:60px 20px;text-align:center;color:var(--muted);font-size:13px;font-weight:700;line-height:1.9}
+.nf-empty b{display:block;color:var(--txt);font-size:15px;font-weight:900;margin-bottom:6px}
+.nf-btn{display:inline-block;margin-top:14px;padding:11px 22px;border-radius:12px;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;font-size:13px;font-weight:900;border:0;cursor:pointer;text-decoration:none;font-family:inherit}
+/* وميض التحميل */
+.nf-sk{display:flex;gap:11px;align-items:flex-start;padding:13px;border-radius:16px;background:var(--panel);border:1px solid var(--border)}
+.nf-sk i{display:block;border-radius:8px;background:linear-gradient(90deg,var(--panel2) 25%,var(--border) 37%,var(--panel2) 63%);background-size:400% 100%;animation:nfSh 1.3s ease infinite}
+.nf-sk .s1{width:38px;height:38px;border-radius:12px;flex:none}
+.nf-sk .sc{flex:1;display:flex;flex-direction:column;gap:8px}
+.nf-sk .s2{width:52%;height:12px}
+.nf-sk .s3{width:90%;height:10px}
+.nf-sk .s4{width:28%;height:9px}
+@keyframes nfSh{0%{background-position:100% 0}100%{background-position:0 0}}
+@media (prefers-reduced-motion:reduce){.nf-sk i{animation:none}.nf-icobtn.busy svg{animation:none}}
+</style>
+</head>
+<body>
+<header class="nf-hdr">
+  <a class="nf-back" href="index.html" aria-label="رجوع"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></a>
+  <div class="nf-ttl" data-i18n="inboxTitle">الرسائل والإشعارات</div>
+  <button class="nf-icobtn" id="nfRefresh" type="button" aria-label="تحديث" data-i18n-aria="inboxRefresh"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5"/><path d="M20 12a8 8 0 1 0-2.4 5.7"/></svg></button>
+</header>
+<div class="nf-list" id="nfList" role="list" aria-live="polite"></div>
+<script src="apex-pages-fix.js?v=pages-1"></script>
+<script>
+(function(){
+'use strict';
+var listEl=document.getElementById('nfList'),refreshBtn=document.getElementById('nfRefresh'),loading=false,timer=null;
+function token(){try{var s=JSON.parse(localStorage.getItem('skygo_session')||'{}')||{};return s.token||localStorage.getItem('apex_token')||'';}catch(_){return '';}}
+function T(k,fb){try{if(window.APEX_I18N&&APEX_I18N.t){var v=APEX_I18N.t(k);if(v&&v!==k)return v;}}catch(_){}return fb;}
+function esc(s){var d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
+function skeleton(){
+  var h='';
+  for(var i=0;i<6;i++)h+='<div class="nf-sk" aria-hidden="true"><i class="s1"></i><div class="sc"><i class="s2"></i><i class="s3"></i><i class="s4"></i></div></div>';
+  listEl.innerHTML=h;
+}
+function ago(ts){
+  var t=Number(ts);if(!t)return '';
+  if(t<1e11)t*=1000;
+  var d=Math.floor((Date.now()-t)/1000);
+  if(d<60)return 'الآن';
+  if(d<3600)return 'قبل '+Math.floor(d/60)+' د';
+  if(d<86400)return 'قبل '+Math.floor(d/3600)+' س';
+  if(d<604800)return 'قبل '+Math.floor(d/86400)+' ي';
+  var dt=new Date(t),p=function(n){return (n<10?'0':'')+n;};
+  return p(dt.getDate())+'/'+p(dt.getMonth()+1)+' '+p(dt.getHours())+':'+p(dt.getMinutes());
+}
+function iconFor(n){
+  if(n.kind==='withdraw'||n.kind==='deposit'||n.kind==='money')return '<svg viewBox="0 0 24 24"><path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>';
+  return '<svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>';
+}
+function render(items,unread){
+  if(!items.length){
+    listEl.innerHTML='<div class="nf-empty"><b>'+esc(T('inboxEmpty','ما في رسائل حالياً'))+'</b>'+esc(T('inboxEmptySub','راح توصلك هنا إشعارات الحساب والإدارة'))+'</div>';return;
+  }
+  var h='';
+  items.forEach(function(n){
+    var read=!!(n.read||n.isRead), id=n.id!=null?String(n.id):'', ts=n.receivedAt||n.t||n.at||n.createdAt||n.time;
+    h+='<div class="nf-row'+(read?' read':'')+'" role="listitem" data-id="'+esc(id)+'" data-read="'+(read?'1':'0')+'">'
+      +'<div class="nf-ico">'+iconFor(n)+'</div><div class="nf-mid"><div class="nf-l1"><b>'+esc(n.title||n.message||T('inboxTitle','الرسائل والإشعارات'))+'</b>'+(read?'':'<span class="nf-dot" aria-hidden="true"></span>')+'</div>'
+      +(n.body||n.text?'<div class="nf-body">'+esc(n.body||n.text)+'</div>':'')
+      +'<div class="nf-time">'+esc(ago(ts))+'</div></div></div>';
+  });
+  listEl.innerHTML=h;
+}
+function load(){
+  if(loading)return;loading=true;refreshBtn.classList.add('busy');
+  var tk=token();
+  if(!tk){showLogin();done();return;}
+  fetch('/api/notifications',{headers:{Accept:'application/json',Authorization:'Bearer '+tk},cache:'no-store'})
+   .then(function(r){if(r.status===401||r.status===403){showLogin();return null;}return r.json().then(function(d){return {ok:r.ok,d:d};});})
+   .then(function(res){
+     if(!res)return;
+     if(!res.ok||!res.d||res.d.ok===false)throw Error('bad');
+     var items=(res.d.notifications||[]).slice().sort(function(a,b){return (Number(b.receivedAt||b.t||b.at||b.createdAt||0)||0)-(Number(a.receivedAt||a.t||a.at||a.createdAt||0)||0);});
+     render(items,res.d.unread);
+   })
+   .catch(function(){listEl.innerHTML='<div class="nf-err">'+esc(T('inboxError','تعذّر تحميل الرسائل'))+'<br><button class="nf-btn" type="button" id="nfRetry">'+esc(T('inboxRetry','إعادة المحاولة'))+'</button></div>';var rb=document.getElementById('nfRetry');if(rb)rb.addEventListener('click',function(){skeleton();load();});})
+   .then(done);
+}
+function done(){loading=false;refreshBtn.classList.remove('busy');}
+function showLogin(){
+  listEl.innerHTML='<div class="nf-err">'+esc(T('inboxLogin','سجّل الدخول لعرض الرسائل'))+'<br><a class="nf-btn" href="login.html">'+esc(T('login','تسجيل الدخول'))+'</a></div>';
+}
+listEl.addEventListener('click',function(e){
+  var row=e.target&&e.target.closest?e.target.closest('.nf-row'):null;if(!row)return;
+  if(row.getAttribute('data-read')==='1')return;
+  row.setAttribute('data-read','1');row.classList.add('read');
+  var dot=row.querySelector('.nf-dot');if(dot)dot.remove();
+  var id=row.getAttribute('data-id');if(!id)return;
+  fetch('/api/notifications/read',{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+token()},body:JSON.stringify({id:id})}).catch(function(){});
+});
+refreshBtn.addEventListener('click',function(){load();});
+skeleton();load();
+timer=setInterval(function(){if(!document.hidden)load();},20000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)load();});
+window.addEventListener('storage',function(){load();});
+})();
+</script>
+</body>
+</html>

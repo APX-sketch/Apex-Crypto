@@ -229,7 +229,69 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .hdr .ttl{background:linear-gradient(135deg,var(--gold1),var(--gold2));-webkit-background-clip:text;background-clip:text;color:transparent}
 .hdr .icobtn svg{stroke:var(--gold2)}
 </style>
-<link href="wallet-loading.css?v=wallet-safe-20261212-1" rel="stylesheet"/><link href="display-ui.css?v=20261212-1" rel="stylesheet"/><script src="display-ui.js?v=20261212-1"></script></head>
+<link href="wallet-loading.css?v=wallet-safe-20261212-1" rel="stylesheet"/><link href="display-ui.css?v=20261212-1" rel="stylesheet"/><script src="display-ui.js?v=20261212-1"></script><style id="stkStyle">
+/* تبويب الأسهم داخل المحفظة — ألوان وهوية Apex + وضع فاتح/داكن */
+#view-stocks .stk-hero{position:relative;overflow:hidden;margin:14px 14px 10px;padding:18px 18px 16px;border-radius:20px;
+  background:linear-gradient(140deg,rgba(224,166,21,.16),rgba(224,166,21,0) 55%),linear-gradient(180deg,var(--panel),var(--panel2));
+  border:1px solid var(--border);box-shadow:0 12px 30px rgba(0,0,0,.26)}
+#view-stocks .stk-hero::after{content:"";position:absolute;inset-inline-start:-70px;top:-80px;width:190px;height:190px;border-radius:50%;
+  background:radial-gradient(circle,rgba(224,166,21,.20),rgba(224,166,21,0) 68%);pointer-events:none}
+#view-stocks .stk-hero .lbl{position:relative;z-index:1;font-size:12px;font-weight:800;color:var(--muted);letter-spacing:.1px;display:flex;align-items:center;gap:6px}
+#view-stocks .stk-hero .lbl svg{width:15px;height:15px;stroke:var(--gold2);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#view-stocks .stk-hero .big{position:relative;z-index:1;font-size:35px;font-weight:900;margin-top:10px;letter-spacing:-.6px;line-height:1.12;
+  direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
+#view-stocks .stk-hero .big small{font-size:12.5px;font-weight:700;color:var(--muted);opacity:.72;margin-inline-start:5px;letter-spacing:.2px}
+#view-stocks .stk-hero .pnl{position:relative;z-index:1;margin-top:12px;direction:rtl;display:inline-flex;align-items:center;gap:7px;
+  padding:6px 10px;border-radius:11px;background:var(--panel2);border:1px solid var(--border);font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
+#view-stocks .stk-hero .pnl .cur{font-size:10.5px;font-weight:700;color:var(--muted)}
+#view-stocks .stk-hero .pnl #stkDayVal{direction:ltr;display:inline-flex;align-items:center;gap:4px}
+#view-stocks .stk-hero .pnl.up{background:rgba(14,203,129,.10);border-color:rgba(14,203,129,.32);color:var(--green)}
+#view-stocks .stk-hero .pnl.dn{background:rgba(246,70,93,.10);border-color:rgba(246,70,93,.32);color:var(--red)}
+#view-stocks .stk-hero .pnl .stk-u{font-size:10px;font-weight:700;opacity:.7;margin-inline-start:3px}
+#view-stocks .stk-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 14px 14px}
+#view-stocks .stk-card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:11px 12px 10px;min-width:0}
+#view-stocks .stk-card small{display:block;font-size:10px;font-weight:700;color:var(--muted);margin-bottom:6px;white-space:nowrap}
+#view-stocks .stk-card b{display:block;font-size:15px;font-weight:900;direction:ltr;text-align:right;font-variant-numeric:tabular-nums;letter-spacing:-.2px}
+#view-stocks .stk-card b .stk-cu{font-style:normal;font-size:9.5px;font-weight:700;color:var(--muted);opacity:.65;margin-inline-start:3px}
+#view-stocks .stk-row{display:grid;grid-template-columns:auto 1fr auto;gap:11px;align-items:center;padding:13px 14px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .15s}
+#view-stocks .stk-row:last-child{border-bottom:0}
+#view-stocks .stk-row:active{background:var(--panel2)}
+#view-stocks .stk-logo{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:11.5px;font-weight:900;color:var(--gold2);
+  background:linear-gradient(135deg,rgba(224,166,21,.18),rgba(224,166,21,.04));border:1px solid rgba(224,166,21,.28);direction:ltr}
+#view-stocks .stk-mid{min-width:0;display:flex;flex-direction:column;gap:3px}
+#view-stocks .stk-l1{display:flex;align-items:center;gap:6px;min-width:0}
+#view-stocks .stk-l1 b{font-size:14.5px;font-weight:900;direction:ltr}
+#view-stocks .stk-mkt{font-size:9px;font-weight:800;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:0 4px;line-height:15px;flex:none;letter-spacing:.3px}
+#view-stocks .stk-l2{font-size:11px;font-weight:700;color:var(--muted);line-height:1.5;white-space:normal}
+#view-stocks .stk-rt{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+#view-stocks .stk-val{font-size:14.5px;font-weight:900;direction:ltr;font-variant-numeric:tabular-nums}
+#view-stocks .stk-pct{font-size:11px;font-weight:800;direction:ltr;font-variant-numeric:tabular-nums;padding:2px 7px;border-radius:7px}
+#view-stocks .stk-pct.up{color:var(--green);background:rgba(14,203,129,.12)}
+#view-stocks .stk-pct.dn{color:var(--red);background:rgba(246,70,93,.12)}
+#view-stocks .stk-pct.flat{color:var(--muted);background:var(--panel2)}
+#view-stocks .stk-note{margin:10px 16px 0;font-size:11px;line-height:1.8;color:var(--muted)}
+#view-stocks .stk-note.warn{color:#ffb4a8}
+#view-stocks .stk-empty{padding:30px 18px;text-align:center;color:var(--muted);font-size:12.5px;line-height:1.9;background:var(--panel);border:1px dashed var(--border);border-radius:16px}
+#view-stocks .stk-empty .stk-eico{display:inline-grid;place-items:center;width:54px;height:54px;border-radius:16px;margin-bottom:12px;color:var(--gold2);background:rgba(224,166,21,.10);border:1px solid rgba(224,166,21,.26)}
+#view-stocks .stk-empty .stk-eico svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#view-stocks .stk-empty b{display:block;color:var(--txt);font-size:14.5px;margin-bottom:4px}
+#view-stocks .stk-empty p{margin:0 auto;max-width:270px}
+#view-stocks .stk-btn{display:inline-block;margin-top:14px;font-family:inherit;font-size:12.5px;font-weight:900;color:#141414;background:linear-gradient(90deg,var(--gold1),var(--gold2));border:0;border-radius:11px;padding:10px 20px;text-decoration:none;cursor:pointer}
+#view-stocks .stk-sk{padding:14px 14px;border-bottom:1px solid var(--border);display:flex;gap:11px;align-items:center}
+#view-stocks .stk-sk i{display:block;height:12px;border-radius:6px;background:linear-gradient(90deg,var(--panel2) 25%,var(--border) 37%,var(--panel2) 63%);background-size:400% 100%;animation:stkSh 1.3s ease infinite}
+@keyframes stkSh{0%{background-position:100% 0}100%{background-position:0 0}}
+html[data-theme=light] #view-stocks .stk-hero{background:linear-gradient(140deg,rgba(224,166,21,.14),rgba(255,255,255,0) 58%),linear-gradient(180deg,#fff,#f2f5fa);box-shadow:0 8px 22px rgba(13,20,33,.08)}
+html[data-theme=light] #view-stocks .stk-hero::after{background:radial-gradient(circle,rgba(224,166,21,.16),rgba(224,166,21,0) 68%)}
+html[data-theme=light] #view-stocks .stk-hero .pnl.up{background:rgba(11,138,84,.10);border-color:rgba(11,138,84,.30)}
+html[data-theme=light] #view-stocks .stk-hero .pnl.dn{background:rgba(198,40,64,.10);border-color:rgba(198,40,64,.30)}
+html[data-theme=light] #view-stocks .stk-card{background:#fff;box-shadow:0 2px 8px rgba(13,20,33,.05)}
+html[data-theme=light] #view-stocks .stk-empty{background:#fff}
+html[data-theme=light] #view-stocks .stk-logo{background:linear-gradient(135deg,rgba(199,154,38,.18),rgba(199,154,38,.04));border-color:rgba(148,106,0,.28);color:#946a00}
+html[data-theme=light] #view-stocks .stk-pct.up{background:rgba(11,138,84,.10)}
+html[data-theme=light] #view-stocks .stk-pct.dn{background:rgba(198,40,64,.10)}
+@media (max-width:360px){#view-stocks .stk-hero .big{font-size:29px}#view-stocks .stk-card b{font-size:13.5px}#view-stocks .stk-card small{font-size:9.5px}}
+</style>
+</head>
 <body>
 <div class="hdr">
 <button aria-label="رجوع" class="icobtn" data-w-click="a1">
@@ -247,6 +309,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <button class="on" data-v="overview" data-w-click="a4">نظرة عامة</button>
 <button data-v="spot" data-w-click="a5">فورية</button>
 <button data-v="futures" data-w-click="a6">العقود الآجلة</button>
+<button data-v="stocks" id="stkTab" type="button">الأسهم</button>
 <button data-v="funding" data-w-click="a7">التمويل</button>
 </div>
 <!-- ===== OVERVIEW VIEW ===== -->
@@ -340,6 +403,22 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <div class="lsthead"><span class="h1">الأصل</span><span class="h2">الكمية / القيمة</span></div>
 <div aria-busy="true" class="list" id="futList"></div>
 </div>
+<!-- ===== STOCKS VIEW ===== -->
+<div class="accview" id="view-stocks">
+<div class="hero stk-hero">
+<div class="lbl"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"></path></svg><span>إجمالي الأسهم والنقد</span></div>
+<div class="big" id="stkBig">—</div>
+<div class="pnl" id="stkDay"><span class="cur">آخر 24 ساعة</span><span id="stkDayVal">—</span></div>
+</div>
+<div class="stk-cards">
+<div class="stk-card"><small>قيمة الأسهم</small><b id="stkVal">—</b></div>
+<div class="stk-card"><small>نقد الأسهم</small><b id="stkCash">—</b></div>
+<div class="stk-card"><small>عدد الأسهم</small><b id="stkCnt">—</b></div>
+</div>
+<div class="lsthead"><span class="h1">أسهمي</span><span class="h2" id="stkAsOf">—</span></div>
+<div aria-busy="true" class="list" id="stkList"></div>
+<p class="stk-note" id="stkNote"></p>
+</div>
 <!-- ===== FUNDING / TRANSFER VIEW ===== -->
 <div class="accview" id="view-funding">
 <div class="xfer">
@@ -354,7 +433,6 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <button class="go" data-w-click="a20" id="xGo">تأكيد التحويل</button>
 </div>
 </div>
-<div id="walletStocksBlock"></div>
 <nav class="bnav">
 <a href="index.html"><svg viewbox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"></path></svg><span data-i18n="navHome">الرئيسية</span></a>
 <a href="markets.html"><svg viewbox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M21 7v5h-5"></path></svg><span data-i18n="navMarkets">الأسواق</span></a>
@@ -407,7 +485,7 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 </div>
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
 <script src="wallet.js?v=display-en-20261212-1"></script>
-<script src="wallet-stocks-block.js?v=stx-2"></script>
+<script src="wallet-stocks-tab.js?v=stk-2"></script>
 <script src="futures-fix-4.js?v=fx4-3"></script>
 </body>
 </html>

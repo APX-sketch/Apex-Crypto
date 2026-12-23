@@ -1,0 +1,128 @@
+/* Apex pages — theme fixes + coin detail page styles (index / wallet / notifications)
+   يعتمد على متغيرات i18n.js: --bg --panel --panel2 --border --txt --muted --gold1 --gold2 --green --red */
+[hidden]{display:none!important}
+
+/* ============ الوضع الفاتح — خلفيات كانت ثابتة داكنة ============ */
+html[data-theme=light] .hdr,
+html[data-theme=light] #walletView .hdr,
+html[data-theme=light] .dhead,
+html[data-theme=light] .sheet .sh-top,
+html[data-theme=light] .scan-top,
+html[data-theme=light] .sup-head,
+html[data-theme=light] .wp-header{
+  background:linear-gradient(180deg,#ffffff,#f1f4f9);
+  box-shadow:0 4px 14px rgba(13,20,33,.05)}
+html[data-theme=light] .bnav{background:#ffffff;box-shadow:0 -4px 16px rgba(13,20,33,.06)}
+html[data-theme=light] .hero{background:linear-gradient(140deg,rgba(224,166,21,.12),rgba(255,255,255,0) 58%),linear-gradient(180deg,#fff,#f2f5fa);box-shadow:0 8px 22px rgba(13,20,33,.08)}
+html[data-theme=light] .market-sort{color:var(--muted)}
+html[data-theme=light] .sheet,
+html[data-theme=light] .sheet .sh-body{background:var(--bg)}
+html[data-theme=light] .sheet .grp,
+html[data-theme=light] .sheet .row{background:var(--panel)}
+html[data-theme=light] #toast{background:#0d1421;color:#fff}
+
+/* ============ صفحة تفاصيل العملة داخل المحفظة (wp-*) ============ */
+body.wp-currency-open{overflow:hidden}
+body.wp-currency-open>*:not(#walletCurrencyPage){visibility:hidden}
+.wp-page{position:fixed;inset:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;z-index:90;
+  background:var(--bg);color:var(--txt);overflow-y:auto;-webkit-overflow-scrolling:touch;
+  padding:0 0 calc(28px + env(safe-area-inset-bottom));font-family:'Segoe UI',Tahoma,system-ui,sans-serif}
+.wp-page *{box-sizing:border-box}
+.wp-page svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.wp-header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:10px;
+  padding:calc(12px + env(safe-area-inset-top)) 14px 12px;
+  background:linear-gradient(135deg,#1b1f24,#0f1216);border-bottom:1px solid var(--border)}
+.wp-back{width:38px;height:38px;flex:0 0 auto;display:grid;place-items:center;border-radius:11px;
+  background:var(--panel2);border:1px solid var(--border);color:var(--txt);text-decoration:none;cursor:pointer}
+.wp-back svg{width:19px;height:19px}
+.wp-heading{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.35}
+.wp-heading small{font-size:10.5px;font-weight:700;color:var(--muted)}
+.wp-heading b{font-size:16px;font-weight:900}
+.wp-refresh{width:38px;height:38px;flex:0 0 auto;display:grid;place-items:center;border-radius:11px;cursor:pointer;
+  background:var(--panel2);border:1px solid var(--border);color:var(--txt)}
+.wp-refresh svg{width:18px;height:18px}
+.wp-switch{max-width:120px;height:38px;border-radius:11px;background:var(--panel2);border:1px solid var(--border);
+  color:var(--txt);font-family:inherit;font-size:12.5px;font-weight:800;padding:0 8px}
+.wp-page button{font-family:inherit;cursor:pointer}
+.wp-page button:disabled{opacity:.5;cursor:default}
+.wp-identity{display:flex;align-items:center;gap:12px;padding:16px 16px 6px}
+.wp-logo{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;overflow:hidden;flex:none;
+  background:linear-gradient(135deg,rgba(224,166,21,.18),rgba(224,166,21,.04));border:1px solid rgba(224,166,21,.28)}
+.wp-logo img{width:100%;height:100%;object-fit:contain;padding:6px}
+.wp-identity h1{font-size:17px;font-weight:900;line-height:1.3;margin:0}
+.wp-symbol{display:inline-block;margin-top:2px;font-size:11.5px;font-weight:800;color:var(--muted);direction:ltr}
+.wp-market{display:flex;align-items:baseline;gap:10px;padding:4px 16px 12px}
+.wp-price{font-size:25px;font-weight:900;direction:ltr;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
+.wp-change{font-size:12.5px;font-weight:800;direction:ltr;color:var(--green)}
+.wp-change.negative{color:var(--red)}
+.wp-chart-wrap{position:relative;margin:0 14px;padding:8px 8px 6px;border-radius:18px;
+  background:var(--panel);border:1px solid var(--border)}
+.wp-chart{width:100%;min-height:172px;display:flex;align-items:center;justify-content:center}
+.wp-chart svg{width:100%;height:auto;display:block;overflow:visible}
+.wp-chart .wp-line{fill:none;stroke:var(--gold2);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.wp-chart .wp-grid{fill:none;stroke:var(--border);stroke-width:1;stroke-dasharray:3 5}
+.wp-chart-notice{display:block;text-align:center;font-size:12px;font-weight:700;color:var(--muted);padding:4px 0 6px}
+.wp-chart:empty+:not(.wp-chart-notice){display:none}
+.wp-ranges{display:flex;gap:8px;margin:12px 16px 4px}
+.wp-range{flex:1;padding:9px 0;border-radius:11px;background:var(--panel);border:1px solid var(--border);
+  color:var(--muted);font-size:12.5px;font-weight:800;font-family:inherit}
+.wp-range.on{background:linear-gradient(135deg,var(--gold1),var(--gold2));border-color:transparent;color:#231a02}
+.wp-summary{margin:14px;padding:15px 16px;border-radius:18px;background:var(--panel);border:1px solid var(--border)}
+.wp-summary-title{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;color:var(--muted)}
+.wp-summary-title b{font-size:13px;color:var(--txt);direction:ltr;font-variant-numeric:tabular-nums}
+.wp-summary-value{font-size:23px;font-weight:900;margin-top:8px;direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
+.wp-muted{color:var(--muted);font-size:12.5px;font-weight:700}
+.wp-summary-details{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.wp-summary-details>div{background:var(--panel2);border:1px solid var(--border);border-radius:13px;padding:10px 12px;min-width:0}
+.wp-summary-details span{display:block;font-size:10.5px;font-weight:700;color:var(--muted);margin-bottom:4px}
+.wp-summary-details b{display:block;font-size:12.5px;font-weight:900;direction:ltr;text-align:right;font-variant-numeric:tabular-nums;word-break:break-word}
+.wp-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 14px}
+.wp-action{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:14px;
+  font-size:13.5px;font-weight:900;font-family:inherit;border:1px solid transparent}
+.wp-action svg{width:18px;height:18px}
+.wp-action.primary{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02}
+.wp-action.secondary{background:var(--panel2);border-color:var(--border);color:var(--txt)}
+.wp-fee-note{margin:9px 16px 0;font-size:11px;font-weight:700;color:var(--muted);text-align:center}
+.wp-status{margin:10px 16px 0;font-size:12.5px;font-weight:800;color:var(--muted);text-align:center;line-height:1.8}
+.wp-status:empty{display:none}
+.wp-status.error{color:var(--red)}
+.wp-retry{display:block;margin:10px auto 0;padding:9px 18px;border-radius:11px;background:var(--panel2);
+  border:1px solid var(--border);color:var(--gold2);font-size:12.5px;font-weight:900;font-family:inherit}
+.wp-convert{margin:14px;padding:15px 16px;border-radius:18px;background:var(--panel);border:1px solid var(--border);display:flex;flex-direction:column;gap:12px}
+.wp-field{display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:800;color:var(--muted)}
+.wp-field input,.wp-field select,.wp-modal select,.wp-modal input{width:100%;height:46px;border-radius:12px;
+  background:var(--panel2);border:1px solid var(--border);color:var(--txt);font-family:inherit;font-size:14px;font-weight:800;padding:0 12px;outline:none}
+.wp-field input:focus,.wp-field select:focus,.wp-modal select:focus,.wp-modal input:focus{border-color:var(--gold2)}
+.wp-field>div{display:flex;gap:8px;align-items:center}
+.wp-field>div input{flex:1;min-width:0}
+.wp-max{height:46px;padding:0 12px;border-radius:12px;background:var(--panel);border:1px solid var(--border);
+  color:var(--gold2);font-size:11.5px;font-weight:900;font-family:inherit;white-space:nowrap}
+.wp-button{height:46px;border-radius:12px;border:0;background:linear-gradient(135deg,var(--gold1),var(--gold2));
+  color:#231a02;font-size:13.5px;font-weight:900;font-family:inherit;padding:0 14px}
+.wp-pair{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;font-weight:700;color:var(--muted);padding:7px 0;border-bottom:1px dashed var(--border)}
+.wp-pair b{color:var(--txt);font-size:12.5px;font-weight:900;direction:ltr;font-variant-numeric:tabular-nums;text-align:right}
+.wp-note,.wp-modal-note{font-size:11px;font-weight:700;line-height:1.85;color:var(--muted)}
+.wp-modal{position:fixed;inset:0;z-index:120;display:flex;align-items:flex-end;justify-content:center;background:rgba(4,7,10,.62);backdrop-filter:blur(3px)}
+.wp-modal-panel{width:100%;max-width:480px;max-height:88vh;overflow-y:auto;background:var(--panel);
+  border:1px solid var(--border);border-radius:20px 20px 0 0;padding:14px 16px calc(20px + env(safe-area-inset-bottom))}
+.wp-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.wp-modal-head h2{font-size:16px;font-weight:900;margin:0}
+.wp-close{width:34px;height:34px;border-radius:10px;background:var(--panel2);border:1px solid var(--border);color:var(--txt);font-size:18px;font-weight:800;line-height:1}
+.wp-modal .wp-field{margin-bottom:12px}
+.wp-breakdown{margin:12px 0;padding:12px;border-radius:14px;background:var(--panel2);border:1px solid var(--border)}
+.wp-source{font-size:10.5px;font-weight:700;color:var(--muted);margin-top:8px;line-height:1.8}
+.wp-edit{background:none;border:0;color:var(--gold2);font-size:11.5px;font-weight:900;padding:0;text-decoration:underline}
+
+/* الوضع الفاتح لصفحة العملة */
+html[data-theme=light] .wp-page{background:var(--bg)}
+html[data-theme=light] .wp-chart-wrap,html[data-theme=light] .wp-summary,html[data-theme=light] .wp-convert{
+  background:#fff;box-shadow:0 2px 10px rgba(13,20,33,.05)}
+html[data-theme=light] .wp-chart .wp-grid{stroke:#e2e7ef}
+html[data-theme=light] .wp-modal{background:rgba(13,20,33,.42)}
+html[data-theme=light] .wp-modal-panel{background:#fff;box-shadow:0 -12px 40px rgba(13,20,33,.18)}
+html[data-theme=light] .wp-action.secondary,html[data-theme=light] .wp-range,html[data-theme=light] .wp-summary-details>div,
+html[data-theme=light] .wp-field input,html[data-theme=light] .wp-field select,html[data-theme=light] .wp-breakdown{
+  background:var(--panel2)}
+
+/* ============ صفحات أقصر منصة (الإشعارات) ============ */
+.nf-empty,.nf-error{padding:46px 18px;text-align:center;color:var(--muted);font-size:13px;font-weight:700;line-height:1.9}
