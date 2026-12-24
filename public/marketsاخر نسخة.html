@@ -22,9 +22,9 @@
 }
 html[data-theme=light]{--bg:#f6f8fb;--panel:#ffffff;--panel2:#eef1f6;--border:#e2e7ef;--txt:#0d1421;--muted:#6b7686;}
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{height:100%}
+html{height:100%}
 body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);color:var(--txt);
-  max-width:480px;margin:0 auto;padding-bottom:76px;min-height:100vh;position:relative;overflow-x:hidden}
+  max-width:480px;margin:0 auto;padding-bottom:calc(122px + env(safe-area-inset-bottom));min-height:100vh;position:relative;overflow-x:hidden}
 .hdr{display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 14px 10px;
   background:linear-gradient(135deg,#1b1f24,#0f1216);position:sticky;top:0;z-index:20;border-bottom:1px solid var(--border)}
 html[data-theme=light] .hdr{background:linear-gradient(135deg,#ffffff,#eef1f6)}
@@ -227,9 +227,8 @@ html[data-theme=light] .bnav{background:#ffffff}
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
 <link href="markets-tradfi.css?v=tfx-6" rel="stylesheet"/>
 <script src="tradfi-chart.js?v=tradfi-2"></script>
-<script src="markets-tradfi.js?v=tfx-11"></script>
-<link href="stocks-asset.css?v=stx-3" rel="stylesheet"/>
-<script src="stocks-asset.js?v=stx-3"></script>
+<script src="markets-tradfi.js?v=tfx-12"></script>
+<script src="stocks-trade.js?v=trade-1"></script>
 <style>
 /* ===== تبويب المفضلة: شبكة بطاقات بعمودين (نمط منصات التداول) ===== */
 .fvg-wrap{padding:12px 12px 0}

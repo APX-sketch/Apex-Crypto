@@ -17,14 +17,14 @@
   var S = {
     vis: false, pushed: false, item: null, quote: null,
     symbol: '', code: '', name: '', mkt: 'us',
-    interval: '1h', bars: [], more: false, loadingBars: false,
+    interval: '1h', ctype: 'line', bars: [], more: false, loadingBars: false,
     side: 'buy', otype: 'market', limit: '', qty: '',
     pf: null, pfAt: 0, pfErr: false, guest: false, fee: 0.002, fx: 0,
     tab: 'positions', busy: false, reqKey: ''
   };
 
   var root, panel, scrollEl, codeEl, mkEl, nameEl, pxEl, chgEl, monoEl, logoImg, cv, ctx;
-  var intsEl, cvld, statsEl, sideEl, typeEl, limRow, limInp, limCc, qtyInp, pctsEl, sumEl, availEl;
+  var intsEl, ctypeEl, cvld, statsEl, sideEl, typeEl, limRow, limInp, limCc, qtyInp, pctsEl, sumEl, availEl;
   var submitEl, formEl, guestEl, tabsEl, listEl, toastEl;
   var built = false, bodyOv = '', timer = null, toastT = null;
 
@@ -143,6 +143,11 @@
     '.stx-card{background:var(--sp);border:1px solid var(--sbd);border-radius:16px;padding:12px}' +
     '.stx-chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px;scrollbar-width:none}' +
     '.stx-chips::-webkit-scrollbar{display:none}' +
+    '.stx-cvhead{display:flex;align-items:center;gap:8px;margin-bottom:8px}' +
+    '.stx-cvhead .stx-chips{margin-bottom:0;flex:1;min-width:0}' +
+    '.stx-ctype{flex:0 0 auto;display:inline-flex;gap:3px;background:var(--sp2);border:1px solid var(--sbd);border-radius:10px;padding:3px}' +
+    '.stx-ctype button{height:28px;padding:0 11px;border:0;border-radius:8px;background:transparent;color:var(--sm);font-family:inherit;font-size:11.5px;font-weight:800;cursor:pointer}' +
+    '.stx-ctype button.on{background:var(--sp);color:var(--st);box-shadow:0 1px 5px rgba(0,0,0,.18)}' +
     '.stx-chip{flex:0 0 auto;padding:6px 12px;border-radius:999px;border:1px solid var(--sbd);background:var(--sp2);color:var(--sm);' +
     '  font-family:inherit;font-size:12px;font-weight:800;cursor:pointer}' +
     '.stx-chip.on{background:linear-gradient(135deg,var(--sg1),var(--sg2));color:#231a02;border-color:transparent}' +
@@ -247,8 +252,11 @@
       '  </div>' +
       '  <div class="stx-scroll" id="stxScroll">' +
       '    <section class="stx-card">' +
-      '      <div class="stx-chips" id="stxInts"></div>' +
-      '      <div class="stx-cvwrap"><canvas id="stxCv"></canvas><div class="stx-cvld" id="stxCvld">جارٍ تحميل الشموع…</div></div>' +
+      '      <div class="stx-cvhead">' +
+      '        <div class="stx-ctype" id="stxCtype"><button type="button" data-c="line" class="on">خطي</button><button type="button" data-c="candle">شموع</button></div>' +
+      '        <div class="stx-chips" id="stxInts"></div>' +
+      '      </div>' +
+      '      <div class="stx-cvwrap"><canvas id="stxCv"></canvas><div class="stx-cvld" id="stxCvld">جارٍ تحميل الرسم…</div></div>' +
       '      <div class="stx-stats" id="stxStats"></div>' +
       '    </section>' +
       '    <section class="stx-card" id="stxForm">' +
@@ -287,7 +295,7 @@
     monoEl = document.getElementById('stxMono'); logoImg = document.getElementById('stxLogo');
     scrollEl = document.getElementById('stxScroll');
     cv = document.getElementById('stxCv'); cvld = document.getElementById('stxCvld'); statsEl = document.getElementById('stxStats');
-    intsEl = document.getElementById('stxInts');
+    intsEl = document.getElementById('stxInts'); ctypeEl = document.getElementById('stxCtype');
     sideEl = document.getElementById('stxSide'); typeEl = document.getElementById('stxType');
     limRow = document.getElementById('stxLimRow'); limInp = document.getElementById('stxLim'); limCc = document.getElementById('stxLimCc');
     qtyInp = document.getElementById('stxQty'); pctsEl = document.getElementById('stxPcts');
@@ -308,6 +316,12 @@
       var iv = b.getAttribute('data-i');
       if (iv === S.interval) return;
       S.interval = iv; paintInts(); loadKlines();
+    });
+    ctypeEl.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-c]'); if (!b) return;
+      var c = b.getAttribute('data-c') === 'candle' ? 'candle' : 'line';
+      if (c === S.ctype) return;
+      S.ctype = c; paintCtype(); drawChart();
     });
 
     sideEl.addEventListener('click', function (e) {
@@ -374,7 +388,7 @@
     S.quote = opts.quote || S.quote || null;
     if (!S.quote || !(Number(S.quote.price) > 0)) S.quote = null;
     S.side = 'buy'; S.otype = 'market'; S.limit = ''; S.qty = ''; S.reqKey = '';
-    S.tab = 'positions'; S.bars = []; S.more = false; S.loadingBars = false;
+    S.tab = 'positions'; S.ctype = 'line'; S.bars = []; S.more = false; S.loadingBars = false;
     S.busy = false; S.pfErr = false;
     if (S.interval === '1h' || INTS.filter(function (x) { return x[0] === S.interval; }).length === 0) S.interval = '1h';
     S.vis = true;
@@ -383,8 +397,8 @@
     if (!S.pushed) { try { history.pushState({ stx: 1 }, ''); S.pushed = true; } catch (e) { } }
     limInp.value = ''; qtyInp.value = '';
     intsEl.querySelectorAll('.stx-chip').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-i') === S.interval); });
-    paintHeader(); paintInts(); paintTabs();
-    cvld.hidden = false; cvld.textContent = 'جارٍ تحميل الشموع…';
+    paintHeader(); paintInts(); paintCtype(); paintTabs();
+    cvld.hidden = false; cvld.textContent = 'جارٍ تحميل الرسم…';
     statsEl.innerHTML = '';
     renderList();
     paintOrder();
@@ -461,14 +475,20 @@
   }
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
-  /* ------------------------------ الشموع ------------------------------ */
+  /* ------------------------------ الرسم البياني ------------------------------ */
   function paintInts() {
     intsEl.querySelectorAll('.stx-chip').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-i') === S.interval); });
+  }
+  function paintCtype() {
+    if (!ctypeEl) return;
+    ctypeEl.querySelectorAll('button[data-c]').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-c') === S.ctype);
+    });
   }
   function loadKlines() {
     if (!S.symbol) return;
     S.loadingBars = true;
-    cvld.hidden = false; cvld.textContent = 'جارٍ تحميل الشموع…';
+    cvld.hidden = false; cvld.textContent = 'جارٍ تحميل الرسم…';
     var sig = S.symbol + '|' + S.interval;
     apiJson('/api/stocks/klines?symbol=' + encodeURIComponent(S.symbol) + '&interval=' + encodeURIComponent(S.interval) + '&limit=200')
       .then(function (b) {
@@ -476,12 +496,12 @@
         S.bars = b.bars || []; S.more = !!b.more;
         drawChart(); paintStats();
         if (S.bars.length) cvld.hidden = true;
-        else { cvld.hidden = false; cvld.textContent = 'لا توجد شموع متاحة لهذه الفترة'; }
+        else { cvld.hidden = false; cvld.textContent = 'لا توجد بيانات لهذه الفترة'; }
       })
       .catch(function (e) {
         if (sig !== (S.symbol + '|' + S.interval)) return;
         cvld.hidden = false;
-        cvld.textContent = e && e.code === 401 ? 'سجّل الدخول لعرض الشموع' : 'تعذّر تحميل الشموع — أعد المحاولة';
+        cvld.textContent = e && e.code === 401 ? 'سجّل الدخول لعرض الرسم' : 'تعذّر تحميل الرسم — أعد المحاولة';
       })
       .finally(function () { S.loadingBars = false; });
   }
@@ -532,18 +552,9 @@
       g.beginPath(); g.moveTo(padL, gy + 0.5); g.lineTo(w - padR, gy + 0.5); g.stroke();
       g.fillStyle = txtC; g.fillText(fmtPx(pv), w - padR + 5, gy);
     }
-    for (var c = 0; c < bars.length; c++) {
-      var b = bars[c], up = b[4] >= b[1], col = up ? '#0ecb81' : '#f6465d';
-      var cx = X(c);
-      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1;
-      g.beginPath(); g.moveTo(cx, Y(b[2])); g.lineTo(cx, Y(b[3])); g.stroke();
-      var top = Y(Math.max(b[1], b[4])), bot = Y(Math.min(b[1], b[4])), bh = Math.max(1, bot - top);
-      if (bodyW <= 1.4) g.fillRect(cx - 0.5, top, 1, bh);
-      else g.fillRect(cx - bodyW / 2, top, bodyW, bh);
-    }
     var closes = bars.map(function (x) { return x[4]; });
-    function line(vals, color) {
-      g.strokeStyle = color; g.lineWidth = 1.2; g.beginPath();
+    function line(vals, color, width) {
+      g.strokeStyle = color; g.lineWidth = width || 1.2; g.beginPath();
       var begun = false;
       for (var i2 = 0; i2 < vals.length; i2++) {
         if (vals[i2] == null) { begun = false; continue; }
@@ -552,8 +563,39 @@
       }
       g.stroke();
     }
-    line(sma(closes, 7), light ? '#d99a00' : '#f0b429');
-    line(sma(closes, 25), light ? '#2f6fe0' : '#4b8bf4');
+    if (S.ctype === 'candle') {
+      for (var c = 0; c < bars.length; c++) {
+        var b = bars[c], up = b[4] >= b[1], col = up ? '#0ecb81' : '#f6465d';
+        var cx = X(c);
+        g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1;
+        g.beginPath(); g.moveTo(cx, Y(b[2])); g.lineTo(cx, Y(b[3])); g.stroke();
+        var top = Y(Math.max(b[1], b[4])), bot = Y(Math.min(b[1], b[4])), bh = Math.max(1, bot - top);
+        if (bodyW <= 1.4) g.fillRect(cx - 0.5, top, 1, bh);
+        else g.fillRect(cx - bodyW / 2, top, bodyW, bh);
+      }
+      line(sma(closes, 7), light ? '#d99a00' : '#f0b429');
+      line(sma(closes, 25), light ? '#2f6fe0' : '#4b8bf4');
+    } else {
+      /* الوضع الخطي (الافتراضي): خط الإغلاق + تعبئة متدرّجة بلون الاتجاه */
+      var trendUp = closes[closes.length - 1] >= closes[0];
+      var lc = trendUp ? '#0ecb81' : '#f6465d';
+      var baseY = padT + priceH;
+      g.beginPath();
+      for (var i3 = 0; i3 < closes.length; i3++) {
+        var px3 = X(i3), py3 = Y(closes[i3]);
+        if (i3 === 0) g.moveTo(px3, py3); else g.lineTo(px3, py3);
+      }
+      g.lineTo(X(closes.length - 1), baseY);
+      g.lineTo(X(0), baseY);
+      g.closePath();
+      var grad = g.createLinearGradient(0, padT, 0, baseY);
+      grad.addColorStop(0, trendUp ? 'rgba(14,203,129,.26)' : 'rgba(246,70,93,.26)');
+      grad.addColorStop(1, trendUp ? 'rgba(14,203,129,0)' : 'rgba(246,70,93,0)');
+      g.fillStyle = grad; g.fill();
+      line(closes, lc, 2);
+      g.beginPath(); g.arc(X(closes.length - 1), Y(closes[closes.length - 1]), 3, 0, Math.PI * 2);
+      g.fillStyle = lc; g.fill();
+    }
     var last = bars[bars.length - 1][4];
     if (last >= min && last <= max) {
       var ly = Y(last);
