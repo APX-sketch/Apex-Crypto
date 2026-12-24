@@ -668,28 +668,13 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <div class="mkt-tabs">
 <div class="mkt-tab on" data-chart-event="event-243" data-mk="book">قائمة الطلب</div>
 <div class="mkt-tab" data-chart-event="event-244" data-mk="depth">مخطط الطلبات</div>
-<div class="mkt-tab account-only" data-chart-event="event-245" data-mk="trades">تنفيذاتي</div>
+<div class="mkt-tab" data-chart-event="event-245" data-mk="trades">التداولات</div>
 <div class="mkt-tab" data-chart-event="event-246" data-mk="grid">الشبكة</div>
 </div>
 <div id="mkBook"></div>
 <div id="mkDepth" style="display:none"></div>
 <div id="mkTrades" style="display:none"></div>
-<div id="mkGrid" style="display:none">
-<div class="grid-wrap">
-<div class="grid-intro">التداول بالشبكة (<b>Grid</b>) — يشتري ويبيع تلقائياً ضمن نطاق سعري محدد. حدّد النطاق الأعلى والأدنى وعدد الشبكات.</div>
-<div class="grid-form">
-<div class="gfld"><span>السعر الأعلى</span><input id="gUpper" inputmode="decimal" placeholder="0" type="text"/><em id="gQc1">USDT</em></div>
-<div class="gfld"><span>السعر الأدنى</span><input id="gLower" inputmode="decimal" placeholder="0" type="text"/><em id="gQc2">USDT</em></div>
-<div class="gfld"><span>عدد الشبكات</span><input id="gCount" inputmode="numeric" placeholder="10" type="text"/><em>شبكة</em></div>
-<div class="gfld"><span>الاستثمار</span><input id="gInvest" inputmode="decimal" placeholder="0" type="text"/><em id="gQc3">USDT</em></div>
-<div class="grid-prefill"><button class="pct" data-chart-event="event-272">نطاق تلقائي ±٪10</button></div>
-<div class="grid-calc" id="gridCalc"></div>
-<button class="confirm buy" data-chart-event="event-274" style="margin-top:6px">إنشاء شبكة</button>
-</div>
-<div class="grid-active" id="gridActive"></div>
-</div>
-</div>
-</div>
+<div id="mkGrid" style="display:none"><div id="netWrap"><div class="mk-empty">جارٍ جلب الشبكات من Binance…</div></div></div>
 <div class="account-only" id="pendBox" style="display:none">
 <div class="seclbl">الأوامر المعلّقة <span id="pendCnt">0</span></div>
 <div class="pendwrap" id="pendList"></div>
@@ -882,7 +867,35 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <script src="/lib/lightweight-charts.js"></script>
 <script src="trading-chart-fix.js?v=chartfix-1"></script>
 <script src="apx-coin.js"></script>
-<script src="trading-update-3.js?v=chart-info-2"></script>
+<style>
+/* ===== التداولات (أحدث صفقات السوق) ===== */
+.tr-p.up{color:var(--green)}.tr-p.down{color:var(--red)}
+.tr-a{font-variant-numeric:tabular-nums}
+.tr-chain{display:flex;justify-content:space-between;align-items:center;padding:2px 10px 6px;font-size:11px;color:var(--mut)}
+.tr-ttl{font-weight:800;color:var(--txt)}
+.tr-live{display:inline-flex;align-items:center;gap:5px;color:var(--green);font-weight:700}
+.tr-live i{width:6px;height:6px;border-radius:50%;background:var(--green);animation:trPulse 1.4s infinite}
+@keyframes trPulse{0%,100%{opacity:1}50%{opacity:.25}}
+/* ===== الشبكة (شبكات الإيداع/السحب من Binance) ===== */
+.net-top{display:flex;justify-content:space-between;align-items:center;padding:4px 10px 8px;font-size:12.5px;font-weight:800}
+.net-coin em{color:var(--mut);font-style:normal;font-weight:700;font-size:11.5px}
+.net-src{color:var(--gold2);font-size:11px;font-weight:800}
+.net-head,.net-row{display:flex;align-items:center;font-size:11.5px;padding:5px 10px}
+.net-head{color:var(--mut);font-size:10.5px;font-weight:700}
+.net-head span,.net-row>span{flex:1}
+.net-head span:first-child,.net-row>.net-nm{flex:1.5}
+.net-head span:nth-child(2),.net-head span:nth-child(3),.net-row>.net-st{text-align:center}
+.net-row>.net-st:last-child{text-align:end}
+.net-nm b{display:block;font-size:12px;font-weight:800}
+.net-nm small{display:block;color:var(--mut);font-size:10px}
+.net-st{font-weight:800}
+.net-st.ok{color:var(--green)}
+.net-st.no{color:var(--red)}
+.net-foot{color:var(--mut);font-size:10.5px;padding:8px 10px 2px;text-align:center}
+.net-retry{margin-top:8px;border:1px solid var(--line);background:var(--card2);color:var(--gold2);border-radius:8px;padding:6px 14px;font-family:inherit;font-size:12px;cursor:pointer}
+.apx-sim-notice{display:none!important}
+</style>
+<script src="trading-update-3.js?v=mktr-1"></script>
 <style>
 /* ===== Square نقاش العملة ===== */
 .sq-wrap{padding-top:6px}

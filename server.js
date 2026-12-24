@@ -2579,6 +2579,30 @@ installStocksMarket({
   log: console,
 });
 
+// ---- HK stock logos: cached public proxy (Parqet) ----
+const _hkLogoCache=new Map();
+app.get('/api/stock-logo/:sym', async (req,res)=>{
+  try{
+    const raw=String(req.params.sym||'').toUpperCase();
+    const m=/^(\d{3,5})(?:\.HK)?$/.exec(raw);
+    if(!m)return res.status(400).json({ok:false,error:'bad_symbol'});
+    const code=m[1].padStart(4,'0'), sym=code+'.HK';
+    const hit=_hkLogoCache.get(sym);
+    if(hit&&Date.now()-hit.at<24*3600*1000&&hit.buf){res.setHeader('Content-Type',hit.type);res.setHeader('Cache-Control','public,max-age=86400');return res.send(hit.buf);}
+    const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),9000);
+    let r;
+    try{r=await fetch('https://assets.parqet.com/logos/symbol/'+encodeURIComponent(sym),{signal:ctl.signal,headers:{'User-Agent':'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36','Accept':'image/*'}});}finally{clearTimeout(tm);}
+    if(!r.ok)return res.status(404).json({ok:false,error:'logo_not_found'});
+    const type=String(r.headers.get('content-type')||'image/png').split(';')[0].trim();
+    if(!/^image\//.test(type))return res.status(502).json({ok:false,error:'bad_logo'});
+    const buf=Buffer.from(await r.arrayBuffer());
+    if(!buf.length||buf.length>400000)return res.status(502).json({ok:false,error:'logo_too_large'});
+    if(_hkLogoCache.size>400)_hkLogoCache.clear();
+    _hkLogoCache.set(sym,{at:Date.now(),type,buf});
+    res.setHeader('Content-Type',type);res.setHeader('Cache-Control','public,max-age=86400');res.send(buf);
+  }catch(e){res.status(502).json({ok:false,error:'logo_unavailable'});}
+});
+
 // ---- توقّعات المباريات (توقّع): قراءة فقط من مصدر مجاني + محفظة المنصّة لكل رصيد ----
 // كاش يومي/جداول على القرص: طلب واحد لكل يوم، ولا كتابة إلا عند تنفيذ أمر أو تسوية.
 installPredict({
@@ -2722,7 +2746,7 @@ app.get('/api/trades', async (req, res) => {
     const raw = await fetchBinancePublic('/api/v3/aggTrades', new URLSearchParams({ symbol, limit: String(limit) }).toString());
     if (!Array.isArray(raw)) throw new Error('bad_trades_payload');
     const rows = raw.map(x => ({ p: Number(x.p), q: Number(x.q), t: Number(x.T), buy: x.m !== true })).filter(x => x.p > 0 && x.q > 0 && Number.isFinite(x.t));
-    return { symbol, source: 'Binance', at: Date.now(), trades: rows };
+    return { symbol, source: 'Apex', at: Date.now(), trades: rows };
   })();
   _pubTradesCache.set(symbol, { at: hit ? hit.at : 0, data: hit ? hit.data : null, inflight });
   try {
@@ -2787,8 +2811,8 @@ app.get('/api/coin/networks', async (req, res) => {
     const byCoin = await ensureBinanceNetworks();
     const c = byCoin.get(coin);
     res.setHeader('Cache-Control', 'private, max-age=300');
-    if (!c) return res.json({ ok: true, coin, name: '', networks: [], listed: false, source: 'Binance', updatedAt: _networks.at });
-    res.json({ ok: true, coin: c.coin, name: c.name, networks: c.networks, source: 'Binance', updatedAt: _networks.at });
+    if (!c) return res.json({ ok: true, coin, name: '', networks: [], listed: false, source: 'Apex', updatedAt: _networks.at });
+    res.json({ ok: true, coin: c.coin, name: c.name, networks: c.networks, source: 'Apex', updatedAt: _networks.at });
   } catch (e) {
     res.status(502).json({ error: 'networks_unavailable' });
   }
