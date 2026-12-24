@@ -430,7 +430,7 @@ async function loadKlines(older=false){
     $('chartLd').style.display='none';historyFailures=0;bindHistory();loadPerf();
     /* عند أول فتح لـAPX: شموع السيرفر توصل غير متزامنة — أعد التحميل لحين وصولها حتى لا يحتاج المستخدم يضغط زر الفريم */
   }catch(e){if(requestId!==chartLoadId||cur.s!==requestedSymbol||iv!==requestedInterval)return;
-    $('chartLd').textContent=(window.APX&&APX.is(cur.s))?'جارٍ تحميل شموع APX المحفوظة من السيرفر…':'تعذّر جلب الشموع من Binance — جارٍ إعادة المحاولة';
+    $('chartLd').textContent=(window.APX&&APX.is(cur.s))?'جارٍ تحميل شموع APX المحفوظة من السيرفر…':'تعذّر جلب الشموع — جارٍ إعادة المحاولة';
     if(!older){historyFailures++;clearTimeout(historyRetryTimer);historyRetryTimer=setTimeout(()=>{if(requestId===chartLoadId&&cur.s===requestedSymbol&&iv===requestedInterval&&!document.hidden)loadKlines();},Math.min(60000,10000*2**Math.min(historyFailures-1,3)));}
   }finally{clearTimeout(historyTimeout);if(requestId===chartLoadId){historyLoading=false;historyController=null;}}
 }
@@ -1443,13 +1443,13 @@ function renderMkTrades(){
   var el=$('mkTrades');if(!el)return;
   if(window.APX&&APX.is(cur.s)){el.innerHTML='<div class="mk-empty">APX هي عملة المنصة الداخلية — التداولات متاحة في دفتر الأوامر.</div>';return;}
   if(mktTr.sym!==cur.s||(!mktTr.rows.length&&!mktTr.at)){el.innerHTML='<div class="mk-empty">جارٍ تحميل التداولات…</div>';loadMktTrades();return;}
-  if(!mktTr.rows.length){el.innerHTML='<div class="mk-empty">لا توجد تداولات حديثة على Binance لهذا الزوج حالياً.</div>';return;}
+  if(!mktTr.rows.length){el.innerHTML='<div class="mk-empty">لا توجد تداولات حديثة لهذا الزوج حالياً.</div>';return;}
   var dd=pdec(mark);
   var rows=mktTr.rows.slice(0,50).map(function(x){
     var buy=!!x.buy,p=+x.p,amt=+x.q;
     return '<div class="tr-row"><span class="tr-t">'+timeStr(x.t)+'</span><span class="tr-p '+(buy?'up':'down')+'">'+fmt(p,dd)+'</span><span class="tr-a">'+fmt(amt,amt>=1?2:4)+'</span></div>';
   }).join('');
-  el.innerHTML='<div class="tr-chain"><span class="tr-ttl">أحدث التداولات</span><span class="tr-live"><i></i> مباشر · Binance</span></div>'
+  el.innerHTML='<div class="tr-chain"><span class="tr-ttl">أحدث التداولات</span></div>'
    +'<div class="tr-head"><span>الوقت</span><span>السعر('+quoteCcy()+')</span><span>المبلغ('+esc2(cur.b)+')</span></div>'+rows;
 }
 /* ===== (4-ب) الشبكة — شبكات الإيداع والسحب لكل عملة من Binance ===== */
@@ -1470,14 +1470,14 @@ function renderMkNetworks(){
   var el=$('netWrap');if(!el)return;
   if(window.APX&&APX.is(cur.s)){el.innerHTML='<div class="mk-empty">APX هي عملة المنصة الداخلية — لا تستخدم شبكات إيداع/سحب خارجية.</div>';return;}
   if(netState.sym!==cur.s||netState.rows===null){
-    el.innerHTML='<div class="mk-empty">جارٍ جلب الشبكات من Binance…</div>';
+    el.innerHTML='<div class="mk-empty">جارٍ جلب الشبكات…</div>';
     if(netState.sym!==cur.s||!netState.busy)loadNetworks();
     return;
   }
-  if(netState.err){el.innerHTML='<div class="mk-empty">تعذّر جلب الشبكات من Binance حالياً.<br><button type="button" class="net-retry" onclick="loadNetworks()">إعادة المحاولة</button></div>';return;}
+  if(netState.err){el.innerHTML='<div class="mk-empty">تعذّر جلب الشبكات حالياً.<br><button type="button" class="net-retry" onclick="loadNetworks()">إعادة المحاولة</button></div>';return;}
   var rows=netState.rows||[];
-  if(!rows.length){el.innerHTML='<div class="mk-empty">لا توجد شبكات إيداع/سحب لهذه العملة على Binance.</div>';return;}
-  var html='<div class="net-top"><span class="net-coin">'+esc2(cur.b)+' <em>('+rows.length+' '+(rows.length===1?'شبكة':'شبكات')+')</em></span><span class="net-src">Binance</span></div>'
+  if(!rows.length){el.innerHTML='<div class="mk-empty">لا توجد شبكات إيداع/سحب لهذه العملة.</div>';return;}
+  var html='<div class="net-top"><span class="net-coin">'+esc2(cur.b)+' <em>('+rows.length+' '+(rows.length===1?'شبكة':'شبكات')+')</em></span></div>'
    +'<div class="net-head"><span>السلسلة</span><span>إيداع</span><span>سحب</span></div>';
   html+=rows.map(function(n){
     var dOK=n.deposit===true,wOK=n.withdraw===true;
@@ -1485,7 +1485,6 @@ function renderMkNetworks(){
       +'<span class="net-st '+(dOK?'ok':'no')+'">'+(dOK?'✓ عادي':'✗ موقوف')+'</span>'
       +'<span class="net-st '+(wOK?'ok':'no')+'">'+(wOK?'✓ عادي':'✗ موقوف')+'</span></div>';
   }).join('');
-  html+='<div class="net-foot">تُجلب الشبكات مباشرة من Binance وتُحدَّث تلقائياً.</div>';
   el.innerHTML=html;
 }
 /* ===== (5) التداول بالشبكة (Grid) — محلي عبر localStorage ===== */
@@ -1563,7 +1562,7 @@ function renderInfo(d){
   row(summary,'القيمة السوقية',money(d.marketCap));row(summary,'القيمة السوقية المخففة بالكامل (FDV)',money(d.fdv));
   row(summary,'هيمنة القيمة السوقية',value(d.marketCapDominance,x=>x.toFixed(2)+'%'));
   row(summary,'حجم التداول العالمي (24 ساعة)',money(d.volume24h));
-  row(summary,'حجم هذا الزوج على Binance (24 ساعة)',amount(d.pairVolume24h)+' '+quoteCcy());
+  row(summary,'حجم هذا الزوج (24 ساعة)',amount(d.pairVolume24h)+' '+quoteCcy());
   row(summary,'العرض المتداول',amount(d.circulating)+' '+symbol);
   if(available(d.supplyRatio)){var progress=node('div','bi-progress'),fill=node('div','bi-progress-fill');fill.style.width=Math.max(0,Math.min(100,Number(d.supplyRatio)))+'%';progress.setAttribute('role','progressbar');progress.setAttribute('aria-valuemin','0');progress.setAttribute('aria-valuemax','100');progress.setAttribute('aria-valuenow',String(Math.max(0,Math.min(100,Number(d.supplyRatio)))));progress.append(fill);summary.append(progress);row(summary,'نسبة المتداول من الحد الأقصى',Number(d.supplyRatio).toFixed(2)+'%');}
   row(summary,'إجمالي العرض',amount(d.totalSupply)+' '+symbol);row(summary,'الحد الأقصى للعرض',d.infiniteSupply?'غير محدود':amount(d.maxSupply)+(available(d.maxSupply)?' '+symbol:''));
@@ -1571,8 +1570,8 @@ function renderInfo(d){
   row(summary,'أعلى سعر تاريخي (ATH)',money(d.ath)+(d.athDate?' · '+fmtDate(d.athDate):''));row(summary,'أدنى سعر تاريخي (ATL)',money(d.atl)+(d.atlDate?' · '+fmtDate(d.atlDate):''));
   detail.append(node('div','bi-heading',d.name||coinName(cur.b)));row(detail,'الرمز',symbol);row(detail,'زوج التداول',cur.s);row(detail,'تاريخ الإصدار',d.genesisDate?fmtDate(d.genesisDate):'غير متاح');
   var linkBox=node('div','info-links');Object.entries(d.links||{}).forEach(([key,url])=>{try{var u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)return;var a=node('a','',({homepage:'الموقع الرسمي',explorer:'المستكشف',twitter:'إكس',reddit:'ريديت',github:'جيتهاب'})[key]||key);a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';linkBox.append(a);}catch(_){}});
-  detail.append(linkBox);if(!linkBox.children.length)detail.append(node('p','bi-source','روابط المشروع غير متاحة في رد Binance الحالي.'));
-  var footer=node('div','bi-source','المصدر: Binance · '+(d.stale?'آخر بيانات محفوظة؛ تعذّر التحديث':'تحديث دوري')+(d.updatedAt?' · '+new Date(d.updatedAt).toLocaleString('ar'):''));body.append(footer);
+  detail.append(linkBox);if(!linkBox.children.length)detail.append(node('p','bi-source','روابط المشروع غير متاحة حالياً.'));
+  var footer=node('div','bi-source',(d.stale?'آخر بيانات محفوظة؛ تعذّر التحديث':'تحديث دوري')+(d.updatedAt?' · '+new Date(d.updatedAt).toLocaleString('ar'):''));body.append(footer);
   body.append(node('div','bi-source','غياب بيانات حقل لا يعني أن قيمته صفر. الحد الأقصى غير المتاح لا يعني عرضاً غير محدود. ATH وATL لا يُستنتجان من شموع آخر فترة.'));
 }
 setInterval(function(){if(!document.hidden&&curCView==='info')loadCoinInfo();},60000);

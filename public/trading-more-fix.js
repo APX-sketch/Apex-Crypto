@@ -1,4 +1,4 @@
-/* Apex Trading — تشغيل أيقونات «المزيد» + زر X + إزالة شارة المصدر «مباشر» وملاحظة الشبكات */
+/* Apex Trading — تشغيل أيقونات «المزيد» + زر X لإغلاق الشيت */
 (function(){
 'use strict';
 var doc=document;
@@ -68,53 +68,4 @@ doc.addEventListener('click',function(e){
   e.preventDefault();e.stopPropagation();
   try{fn();}catch(_){}
 },true);
-
-/* ===== إزالة أي شارة مصدر «مباشر» وأي ذكر للمنصة/المصدر وملاحظة الشبكات ===== */
-function labelOnly(el){
-  var t=(el.textContent||'').replace(/مباشر/g,'').replace(/Apex|Binance|بينانس|بيانسس/gi,'').replace(/[·•\-\s()\u200f\u200e]/g,'');
-  return t.length===0;
-}
-function killLabels(){
-  var w=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT,null),n,hits=[];
-  while(n=w.nextNode()){
-    var v=n.nodeValue||'';if(!v)continue;
-    if(/مباشر/.test(v))hits.push({n:n,k:'live'});
-    else if(/الشبكات/.test(v)&&(/تُجلب|مباشرة|تلقائياً|تلقائيًا/.test(v)))hits.push({n:n,k:'note'});
-    else if(/Binance|بينانس|بيانسس/i.test(v))hits.push({n:n,k:'bin'});
-  }
-  hits.forEach(function(h){
-    var node=h.n,el=node.parentElement;if(!el||!el.parentElement)return;
-    if(h.k==='bin'){
-      var nv=(node.nodeValue||'').replace(/Binance|بينانس|بيانسس/gi,'').replace(/\s*·\s*$/,'').trim();
-      node.nodeValue=nv;if(!nv)el.remove();return;
-    }
-    if(h.k==='live'){
-      var root=el;
-      while(root.parentElement&&root.parentElement!==doc.body&&labelOnly(root.parentElement))root=root.parentElement;
-      if(labelOnly(root))root.remove();else{node.nodeValue='';if(!(el.textContent||'').trim())el.remove();}
-      return;
-    }
-    /* note: «تُجلب الشبكات مباشرة وتُحدَّث تلقائياً» */
-    var r2=el;
-    for(var i=0;i<4&&r2.parentElement&&r2.parentElement!==doc.body;i++){
-      var t=(r2.parentElement.textContent||'').replace(/\s+/g,' ').trim();
-      if(t.length<=160&&/تُجلب|مباشرة|تلقائياً|تلقائيًا/.test(t))r2=r2.parentElement;else break;
-    }
-    r2.remove();
-  });
-  /* شارة اسم المصدر «Apex» أو «Binance» داخل لوحة الشبكات */
-  ['mkGrid','netWrap'].forEach(function(id){
-    var box=doc.getElementById(id);if(!box)return;
-    $$('span,div,b,small,em,strong,p',box).forEach(function(e){
-      if(e.children.length>1)return;
-      var tx=(e.textContent||'').trim();
-      if(tx.length<=12&&/^(Apex|Binance|بينانس)$/i.test(tx))e.remove();
-    });
-  });
-}
-var tl=null;
-function schedule(){if(tl)return;tl=setTimeout(function(){tl=null;try{killLabels();}catch(_){}},80);}
-if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',schedule,{once:true});else schedule();
-try{new MutationObserver(schedule).observe(doc.documentElement,{childList:true,subtree:true,characterData:true});}catch(_){}
-setInterval(schedule,2500);
 })();
