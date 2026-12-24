@@ -12,7 +12,7 @@
 (function () {
   'use strict';
 
-  var VERSION = 'tfx-11';
+  var VERSION = 'tfx-12';
   if (window.ApexTradFi && window.ApexTradFi.__v === VERSION) return;
 
   var PAGE = 60, BAR_LIMIT = 500, MAX_BARS = 6000, REFRESH_MS = 30000, QUOTE_MAX = 50;
@@ -604,6 +604,8 @@
     bindChart();
 
     window.addEventListener('popstate', function () {
+      /* صفحة تداول السهم مفتوحة فوق القائمة: الرجوع يغلقها وحدها */
+      if (window.ApexStockAsset && typeof window.ApexStockAsset.isOpen === 'function' && window.ApexStockAsset.isOpen()) return;
       if (sheetEl.classList.contains('on')) {
         closeSheet();
         if (pushed) { try { history.pushState({ tfx: 1 }, ''); } catch (e) { } }

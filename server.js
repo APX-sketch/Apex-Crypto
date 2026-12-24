@@ -325,7 +325,7 @@ const TX_PATH_CODES = [
   ['/api/wallet/convert', 'conv'], ['/api/wallet/transfer', 'xfer'],
   ['/api/wallet/internal', 'xfer'], ['/api/wallet/swap', 'conv'],
   ['/api/wallet/futures', 'fut'], ['/api/futures', 'fut'],
-  ['/api/wallet/order', 'trade'], ['/api/orders', 'trade'], ['/api/trade', 'trade'],
+  ['/api/wallet/order', 'trade'], ['/api/orders', 'trade'], ['/api/trade', 'trade'], ['/api/stocks/trade', 'trade'],
   ['/api/copy', 'copy'], ['/api/wallet/fee', 'fee'], ['/api/admin', 'adm'],
 ];
 function txCodeForPath(p, d) {
@@ -1506,6 +1506,48 @@ async function ensureSchema() {
       ' INDEX idx_referrer (referrer_id, created_at)' +
       ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
   } catch (e) { console.warn('[schema/referral]', e && e.message); }
+  // ===== تداول الأسهم (التمويل التقليدي): طلبات + حيازات (الرصيد نفسه في محفظة USDT) =====
+  try {
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS stock_orders (' +
+      ' id BIGINT AUTO_INCREMENT PRIMARY KEY,' +
+      ' user_id INT NOT NULL,' +
+      ' code VARCHAR(16) NOT NULL,' +
+      " market VARCHAR(8) NOT NULL DEFAULT 'us'," +
+      ' symbol VARCHAR(32) NULL,' +
+      ' name VARCHAR(160) NULL,' +
+      ' side VARCHAR(8) NOT NULL,' +
+      " order_type VARCHAR(10) NOT NULL DEFAULT 'market'," +
+      ' qty DECIMAL(28,10) NOT NULL DEFAULT 0,' +
+      ' limit_price DECIMAL(28,8) NULL,' +
+      ' fill_price DECIMAL(28,8) NULL,' +
+      ' fill_price_usd DECIMAL(28,8) NULL,' +
+      ' filled_qty DECIMAL(28,10) NOT NULL DEFAULT 0,' +
+      ' fee_usd DECIMAL(20,8) NOT NULL DEFAULT 0,' +
+      ' total_usd DECIMAL(24,8) NOT NULL DEFAULT 0,' +
+      ' reserve_usd DECIMAL(24,8) NOT NULL DEFAULT 0,' +
+      " status VARCHAR(16) NOT NULL DEFAULT 'open'," +
+      ' request_key VARCHAR(80) NULL,' +
+      ' created_at BIGINT NOT NULL DEFAULT 0,' +
+      ' updated_at BIGINT NOT NULL DEFAULT 0,' +
+      ' filled_at BIGINT NOT NULL DEFAULT 0,' +
+      ' UNIQUE KEY uq_stock_req (user_id, request_key),' +
+      ' INDEX idx_stock_user (user_id, created_at),' +
+      ' INDEX idx_stock_status (status, created_at)' +
+      ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS stock_holdings (' +
+      ' user_id INT NOT NULL,' +
+      ' code VARCHAR(16) NOT NULL,' +
+      " market VARCHAR(8) NOT NULL DEFAULT 'us'," +
+      ' symbol VARCHAR(32) NULL,' +
+      ' name VARCHAR(160) NULL,' +
+      ' qty DECIMAL(28,10) NOT NULL DEFAULT 0,' +
+      ' avg_cost_usd DECIMAL(28,8) NOT NULL DEFAULT 0,' +
+      ' updated_at BIGINT NOT NULL DEFAULT 0,' +
+      ' PRIMARY KEY (user_id, code, market)' +
+      ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  } catch (e) { console.warn('[schema/stocks-trade]', e && e.message); }
 }
 // ---- محتوى رسمي مبدئي للساحة (أخبار/إعلانات/تحليلات) ----
 // يُزرع مرة واحدة فقط (user_id = 0 = الحساب الرسمي) حتى لا تظهر تبويبات
@@ -8355,6 +8397,442 @@ app.post('/api/referral/apply', requireUser, async (req, res) => {
     res.status(503).json({ ok: false, error: 'referral_unavailable' });
   }
 });
+
+/* ================= تداول الأسهم والتمويل التقليدي (Stocks / TradFi) =================
+   · الخصم والإيداع من رصيد USDT الرسمي في المحفظة (store.applyDeltas → الدفتر + wallets).
+   · الحيازات في جدول stock_holdings، والأوامر والسجل في stock_orders.
+   · عمولة المنصّة 0.20% تُحسب على الخادم فقط (STOCK_FEE_RATE).
+   · تنفيذ أوامر السوق بآخر سعر موثوق؛ أوامر محدّدة تُنفَّذ تلقائياً عند بلوغ السعر.
+   ================================================================================ */
+const STOCK_FEE_RATE = (() => { const n = Number(process.env.STOCK_FEE_RATE || 0.002); return (isFinite(n) && n >= 0 && n < 0.05) ? n : 0.002; })(); // 0.20%
+const STOCK_MARKET_CC = { us: 'USD', hk: 'HKD' };
+const STOCK_CODE_RE = /^[A-Z0-9.]{1,12}$/;
+const STOCK_SYMBOL_RE = /^[A-Z0-9.:_-]{1,24}$/;
+let _stockTradeTail = Promise.resolve();
+function stockTradeSerial(fn) { const job = _stockTradeTail.then(fn, fn); _stockTradeTail = job.catch(() => {}); return job; }
+function stockMkt(v) { return String(v || 'us').toLowerCase() === 'hk' ? 'hk' : 'us'; }
+function stockCode(v) { const c = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9.]/g, ''); return STOCK_CODE_RE.test(c) ? c : ''; }
+function stockR8(x) { const n = Number(x); return isFinite(n) ? Number(n.toFixed(8)) : 0; }
+function stockQty(v) { const n = Number(v); return isFinite(n) ? Number(n.toFixed(10)) : 0; }
+function stockYahooSymbol(code, market) {
+  if (market === 'hk') { let c = String(code).replace(/\D/g, ''); if (c.length === 3) c = '0' + c; if (c.length < 3) c = c.padStart(4, '0'); return c + '.HK'; }
+  return String(code).replace(/^.*:/, '');
+}
+let _hkdUsd = { v: 0, at: 0 };
+async function stockHkdUsd() {
+  if (_hkdUsd.v > 0 && Date.now() - _hkdUsd.at < 3600 * 1000) return _hkdUsd.v;
+  try {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+    let r; try { r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/HKDUSD=X?interval=1d&range=1d', { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36', Accept: 'application/json' } }); } finally { clearTimeout(tm); }
+    if (r.ok) { const j = await r.json(); const p = Number(j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta && j.chart.result[0].meta.regularMarketPrice); if (p > 0.05 && p < 0.3) { _hkdUsd = { v: p, at: Date.now() }; return p; } }
+  } catch (e) {}
+  return _hkdUsd.v || 0.128;
+}
+const _stockPxCache = new Map();
+async function stockYahooQuote(code, market) {
+  const key = market + ':' + code;
+  const hit = _stockPxCache.get(key);
+  if (hit && Date.now() - hit.at < 12000) return hit;
+  const sym = stockYahooSymbol(code, market);
+  const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=1d&range=1d';
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+  try {
+    let r; try { r = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36', Accept: 'application/json' } }); } finally { clearTimeout(tm); }
+    if (!r.ok) throw Error('http_' + r.status);
+    const j = await r.json();
+    const res0 = (j && j.chart && j.chart.result && j.chart.result[0]) || {};
+    const meta = res0.meta || {};
+    const price = Number(meta.regularMarketPrice), prev = Number(meta.chartPreviousClose || meta.previousClose);
+    if (!(price > 0)) throw Error('no_price');
+    const out = { price, currency: String(meta.currency || STOCK_MARKET_CC[market] || 'USD').toUpperCase(), prevClose: prev > 0 ? prev : price, at: Date.now() };
+    if (_stockPxCache.size > 400) _stockPxCache.clear();
+    _stockPxCache.set(key, out);
+    return out;
+  } catch (e) { clearTimeout(tm); throw e; }
+}
+function stockInternalToken(uid) {
+  try {
+    const id = Number(uid); if (!id) return '';
+    const sid = getActiveSid(id); if (!sid) return '';
+    const payload = String(id) + '.' + (Date.now() + 2 * 60 * 1000) + '.' + sid;
+    const sig = createHmac('sha256', SESSION_SECRET).update(payload).digest();
+    return b64url(payload) + '.' + b64url(sig);
+  } catch (e) { return ''; }
+}
+/* أسعار المنصّة نفسها المستخدمة في العرض (نفس مصدر صفحة الأسهم) عبر مسار الشعار الداخلي. */
+async function stockPlatformQuotes(uid, symbols) {
+  const out = {};
+  try {
+    const tok = stockInternalToken(uid);
+    if (!tok || !symbols || !symbols.length) return out;
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 7000);
+    let r; try {
+      r = await fetch('http://127.0.0.1:' + PORT + '/api/stocks/quotes?symbols=' + encodeURIComponent(symbols.join(',')), { signal: ctl.signal, headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' } });
+    } finally { clearTimeout(tm); }
+    if (!r.ok) return out;
+    const j = await r.json();
+    const q = (j && j.quotes) || {};
+    for (const s of symbols) { const x = q[s]; const p = Number(x && x.price); if (p > 0) out[s] = { price: p, changePct: Number(x.changePct) || 0 }; }
+  } catch (e) {}
+  return out;
+}
+async function stockQuote(uid, code, market, symbol) {
+  let q = null;
+  if (symbol) {
+    const m = await stockPlatformQuotes(uid, [symbol]);
+    const p = m[symbol];
+    if (p && p.price > 0) q = { price: p.price, currency: STOCK_MARKET_CC[market] || 'USD', source: 'platform' };
+  }
+  if (!q) {
+    try { const y = await stockYahooQuote(code, market); q = { price: y.price, currency: y.currency || STOCK_MARKET_CC[market] || 'USD', source: 'yahoo' }; } catch (e) { q = null; }
+  }
+  if (!q || !(q.price > 0)) return null;
+  const cc = String(q.currency || STOCK_MARKET_CC[market] || 'USD').toUpperCase();
+  let usd = q.price;
+  if (cc !== 'USD') { const fx = await stockHkdUsd(); usd = q.price * fx; }
+  if (!(usd > 0)) return null;
+  q.priceUsd = usd; q.currency = cc;
+  return q;
+}
+async function stockReservedUsdt(uid, exec) {
+  const q = exec || pool;
+  const [rows] = await q.query("SELECT COALESCE(SUM(reserve_usd),0) AS r FROM stock_orders WHERE user_id = ? AND status = 'open' AND side = 'buy'", [Number(uid)]);
+  return Number(rows[0] && rows[0].r) || 0;
+}
+async function stockReservedQty(uid, code, market, exec) {
+  const q = exec || pool;
+  const [rows] = await q.query("SELECT COALESCE(SUM(qty),0) AS r FROM stock_orders WHERE user_id = ? AND code = ? AND market = ? AND status = 'open' AND side = 'sell'", [Number(uid), code, market]);
+  return Number(rows[0] && rows[0].r) || 0;
+}
+async function stockAvailableUsdt(uid) {
+  const su = store.findUserById(String(uid));
+  const bal = Number((su && su.balances || {}).USDT) || 0;
+  const spotLocked = Number((lockedBalances(uid) || {}).USDT) || 0;
+  const stockLocked = await stockReservedUsdt(uid);
+  return Math.max(0, bal - spotLocked - stockLocked);
+}
+async function stockHolding(uid, code, market) {
+  const [rows] = await pool.query('SELECT qty, avg_cost_usd, name, symbol FROM stock_holdings WHERE user_id = ? AND code = ? AND market = ? LIMIT 1', [Number(uid), code, market]);
+  return rows[0] || null;
+}
+async function stockAddHolding(uid, code, market, symbol, name, qty, priceUsd, feeUsd) {
+  const [rows] = await pool.query('SELECT qty, avg_cost_usd FROM stock_holdings WHERE user_id = ? AND code = ? AND market = ? LIMIT 1', [uid, code, market]);
+  const costUsd = qty * priceUsd + (Number(feeUsd) || 0);
+  if (!rows.length) {
+    await pool.query('INSERT INTO stock_holdings (user_id, code, market, symbol, name, qty, avg_cost_usd, updated_at) VALUES (?,?,?,?,?,?,?,?)', [uid, code, market, symbol || '', name || code, stockQty(qty), stockR8(costUsd / qty), Date.now()]);
+    return;
+  }
+  const oldQty = Number(rows[0].qty) || 0, oldAvg = Number(rows[0].avg_cost_usd) || 0;
+  const newQty = oldQty + qty;
+  const newAvg = newQty > 0 ? (oldQty * oldAvg + costUsd) / newQty : 0;
+  await pool.query("UPDATE stock_holdings SET qty = ?, avg_cost_usd = ?, symbol = COALESCE(NULLIF(?, ''), symbol), name = COALESCE(NULLIF(?, ''), name), updated_at = ? WHERE user_id = ? AND code = ? AND market = ?", [stockQty(newQty), stockR8(newAvg), symbol || '', name || '', Date.now(), uid, code, market]);
+}
+async function stockReduceHolding(uid, code, market, qty) {
+  const [rows] = await pool.query('SELECT qty FROM stock_holdings WHERE user_id = ? AND code = ? AND market = ? LIMIT 1', [uid, code, market]);
+  const oldQty = rows.length ? Number(rows[0].qty) || 0 : 0;
+  const left = oldQty - qty;
+  if (left < -1e-9) return false;
+  if (left <= 1e-9) await pool.query('DELETE FROM stock_holdings WHERE user_id = ? AND code = ? AND market = ?', [uid, code, market]);
+  else await pool.query('UPDATE stock_holdings SET qty = ?, updated_at = ? WHERE user_id = ? AND code = ? AND market = ?', [stockQty(left), Date.now(), uid, code, market]);
+  return true;
+}
+function stockOrderOut(r) {
+  if (!r) return null;
+  return {
+    id: String(r.id), code: r.code, market: r.market, symbol: r.symbol || '', name: r.name || r.code,
+    side: r.side, orderType: r.order_type, qty: Number(r.qty) || 0,
+    limitPrice: r.limit_price == null ? null : Number(r.limit_price),
+    fillPrice: r.fill_price == null ? null : Number(r.fill_price),
+    fillPriceUsd: r.fill_price_usd == null ? null : Number(r.fill_price_usd),
+    feeUsd: Number(r.fee_usd) || 0, totalUsd: Number(r.total_usd) || 0,
+    reserveUsd: Number(r.reserve_usd) || 0, status: r.status,
+    createdAt: Number(r.created_at) || 0, filledAt: Number(r.filled_at) || 0,
+  };
+}
+const STOCK_ORDER_COLS = 'id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, fee_usd, total_usd, reserve_usd, status, created_at, filled_at';
+async function stockRowById(id) {
+  const [rows] = await pool.query('SELECT ' + STOCK_ORDER_COLS + ' FROM stock_orders WHERE id = ? LIMIT 1', [id]);
+  return rows[0] || null;
+}
+function stockNotify(uid, title, body, kind) {
+  try { store.addNotification(uid, { title: title, body: body, kind: kind || 'trade' }); } catch (e) {}
+}
+function stockTx(uid, type, amount, code, note) {
+  try { store.addTransaction(uid, { type: type, amount: amount, currency: 'USDT', counterparty: code, note: note }); } catch (e) {}
+}
+
+/* ---- محفظة الأسهم: أرصدة USDT + الحيازات + الطلبات المفتوحة + السجل ---- */
+app.get('/api/stocks/trade/portfolio', requireUser, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const [hrows] = await pool.query('SELECT code, market, symbol, name, qty, avg_cost_usd, updated_at FROM stock_holdings WHERE user_id = ? AND qty > 0 ORDER BY updated_at DESC LIMIT 200', [uid]);
+    const [orows] = await pool.query("SELECT " + STOCK_ORDER_COLS + " FROM stock_orders WHERE user_id = ? AND status = 'open' ORDER BY created_at DESC LIMIT 100", [uid]);
+    const [trows] = await pool.query("SELECT " + STOCK_ORDER_COLS + " FROM stock_orders WHERE user_id = ? AND status IN ('filled','canceled') ORDER BY created_at DESC LIMIT 60", [uid]);
+    const syms = [];
+    hrows.forEach(function (r) { if (r.symbol) syms.push(r.symbol); });
+    const qmap = syms.length ? await stockPlatformQuotes(uid, Array.from(new Set(syms))) : {};
+    const holdings = [];
+    let fx = 0;
+    for (const r of hrows) {
+      const qty = Number(r.qty) || 0, avg = Number(r.avg_cost_usd) || 0;
+      const market = stockMkt(r.market), code = r.code;
+      const qp = r.symbol ? qmap[r.symbol] : null;
+      let native = qp ? qp.price : 0, pxUsd = native;
+      if (native > 0) {
+        if (market === 'hk') { if (!fx) fx = await stockHkdUsd(); pxUsd = native * fx; }
+      } else {
+        try {
+          const y = await stockYahooQuote(code, market);
+          native = y.price;
+          if (String(y.currency || STOCK_MARKET_CC[market]).toUpperCase() !== 'USD') { if (!fx) fx = await stockHkdUsd(); pxUsd = y.price * fx; }
+          else pxUsd = y.price;
+        } catch (e) { native = 0; pxUsd = 0; }
+      }
+      const valueUsd = qty * pxUsd, costUsd = qty * avg;
+      holdings.push({
+        code: code, market: market, name: r.name || code, symbol: r.symbol || '',
+        qty: qty, avgCostUsd: avg,
+        price: native, priceUsd: pxUsd, currency: STOCK_MARKET_CC[market] || 'USD',
+        valueUsd: stockR8(valueUsd), costUsd: stockR8(costUsd),
+        pnlUsd: stockR8(valueUsd - costUsd),
+        pnlPct: costUsd > 0 ? stockR8((valueUsd - costUsd) / costUsd * 100) : 0,
+      });
+    }
+    const balUsdt = Number((((store.findUserById(String(uid)) || {}).balances || {}).USDT)) || 0;
+    const spotLocked = Number((lockedBalances(uid) || {}).USDT) || 0;
+    const stockLocked = await stockReservedUsdt(uid);
+    res.setHeader('Cache-Control', 'no-store');
+    const hkdUsd = await stockHkdUsd();
+    res.json({
+      ok: true, feeRate: STOCK_FEE_RATE, fx: { HKDUSD: hkdUsd },
+      usdt: {
+        balance: stockR8(balUsdt),
+        locked: stockR8(spotLocked + stockLocked),
+        available: stockR8(Math.max(0, balUsdt - spotLocked - stockLocked)),
+        stockReserved: stockR8(stockLocked),
+      },
+      holdings: holdings,
+      orders: orows.map(stockOrderOut),
+      trades: trows.map(stockOrderOut),
+      summary: {
+        holdingsValueUsd: stockR8(holdings.reduce(function (s, h) { return s + h.valueUsd; }, 0)),
+        holdingsCostUsd: stockR8(holdings.reduce(function (s, h) { return s + h.costUsd; }, 0)),
+        pnlUsd: stockR8(holdings.reduce(function (s, h) { return s + h.pnlUsd; }, 0)),
+      },
+    });
+  } catch (e) {
+    console.error('[stocks/portfolio]', e && e.message);
+    res.status(503).json({ ok: false, error: 'portfolio_unavailable' });
+  }
+});
+
+/* ---- إنشاء أمر: سوق (تنفيذ فوري) أو محدد (يبقى مفتوحاً ويُنفَّذ عند بلوغ السعر) ---- */
+app.post('/api/stocks/trade/order', requireUser, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const b = req.body || {};
+    const code = stockCode(b.code), market = stockMkt(b.market);
+    const rawSym = String(b.symbol || '').trim().toUpperCase();
+    const symbol = STOCK_SYMBOL_RE.test(rawSym) ? rawSym : '';
+    const name = (String(b.name || code).trim().slice(0, 120)) || code;
+    const side = b.side === 'sell' ? 'sell' : 'buy';
+    const orderType = b.orderType === 'limit' ? 'limit' : 'market';
+    const qty = Number(b.qty);
+    const limitPrice = Number(b.limitPrice);
+    const requestKey = String(b.requestKey || '').trim().slice(0, 80) || ('stk-' + Date.now() + '-' + randomBytes(6).toString('hex'));
+    if (!code) return res.status(400).json({ ok: false, error: 'bad_code' });
+    if (!(qty > 0) || !isFinite(qty) || qty > 100000000) return res.status(400).json({ ok: false, error: 'bad_qty' });
+    if (orderType === 'limit' && (!(limitPrice > 0) || !isFinite(limitPrice) || limitPrice > 100000000)) return res.status(400).json({ ok: false, error: 'bad_price' });
+
+    const result = await stockTradeSerial(async () => {
+      const [dup] = await pool.query('SELECT ' + STOCK_ORDER_COLS + ' FROM stock_orders WHERE user_id = ? AND request_key = ? LIMIT 1', [uid, requestKey]);
+      if (dup.length) return { ok: true, order: stockOrderOut(dup[0]), replayed: true };
+      const quote = await stockQuote(uid, code, market, symbol);
+      if (!quote) return { ok: false, code: 503, error: 'quote_unavailable' };
+      const px = quote.price, pxUsd = quote.priceUsd, currency = quote.currency;
+      const now = Date.now();
+
+      if (orderType === 'market') {
+        const grossUsd = pxUsd * qty;
+        if (grossUsd > 1e9) return { ok: false, code: 400, error: 'too_large' };
+        const feeUsd = stockR8(grossUsd * STOCK_FEE_RATE);
+        if (side === 'buy') {
+          const totalUsd = stockR8(grossUsd + feeUsd);
+          const avail = await stockAvailableUsdt(uid);
+          if (avail + 1e-6 < totalUsd) return { ok: false, code: 400, error: 'insufficient_balance' };
+          const u = store.applyDeltas(uid, { USDT: -totalUsd });
+          if (!u) return { ok: false, code: 400, error: 'insufficient_balance' };
+          try { await stockAddHolding(uid, code, market, symbol, name, qty, pxUsd, feeUsd); }
+          catch (e) { try { store.applyDeltas(uid, { USDT: totalUsd }); } catch (_) {} throw e; }
+          const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [uid, code, market, symbol, name, 'buy', 'market', stockQty(qty), null, px, stockR8(pxUsd), stockQty(qty), feeUsd, totalUsd, 0, 'filled', requestKey, now, now, now]);
+          try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: req.user.name || '', source: 'stocks' }); } catch (e) {}
+          stockTx(uid, 'stock_buy', -totalUsd, code, 'شراء ' + qty + ' ' + code + ' @ ' + px + ' ' + currency + ' — العمولة ' + feeUsd + ' USDT');
+          stockNotify(uid, 'تم تنفيذ أمر الشراء', 'اشتريت ' + qty + ' ' + code + ' بسعر ' + px + ' ' + currency + ' — الإجمالي ' + totalUsd + ' USDT (العمولة ' + feeUsd + ' USDT).');
+          return { ok: true, order: stockOrderOut(await stockRowById(ins.insertId)), message: 'تم تنفيذ الشراء' };
+        }
+        const netUsd = stockR8(grossUsd - feeUsd);
+        if (netUsd < 0) return { ok: false, code: 400, error: 'bad_qty' };
+        const hold = await stockHolding(uid, code, market);
+        const held = hold ? Number(hold.qty) || 0 : 0;
+        const reserved = await stockReservedQty(uid, code, market);
+        if (held - reserved + 1e-9 < qty) return { ok: false, code: 400, error: 'insufficient_qty' };
+        const u = store.applyDeltas(uid, { USDT: netUsd });
+        if (!u) return { ok: false, code: 400, error: 'wallet_unavailable' };
+        const okH = await stockReduceHolding(uid, code, market, qty);
+        if (!okH) { try { store.applyDeltas(uid, { USDT: -netUsd }); } catch (e) {} return { ok: false, code: 400, error: 'insufficient_qty' }; }
+        const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [uid, code, market, symbol, (hold && hold.name) || name, 'sell', 'market', stockQty(qty), null, px, stockR8(pxUsd), stockQty(qty), feeUsd, netUsd, 0, 'filled', requestKey, now, now, now]);
+        try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: req.user.name || '', source: 'stocks' }); } catch (e) {}
+        stockTx(uid, 'stock_sell', netUsd, code, 'بيع ' + qty + ' ' + code + ' @ ' + px + ' ' + currency + ' — بعد العمولة ' + netUsd + ' USDT');
+        stockNotify(uid, 'تم تنفيذ أمر البيع', 'بعت ' + qty + ' ' + code + ' بسعر ' + px + ' ' + currency + ' — صافي المبلغ ' + netUsd + ' USDT (العمولة ' + feeUsd + ' USDT).');
+        return { ok: true, order: stockOrderOut(await stockRowById(ins.insertId)), message: 'تم تنفيذ البيع' };
+      }
+
+      // أمر محدّد: يبقى مفتوحاً. يشترط الشراء حجز قيمته بالـ USDT، والبيع حجز نفس الكمية من السهم.
+      if (side === 'buy') {
+        const reserveUsd = stockR8(qty * limitPrice * (pxUsd / px) * (1 + STOCK_FEE_RATE));
+        if (reserveUsd > 1e9) return { ok: false, code: 400, error: 'too_large' };
+        const avail = await stockAvailableUsdt(uid);
+        if (avail + 1e-6 < reserveUsd) return { ok: false, code: 400, error: 'insufficient_balance' };
+        const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [uid, code, market, symbol, name, 'buy', 'limit', stockQty(qty), limitPrice, null, null, 0, 0, 0, reserveUsd, 'open', requestKey, now, now, 0]);
+        return { ok: true, order: stockOrderOut(await stockRowById(ins.insertId)), message: 'تم حفظ أمر الشراء المحدّد' };
+      }
+      const hold = await stockHolding(uid, code, market);
+      const held = hold ? Number(hold.qty) || 0 : 0;
+      const reserved = await stockReservedQty(uid, code, market);
+      if (held - reserved + 1e-9 < qty) return { ok: false, code: 400, error: 'insufficient_qty' };
+      const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [uid, code, market, symbol, (hold && hold.name) || name, 'sell', 'limit', stockQty(qty), limitPrice, null, null, 0, 0, 0, 0, 'open', requestKey, now, now, 0]);
+      return { ok: true, order: stockOrderOut(await stockRowById(ins.insertId)), message: 'تم حفظ أمر البيع المحدّد' };
+    });
+    if (!result.ok) return res.status(result.code || 400).json({ ok: false, error: result.error });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, order: result.order, message: result.message || '', replayed: !!result.replayed });
+  } catch (e) {
+    console.error('[stocks/order]', e && e.message);
+    res.status(503).json({ ok: false, error: 'order_failed' });
+  }
+});
+
+/* ---- إلغاء أمر محدّد مفتوح (يُحرَّر الحجز فوراً) ---- */
+app.post('/api/stocks/trade/cancel', requireUser, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const id = Number((req.body || {}).id);
+    if (!(id > 0)) return res.status(400).json({ ok: false, error: 'bad_order' });
+    const out = await stockTradeSerial(async () => {
+      const [rows] = await pool.query('SELECT id FROM stock_orders WHERE id = ? AND user_id = ? AND status = ? LIMIT 1', [id, uid, 'open']);
+      if (!rows.length) return { ok: false, code: 404, error: 'not_found' };
+      const [up] = await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'open'", [Date.now(), id, uid]);
+      if (!up.affectedRows) return { ok: false, code: 409, error: 'already_done' };
+      return { ok: true };
+    });
+    if (!out.ok) return res.status(out.code || 400).json({ ok: false, error: out.error });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('[stocks/cancel]', e && e.message);
+    res.status(503).json({ ok: false, error: 'cancel_failed' });
+  }
+});
+
+/* ---- مطابقة الأوامر المحدّدة: كل 20 ثانية تُفحص الأسعار وتُنفَّذ عند بلوغ السعر ---- */
+let _stockMatching = false;
+async function stockMatchOpenOrders() {
+  if (_stockMatching) return;
+  _stockMatching = true;
+  try {
+    await identitySchemaReady;
+    const [rows] = await pool.query("SELECT " + STOCK_ORDER_COLS + " FROM stock_orders WHERE status = 'open' AND order_type = 'limit' ORDER BY created_at ASC LIMIT 80");
+    if (!rows.length) return;
+    const groups = new Map();
+    for (const r of rows) {
+      const k = r.market + ':' + r.code;
+      if (!groups.has(k)) groups.set(k, { uid: r.user_id, market: r.market, code: r.code });
+    }
+    for (const g of groups.values()) {
+      const q = await stockQuote(g.uid, g.code, g.market, '');
+      if (!q) continue;
+      const px = q.price, pxUsd = q.priceUsd, currency = q.currency;
+      for (const r of rows) {
+        if (r.market !== g.market || r.code !== g.code) continue;
+        await stockTradeSerial(async () => {
+          const [cur] = await pool.query('SELECT ' + STOCK_ORDER_COLS + ' FROM stock_orders WHERE id = ? AND status = ? LIMIT 1', [r.id, 'open']);
+          if (!cur.length) return;
+          const o = cur[0];
+          const lim = Number(o.limit_price) || 0;
+          const qty = Number(o.qty) || 0;
+          const uid = Number(o.user_id);
+          const now = Date.now();
+          if (o.side === 'buy') {
+            if (!(px <= lim + 1e-9)) return;
+            const grossUsd = pxUsd * qty;
+            const feeUsd = stockR8(grossUsd * STOCK_FEE_RATE);
+            const totalUsd = stockR8(grossUsd + feeUsd);
+            if (totalUsd > Number(o.reserve_usd) * 1.005 + 0.000001) return; // حماية إضافية (سماحية تقلّب سعر الصرف)
+            const su = store.findUserById(String(uid));
+            const bal = Number((su && su.balances || {}).USDT) || 0;
+            const spotLocked = Number((lockedBalances(uid) || {}).USDT) || 0;
+            if (bal - spotLocked + 1e-6 < totalUsd) {
+              await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ?", [now, o.id]);
+              stockNotify(uid, 'أُلغي أمر معلّق', 'تعذّر تنفيذ أمر ' + (o.side === 'buy' ? 'الشراء' : 'البيع') + ' المحدّد لعدم كفاية الرصيد المتاح.', 'trade');
+              return;
+            }
+            const u = store.applyDeltas(uid, { USDT: -totalUsd });
+            if (!u) {
+              await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ?", [now, o.id]);
+              return;
+            }
+            await stockAddHolding(uid, o.code, o.market, o.symbol || '', o.name || o.code, qty, pxUsd, feeUsd);
+            await pool.query("UPDATE stock_orders SET status = 'filled', fill_price = ?, fill_price_usd = ?, filled_qty = ?, fee_usd = ?, total_usd = ?, reserve_usd = 0, updated_at = ?, filled_at = ? WHERE id = ?", [px, stockR8(pxUsd), stockQty(qty), feeUsd, totalUsd, now, now, o.id]);
+            try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: '', source: 'stocks' }); } catch (e) {}
+            stockTx(uid, 'stock_buy', -totalUsd, o.code, 'تنفيذ أمر شراء محدّد: ' + qty + ' ' + o.code + ' @ ' + px + ' ' + currency);
+            stockNotify(uid, 'تم تنفيذ أمرك المعلّق', 'تم شراء ' + qty + ' ' + o.code + ' بسعر ' + px + ' ' + currency + ' — الإجمالي ' + totalUsd + ' USDT.');
+            return;
+          }
+          // sell limit
+          if (!(px >= lim - 1e-9)) return;
+          const hold = await stockHolding(uid, o.code, o.market);
+          const held = hold ? Number(hold.qty) || 0 : 0;
+          const reservedAll = await stockReservedQty(uid, o.code, o.market);
+          if (held - (reservedAll - qty) + 1e-9 < qty) {
+            await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ?", [now, o.id]);
+            stockNotify(uid, 'أُلغي أمر معلّق', 'تعذّر تنفيذ أمر البيع المحدّد لعدم كفاية الكمية المتاحة.', 'trade');
+            return;
+          }
+          const grossUsd = pxUsd * qty;
+          const feeUsd = stockR8(grossUsd * STOCK_FEE_RATE);
+          const netUsd = stockR8(grossUsd - feeUsd);
+          if (netUsd < 0) return;
+          const u = store.applyDeltas(uid, { USDT: netUsd });
+          if (!u) return;
+          const okH = await stockReduceHolding(uid, o.code, o.market, qty);
+          if (!okH) { try { store.applyDeltas(uid, { USDT: -netUsd }); } catch (e) {} return; }
+          await pool.query("UPDATE stock_orders SET status = 'filled', fill_price = ?, fill_price_usd = ?, filled_qty = ?, fee_usd = ?, total_usd = ?, reserve_usd = 0, updated_at = ?, filled_at = ? WHERE id = ?", [px, stockR8(pxUsd), stockQty(qty), feeUsd, netUsd, now, now, o.id]);
+          try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: '', source: 'stocks' }); } catch (e) {}
+          stockTx(uid, 'stock_sell', netUsd, o.code, 'تنفيذ أمر بيع محدّد: ' + qty + ' ' + o.code + ' @ ' + px + ' ' + currency);
+          stockNotify(uid, 'تم تنفيذ أمرك المعلّق', 'تم بيع ' + qty + ' ' + o.code + ' بسعر ' + px + ' ' + currency + ' — صافي المبلغ ' + netUsd + ' USDT.');
+        });
+      }
+    }
+  } catch (e) { console.warn('[stocks/matcher]', e && e.message); }
+  finally { _stockMatching = false; }
+}
+setInterval(function () { stockMatchOpenOrders(); }, 20000).unref?.();
+
+/* ---- إعدادات سريعة (العمولة) ---- */
+app.get('/api/stocks/trade/config', requireUser, async (req, res) => {
+  let fx = 0;
+  try { fx = await stockHkdUsd(); } catch (e) {}
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, feeRate: STOCK_FEE_RATE, currency: 'USDT', fx: { HKDUSD: fx } });
+});
+
 
 // ---- Static frontend ----
 // تخزين المتصفّح: الأصول الثابتة (صور/CSS/JS/خطوط) تُخزّن أسبوعاً فيالمتصفّح
