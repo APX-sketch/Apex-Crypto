@@ -1485,6 +1485,27 @@ async function ensureSchema() {
     ' UNIQUE KEY uq_review (trader_id, user_id),' +
     ' INDEX idx_trader (trader_id)' +
     ')');
+  // ===== نظام الإحالات (Referral) — كود لكل حساب + ربط المُحال بصاحب الدعوة =====
+  try {
+    await ensureColumn('users', 'referral_code', '`referral_code` VARCHAR(24) NULL');
+    await ensureColumn('users', 'referred_by', '`referred_by` INT NULL');
+    await pool.query('ALTER TABLE users ADD UNIQUE INDEX uq_referral_code (referral_code)').catch(function () {});
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS referrals (' +
+      ' id INT AUTO_INCREMENT PRIMARY KEY,' +
+      ' referrer_id INT NOT NULL,' +
+      ' referred_id INT NOT NULL,' +
+      ' code VARCHAR(24) NOT NULL,' +
+      " status VARCHAR(16) NOT NULL DEFAULT 'pending'," +
+      ' reward_amount DECIMAL(20,8) NOT NULL DEFAULT 0,' +
+      " reward_currency VARCHAR(12) NOT NULL DEFAULT 'USDT'," +
+      ' created_at BIGINT NOT NULL DEFAULT 0,' +
+      ' qualified_at BIGINT NOT NULL DEFAULT 0,' +
+      ' credited_at BIGINT NOT NULL DEFAULT 0,' +
+      ' UNIQUE KEY uq_referred (referred_id),' +
+      ' INDEX idx_referrer (referrer_id, created_at)' +
+      ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  } catch (e) { console.warn('[schema/referral]', e && e.message); }
 }
 // ---- محتوى رسمي مبدئي للساحة (أخبار/إعلانات/تحليلات) ----
 // يُزرع مرة واحدة فقط (user_id = 0 = الحساب الرسمي) حتى لا تظهر تبويبات
@@ -5200,6 +5221,8 @@ async function adminSetStatus(id, status, reason, action, res, req) {
       [status, reason || null, permFlag, id]);
     if (!r.affectedRows) return res.status(404).json({ error: 'not_found' });
     const u = await dbGetUserById(id);
+    // الإحالة: اعتماد الحساب يؤهّل إحالة صديقه (إن كان مُحالاً)، ويصرف مكافآت كانت بانتظار توثيق هذا الحساب
+    try { if (String(status) === 'approved') { await qualifyReferral(id); await settleReferrer(id); } } catch (e) {}
     try { store.logAdmin && store.logAdmin({ admin: 'admin', action: action || status, targetId: String(id), targetEmail: u && u.email, targetName: u && (u.name || u.username) }); } catch (e) {}
     // سجل العمليات: قرار التوثيق / الحظر
     try {
@@ -8095,20 +8118,244 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
     conn=await pool.getConnection();await conn.beginTransaction();
     const [result]=await conn.query('INSERT INTO users (username,name,email,password,status,country) VALUES (?,?,?,?,?,?)',[cleanName,cleanName,emailNorm,passwordHash,status,cleanCountry]);
     const uid=result.insertId;
+    // الإحالة: كود خاص بكل حساب + ربط الحساب الجديد بصاحب كود الدعوة (من الحقل أو من كوكي رابط الإحالة)
+    let refApplied=null;
+    try{
+      const rb=req.body||{};
+      const refCode=normalizeReferralCode(rb.refCode||rb.referralCode||rb.refId||rb.inviteCode||rb.ref||referralCookie(req));
+      const newCode=genReferralCode(uid);
+      let referrerId=null;
+      if(refCode){const [rr]=await conn.query('SELECT id FROM users WHERE referral_code=? LIMIT 1',[refCode]);if(rr.length&&Number(rr[0].id)!==Number(uid)){referrerId=Number(rr[0].id);refApplied=refCode;}}
+      await conn.query('UPDATE users SET referral_code=?, referred_by=? WHERE id=?',[newCode,referrerId,uid]);
+      if(referrerId)await conn.query("INSERT INTO referrals (referrer_id,referred_id,code,status,created_at) VALUES (?,?,?,?,?)",[referrerId,uid,refCode,'pending',Date.now()]);
+    }catch(e){console.warn('[register/referral]',e&&e.message);}
     await conn.query('INSERT INTO id_documents (user_id,doc_type,image) VALUES (?,?,?)',[uid,docType,img]);
     await authSecurity.storeFace(conn,uid,face);
     await conn.query('INSERT INTO wallets(user_id,currency,balance,locked_balance) VALUES (?,?,0,0) ON DUPLICATE KEY UPDATE balance=balance',[uid,'USDT']);
     await conn.commit();conn.release();conn=null;
+    try{if(refApplied)res.append('Set-Cookie','apex_ref=; Path=/; SameSite=Lax; Max-Age=0');}catch(_){}
     try{store.ensureUser(String(uid),{uid,name:cleanName,email:emailNorm,country:cleanCountry,status});store.setIdDoc(String(uid),docType,img);}catch(_){}
     try{logOps(req,{user:{id:String(uid),uid,name:cleanName,email:emailNorm},category:'kyc',kind:'kyc_submitted',status:'pending',detail:'تسجيل حساب مع الوثيقة وصورة الوجه — قيد المراجعة',meta:{status,faceStatus:face.status,legalVersion:'1.2',faceConsentVersion:'face-1'}});}catch(_){}
     const token=signUserToken(uid);setSessionCookie(res,token);res.setHeader('Cache-Control','no-store');
-    return res.json({ok:true,token,status,faceStatus:face.status,user:{id:String(uid),uid,username:cleanName,name:cleanName,email:emailNorm,status}});
+    return res.json({ok:true,token,status,faceStatus:face.status,referralApplied:!!refApplied,user:{id:String(uid),uid,username:cleanName,name:cleanName,email:emailNorm,status}});
   }catch(e){if(conn){await conn.rollback().catch(()=>{});}if(e.code==='ER_DUP_ENTRY')return res.status(409).json({error:'email_exists'});
     console.error('[register]',e.publicCode||e.code||'registration_failed');return res.status(e.status||503).json({ok:false,error:e.publicCode||'registration_storage_unavailable'});
   }finally{if(conn)conn.release();}
 });
 
 app.get('/api/admin/users/:id/face-capture',strictLimiter,requireAdmin,async(req,res)=>{res.setHeader('Cache-Control','no-store');try{if(!/^\d{1,12}$/.test(String(req.params.id)))return res.status(400).json({error:'bad_user_id'});const capture=await authSecurity.readFace(req.params.id);if(!capture)return res.status(404).json({error:'face_capture_not_found'});try{logSecurity(req,{kind:'admin_face_view',severity:'info',detail:'قراءة صورة وجه لمراجعة الهوية',meta:{userId:req.params.id}});}catch(_){}res.json({ok:true,...capture});}catch(e){res.status(e.status||503).json({error:e.publicCode||'face_read_failed'});}});
+/* ================= نظام الإحالات (Referral Program) ================= */
+const REFERRAL_CURRENCY = 'USDT';
+const REFERRAL_REWARD = (() => { const n = Number(process.env.REFERRAL_REWARD_USDT || 5); return (isFinite(n) && n > 0) ? Math.min(n, 10000) : 0; })();
+const REFERRAL_CODE_RE = /^[A-Z0-9]{5,20}$/;
+function normalizeReferralCode(v) {
+  const s = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return REFERRAL_CODE_RE.test(s) ? s : '';
+}
+function genReferralCode(uid) {
+  const base = Number(uid || 0).toString(36).toUpperCase().padStart(3, '0').slice(-4);
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let rand = '';
+  for (let i = 0; i < 4; i++) rand += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return ('APX' + base + rand).slice(0, 16);
+}
+function referralCookie(req) {
+  try {
+    const raw = String((req.headers && req.headers.cookie) || '');
+    for (const part of raw.split(';')) {
+      const i = part.indexOf('=');
+      if (i < 0) continue;
+      if (part.slice(0, i).trim() === 'apex_ref') {
+        let v = part.slice(i + 1).trim();
+        try { v = decodeURIComponent(v); } catch (_) {}
+        return normalizeReferralCode(v);
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+function referralBaseUrl(req) {
+  let base = String(process.env.PUBLIC_BASE_URL || process.env.APP_BASE_URL || '').trim();
+  if (!base) {
+    const proto = String((req.headers && req.headers['x-forwarded-proto']) || req.protocol || 'https').split(',')[0].trim();
+    const host = String((req.headers && (req.headers['x-forwarded-host'] || req.headers.host)) || 'localhost').split(',')[0].trim();
+    base = proto + '://' + host;
+  }
+  return base.replace(/\/+$/, '');
+}
+async function ensureReferralCode(userId) {
+  const id = Number(userId);
+  const [rows] = await pool.query('SELECT referral_code FROM users WHERE id = ? LIMIT 1', [id]);
+  if (!rows.length) return '';
+  if (rows[0].referral_code && REFERRAL_CODE_RE.test(String(rows[0].referral_code))) return String(rows[0].referral_code);
+  for (let i = 0; i < 8; i++) {
+    const code = genReferralCode(id);
+    try {
+      await pool.query("UPDATE users SET referral_code = ? WHERE id = ? AND (referral_code IS NULL OR referral_code = '')", [code, id]);
+      const [r2] = await pool.query('SELECT referral_code FROM users WHERE id = ? LIMIT 1', [id]);
+      if (r2[0] && r2[0].referral_code) return String(r2[0].referral_code);
+    } catch (e) { if (!e || e.code !== 'ER_DUP_ENTRY') throw e; }
+  }
+  return '';
+}
+function refMaskName(v) {
+  const s = String(v || '').trim();
+  if (!s) return 'صديق';
+  const p = s.split(/\s+/);
+  return p.length > 1 ? (p[0] + ' ' + p[1].charAt(0) + '.') : (s.slice(0, 2) + '…');
+}
+function refMaskEmail(v) {
+  const s = String(v || '').trim();
+  const i = s.indexOf('@');
+  if (i <= 0) return '';
+  return s.slice(0, Math.min(2, i)) + '•••' + s.slice(i);
+}
+// منح مكافأة الإحالة لصاحب الدعوة بعد توثيق صديقه (مرة واحدة فقط لكل إحالة)
+async function settleReferralReward(referralId) {
+  if (!(REFERRAL_REWARD > 0)) return false;
+  try {
+    const [rows] = await pool.query("SELECT r.id, r.referrer_id, r.status, r.credited_at, u.status AS referrer_status, u.name AS referrer_name, u.email AS referrer_email FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.id = ? LIMIT 1", [referralId]);
+    const r = rows[0];
+    if (!r || r.credited_at || r.status !== 'qualified' || String(r.referrer_status) !== 'approved') return false;
+    const now = Date.now();
+    const [up] = await pool.query("UPDATE referrals SET credited_at = ?, reward_amount = ?, reward_currency = ? WHERE id = ? AND credited_at = 0 AND status = 'qualified'", [now, REFERRAL_REWARD, REFERRAL_CURRENCY, referralId]);
+    if (!up.affectedRows) return false;
+    try {
+      try { store.ensureUser(String(r.referrer_id), { uid: Number(r.referrer_id), name: r.referrer_name || '', email: r.referrer_email || '', status: 'approved' }); } catch (_) {}
+      store.addDeposit(r.referrer_id, { amount: REFERRAL_REWARD, currency: REFERRAL_CURRENCY, kind: 'referral', from: 'REFERRAL', fromName: 'مكافأة الإحالة', note: 'مكافأة إحالة — صديق موثّق' });
+      store.addTransaction(r.referrer_id, { type: 'referral_reward', amount: REFERRAL_REWARD, currency: REFERRAL_CURRENCY, counterparty: 'مكافأة الإحالة', note: 'مكافأة إحالة صديق' });
+      store.addNotification(r.referrer_id, { title: '🎁 مكافأة إحالة', kind: 'money', body: 'تمت إضافة ' + REFERRAL_REWARD + ' ' + REFERRAL_CURRENCY + ' إلى رصيدك بعد توثيق صديق دعوته برابط الإحالة.' });
+    } catch (e) {
+      await pool.query('UPDATE referrals SET credited_at = 0 WHERE id = ? AND credited_at = ?', [referralId, now]).catch(() => {});
+      throw e;
+    }
+    try { logOps(null, { user: { id: String(r.referrer_id) }, category: 'referral', kind: 'referral_reward', status: 'ok', detail: 'مكافأة إحالة', meta: { referralId: r.id, amount: REFERRAL_REWARD, currency: REFERRAL_CURRENCY } }); } catch (e) {}
+    return true;
+  } catch (e) { console.warn('[referral] settle', e && e.message); return false; }
+}
+// عند اعتماد حساب: إن كان مُحالاً من صديق → تأهيل الإحالة ومحاولة منح المكافأة
+async function qualifyReferral(referredId) {
+  try {
+    const id = Number(referredId);
+    const [rows] = await pool.query("SELECT id FROM referrals WHERE referred_id = ? AND status = 'pending' LIMIT 1", [id]);
+    if (!rows.length) return;
+    await pool.query("UPDATE referrals SET status = 'qualified', qualified_at = ? WHERE referred_id = ? AND status = 'pending'", [Date.now(), id]);
+    await settleReferralReward(rows[0].id);
+  } catch (e) { console.warn('[referral] qualify', e && e.message); }
+}
+// عند اعتماد صاحب الدعوة: امنح أي مكافآت مؤهّلة كانت بانتظار توثيقه
+async function settleReferrer(referrerId) {
+  try {
+    const [rows] = await pool.query("SELECT id FROM referrals WHERE referrer_id = ? AND status = 'qualified' AND credited_at = 0 ORDER BY id ASC LIMIT 50", [Number(referrerId)]);
+    for (const r of rows) await settleReferralReward(r.id);
+  } catch (e) { console.warn('[referral] settle referrer', e && e.message); }
+}
+
+// حفظ كود الإحالة من رابط الدعوة (register.html?ref=CODE) في كوكي لمدة 30 يوماً
+app.use((req, res, next) => {
+  try {
+    if ((req.method === 'GET' || req.method === 'HEAD') && /\.html?$/i.test(String(req.path || ''))) {
+      const ref = normalizeReferralCode((req.query && (req.query.ref || req.query.referral || req.query.invite)) || '');
+      if (ref) {
+        const secure = String(process.env.RENDER || process.env.NODE_ENV || '').length > 0 || String(process.env.COOKIE_SECURE || '') === '1';
+        res.append('Set-Cookie', 'apex_ref=' + encodeURIComponent(ref) + '; Path=/; SameSite=Lax; Max-Age=' + (30 * 24 * 3600) + (secure ? '; Secure' : ''));
+      }
+    }
+  } catch (e) {}
+  next();
+});
+
+// بيانات صفحة الإحالة: الكود + الرابط + الإحصائيات + قائمة الأصدقاء
+app.get('/api/referral/me', requireUser, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const code = await ensureReferralCode(uid);
+    const [rows] = await pool.query(
+      'SELECT r.id, r.status, r.created_at, r.qualified_at, r.credited_at, r.reward_amount, r.reward_currency, u.name, u.username, u.email, u.status AS user_status ' +
+      'FROM referrals r LEFT JOIN users u ON u.id = r.referred_id WHERE r.referrer_id = ? ORDER BY r.created_at DESC LIMIT 100', [uid]);
+    const invited = rows.map(function (r) {
+      return {
+        id: r.id,
+        name: refMaskName(r.name || r.username),
+        email: refMaskEmail(r.email),
+        status: r.credited_at ? 'rewarded' : (r.status === 'qualified' ? 'qualified' : 'pending'),
+        accountStatus: r.user_status || 'pending',
+        reward: r.credited_at ? Number(r.reward_amount) : (r.status === 'qualified' ? REFERRAL_REWARD : 0),
+        rewardCurrency: r.reward_currency || REFERRAL_CURRENCY,
+        createdAt: Number(r.created_at) || 0,
+        qualifiedAt: Number(r.qualified_at) || 0,
+        creditedAt: Number(r.credited_at) || 0,
+      };
+    });
+    const rewarded = invited.filter(function (x) { return x.status === 'rewarded'; });
+    const totalReward = rewarded.reduce(function (s, x) { return s + (Number(x.reward) || 0); }, 0);
+    const [meRows] = await pool.query('SELECT referred_by, status FROM users WHERE id = ? LIMIT 1', [uid]);
+    const me = meRows[0] || {};
+    const myStatus = String(me.status || 'pending');
+    let referrerName = '';
+    if (me.referred_by) {
+      const [pr] = await pool.query('SELECT name, username FROM users WHERE id = ? LIMIT 1', [Number(me.referred_by)]);
+      referrerName = refMaskName(pr[0] && (pr[0].name || pr[0].username));
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true, code,
+      link: referralBaseUrl(req) + '/register.html?ref=' + encodeURIComponent(code),
+      reward: { amount: REFERRAL_REWARD, currency: REFERRAL_CURRENCY },
+      stats: {
+        invited: invited.length,
+        pending: invited.filter(function (x) { return x.status === 'pending'; }).length,
+        qualified: invited.filter(function (x) { return x.status === 'qualified'; }).length,
+        rewarded: rewarded.length,
+        totalReward: +totalReward.toFixed(2),
+        currency: REFERRAL_CURRENCY,
+      },
+      invited,
+      referred: !!me.referred_by,
+      canApply: !me.referred_by && myStatus !== 'approved',
+      accountStatus: myStatus,
+      referrerName,
+    });
+  } catch (e) {
+    console.error('[referral/me]', e && e.message);
+    res.status(503).json({ ok: false, error: 'referral_unavailable' });
+  }
+});
+
+// إدخال كود إحالة لحساب قائم (مرة واحدة، لغير المُحالين سابقاً)
+app.post('/api/referral/apply', requireUser, async (req, res) => {
+  let conn;
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const code = normalizeReferralCode((req.body || {}).code);
+    if (!code) return res.status(400).json({ ok: false, error: 'bad_code' });
+    const [meRows] = await pool.query('SELECT referred_by, status FROM users WHERE id = ? LIMIT 1', [uid]);
+    if (!meRows.length) return res.status(404).json({ ok: false, error: 'not_found' });
+    if (meRows[0].referred_by) return res.status(409).json({ ok: false, error: 'already_referred' });
+    if (String(meRows[0].status) === 'approved') return res.status(409).json({ ok: false, error: 'already_approved' });
+    const [rr] = await pool.query('SELECT id, name, username FROM users WHERE referral_code = ? LIMIT 1', [code]);
+    const ref = rr[0];
+    if (!ref) return res.status(404).json({ ok: false, error: 'code_not_found' });
+    if (Number(ref.id) === uid) return res.status(400).json({ ok: false, error: 'self_referral' });
+    const [exists] = await pool.query('SELECT id FROM referrals WHERE referred_id = ? LIMIT 1', [uid]);
+    if (exists.length) return res.status(409).json({ ok: false, error: 'already_referred' });
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    await conn.query('UPDATE users SET referred_by = ? WHERE id = ? AND referred_by IS NULL', [ref.id, uid]);
+    await conn.query('INSERT INTO referrals (referrer_id, referred_id, code, status, created_at) VALUES (?,?,?,?,?)', [ref.id, uid, code, 'pending', Date.now()]);
+    await conn.commit(); conn.release(); conn = null;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, referrerName: refMaskName(ref.name || ref.username) });
+  } catch (e) {
+    if (conn) { await conn.rollback().catch(() => {}); conn.release(); }
+    if (e && e.code === 'ER_DUP_ENTRY') return res.status(409).json({ ok: false, error: 'already_referred' });
+    console.error('[referral/apply]', e && e.message);
+    res.status(503).json({ ok: false, error: 'referral_unavailable' });
+  }
+});
+
 // ---- Static frontend ----
 // تخزين المتصفّح: الأصول الثابتة (صور/CSS/JS/خطوط) تُخزّن أسبوعاً فيالمتصفّح
 // فلا يُعاد تحميلها عند الزيارة العائدة (أكبر توفير لأن الصور كثيرة وثقيلة).

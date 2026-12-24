@@ -2579,6 +2579,30 @@ installStocksMarket({
   log: console,
 });
 
+// ---- HK stock logos: cached public proxy (Parqet) ----
+const _hkLogoCache=new Map();
+app.get('/api/stock-logo/:sym', async (req,res)=>{
+  try{
+    const raw=String(req.params.sym||'').toUpperCase();
+    const m=/^(\d{3,5})(?:\.HK)?$/.exec(raw);
+    if(!m)return res.status(400).json({ok:false,error:'bad_symbol'});
+    const code=m[1].padStart(4,'0'), sym=code+'.HK';
+    const hit=_hkLogoCache.get(sym);
+    if(hit&&Date.now()-hit.at<24*3600*1000&&hit.buf){res.setHeader('Content-Type',hit.type);res.setHeader('Cache-Control','public,max-age=86400');return res.send(hit.buf);}
+    const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),9000);
+    let r;
+    try{r=await fetch('https://assets.parqet.com/logos/symbol/'+encodeURIComponent(sym),{signal:ctl.signal,headers:{'User-Agent':'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36','Accept':'image/*'}});}finally{clearTimeout(tm);}
+    if(!r.ok)return res.status(404).json({ok:false,error:'logo_not_found'});
+    const type=String(r.headers.get('content-type')||'image/png').split(';')[0].trim();
+    if(!/^image\//.test(type))return res.status(502).json({ok:false,error:'bad_logo'});
+    const buf=Buffer.from(await r.arrayBuffer());
+    if(!buf.length||buf.length>400000)return res.status(502).json({ok:false,error:'logo_too_large'});
+    if(_hkLogoCache.size>400)_hkLogoCache.clear();
+    _hkLogoCache.set(sym,{at:Date.now(),type,buf});
+    res.setHeader('Content-Type',type);res.setHeader('Cache-Control','public,max-age=86400');res.send(buf);
+  }catch(e){res.status(502).json({ok:false,error:'logo_unavailable'});}
+});
+
 // ---- توقّعات المباريات (توقّع): قراءة فقط من مصدر مجاني + محفظة المنصّة لكل رصيد ----
 // كاش يومي/جداول على القرص: طلب واحد لكل يوم، ولا كتابة إلا عند تنفيذ أمر أو تسوية.
 installPredict({
@@ -2679,6 +2703,118 @@ app.get('/api/depth', async (req, res) => {
     res.json(await bproxy.get('/api/v3/depth', { symbol, limit }, 1000));
   } catch (e) {
     res.status(502).json({ error: 'upstream_unavailable' });
+  }
+});
+
+// ---- Public recent trades for the "التداولات" tab (Binance public feed) ----
+// Small in-memory TTL + request coalescing: many visitors share one upstream call.
+const _pubTradesCache = new Map();   // symbol -> { at, data, inflight }
+const PUBLIC_TRADE_HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api-gcp.binance.com', 'https://api1.binance.com'];
+async function fetchBinancePublic(path, qs, timeoutMs = 8000) {
+  let lastErr = null;
+  for (const host of PUBLIC_TRADE_HOSTS) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const r = await fetch(host + path + (qs ? '?' + qs : ''), {
+        redirect: 'error',
+        headers: { 'User-Agent': 'apex-price-server/1.0', Accept: 'application/json' },
+        signal: ctrl.signal,
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } catch (e) { lastErr = e; }
+    finally { clearTimeout(timer); }
+  }
+  throw lastErr || new Error('binance_unavailable');
+}
+app.get('/api/trades', async (req, res) => {
+  const symbol = String(req.query.symbol || '').toUpperCase();
+  if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
+  if (symbol === 'APXUSDT') return res.json({ symbol, source: 'internal', trades: [] });
+  const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 50));
+  const hit = _pubTradesCache.get(symbol);
+  if (hit && hit.data && Date.now() - hit.at < 4000) {
+    res.setHeader('Cache-Control', 'private, max-age=2');
+    return res.json(hit.data);
+  }
+  if (hit && hit.inflight) {
+    try { const data = await hit.inflight; res.setHeader('Cache-Control', 'private, max-age=2'); return res.json(data); }
+    catch (e) { return res.status(502).json({ error: 'upstream_unavailable' }); }
+  }
+  const inflight = (async () => {
+    const raw = await fetchBinancePublic('/api/v3/aggTrades', new URLSearchParams({ symbol, limit: String(limit) }).toString());
+    if (!Array.isArray(raw)) throw new Error('bad_trades_payload');
+    const rows = raw.map(x => ({ p: Number(x.p), q: Number(x.q), t: Number(x.T), buy: x.m !== true })).filter(x => x.p > 0 && x.q > 0 && Number.isFinite(x.t));
+    return { symbol, source: 'Apex', at: Date.now(), trades: rows };
+  })();
+  _pubTradesCache.set(symbol, { at: hit ? hit.at : 0, data: hit ? hit.data : null, inflight });
+  try {
+    const data = await inflight;
+    _pubTradesCache.set(symbol, { at: Date.now(), data, inflight: null });
+    if (_pubTradesCache.size > 300) _pubTradesCache.delete(_pubTradesCache.keys().next().value);
+    res.setHeader('Cache-Control', 'private, max-age=2');
+    res.json(data);
+  } catch (e) {
+    _pubTradesCache.set(symbol, { at: hit ? hit.at : 0, data: hit ? hit.data : null, inflight: null });
+    if (hit && hit.data) { res.setHeader('Cache-Control', 'private, max-age=2'); return res.json(hit.data); }
+    res.status(502).json({ error: 'upstream_unavailable' });
+  }
+});
+
+// ---- Coin networks (chains) from Binance's public wallet config feed ----
+// One shared, 30-minute cached snapshot for every coin on the platform.
+let _networks = { at: 0, byCoin: null, inflight: null };
+async function fetchBinanceNetworks() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const r = await fetch('https://www.binance.com/bapi/capital/v1/public/capital/getNetworkCoinAll', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; apex-server/1.0)', Accept: 'application/json' },
+      signal: ctrl.signal,
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (!j || j.code !== '000000' || !Array.isArray(j.data)) throw new Error('bad_networks_payload');
+    const byCoin = new Map();
+    for (const c of j.data) {
+      if (!c || !c.coin) continue;
+      const nets = (Array.isArray(c.networkList) ? c.networkList : []).map(n => ({
+        network: String(n.network || ''), name: String(n.name || n.network || ''),
+        deposit: n.depositEnable === true, withdraw: n.withdrawEnable === true,
+        depositDesc: n.depositDesc || '', withdrawDesc: n.withdrawDesc || '',
+        fee: n.withdrawFee != null ? String(n.withdrawFee) : '', min: n.withdrawMin != null ? String(n.withdrawMin) : '',
+      })).filter(n => n.network);
+      byCoin.set(String(c.coin).toUpperCase(), { coin: String(c.coin).toUpperCase(), name: c.name || c.coin, networks: nets });
+    }
+    if (!byCoin.size) throw new Error('empty_networks');
+    return byCoin;
+  } finally { clearTimeout(timer); }
+}
+function ensureBinanceNetworks() {
+  const FRESH = 30 * 60 * 1000;
+  if (_networks.byCoin && Date.now() - _networks.at < FRESH) return Promise.resolve(_networks.byCoin);
+  if (_networks.inflight) return _networks.inflight;
+  const old = _networks.byCoin;
+  const p = fetchBinanceNetworks().then(byCoin => { _networks = { at: Date.now(), byCoin, inflight: null }; return byCoin; })
+    .catch(e => { _networks = { at: _networks.at, byCoin: old, inflight: null }; if (old) return old; throw e; });
+  _networks.inflight = p;
+  return p;
+}
+app.get('/api/coin/networks', async (req, res) => {
+  let coin = String(req.query.coin || '').trim().toUpperCase();
+  const sym = String(req.query.symbol || '').trim().toUpperCase();
+  if (!coin && sym) coin = sym.replace(/(FDUSD|USDT|USDC|BUSD|TUSD|BNB|BTC|ETH)$/, '');
+  if (!/^[A-Z0-9]{1,15}$/.test(coin)) return res.status(400).json({ error: 'bad_coin' });
+  if (coin === 'APX') return res.json({ ok: true, coin, name: 'Apex', internal: true, networks: [], source: 'platform', updatedAt: Date.now() });
+  try {
+    const byCoin = await ensureBinanceNetworks();
+    const c = byCoin.get(coin);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    if (!c) return res.json({ ok: true, coin, name: '', networks: [], listed: false, source: 'Apex', updatedAt: _networks.at });
+    res.json({ ok: true, coin: c.coin, name: c.name, networks: c.networks, source: 'Apex', updatedAt: _networks.at });
+  } catch (e) {
+    res.status(502).json({ error: 'networks_unavailable' });
   }
 });
 
