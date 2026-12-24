@@ -1,4 +1,4 @@
-/* Apex Trading — تشغيل أيقونات «المزيد» + زر X + إخفاء أي ذكر لـ Binance */
+/* Apex Trading — تشغيل أيقونات «المزيد» + زر X + إزالة شارة المصدر «مباشر» وملاحظة الشبكات */
 (function(){
 'use strict';
 var doc=document;
@@ -64,35 +64,57 @@ doc.addEventListener('click',function(e){
   var id=String(btn.getAttribute('data-chart-event')||'').replace('event-','');
   var fn=ACT[id];
   if(!fn)return;
-  if(id==='217'){fn();return;} /* لا نوقف معالج الصفحة الأصلي */
+  if(id==='217'){fn();return;}
   e.preventDefault();e.stopPropagation();
   try{fn();}catch(_){}
 },true);
 
-/* ===== إخفاء أي ذكر لـ Binance عن المستخدم ===== */
-var BIN=/Binance|بينانس|بيانسس/gi;
-function scrub(){
-  var w=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT,null),n,hit=[];
+/* ===== إزالة أي شارة مصدر «مباشر» وأي ذكر للمنصة/المصدر وملاحظة الشبكات ===== */
+function labelOnly(el){
+  var t=(el.textContent||'').replace(/مباشر/g,'').replace(/Apex|Binance|بينانس|بيانسس/gi,'').replace(/[·•\-\s()\u200f\u200e]/g,'');
+  return t.length===0;
+}
+function killLabels(){
+  var w=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT,null),n,hits=[];
   while(n=w.nextNode()){
-    var v=n.nodeValue;if(!v)continue;if(/Binance|بينانس|بيانسس/i.test(v))hit.push(n);
+    var v=n.nodeValue||'';if(!v)continue;
+    if(/مباشر/.test(v))hits.push({n:n,k:'live'});
+    else if(/الشبكات/.test(v)&&(/تُجلب|مباشرة|تلقائياً|تلقائيًا/.test(v)))hits.push({n:n,k:'note'});
+    else if(/Binance|بينانس|بيانسس/i.test(v))hits.push({n:n,k:'bin'});
   }
-  hit.forEach(function(node){
-    var v=node.nodeValue;
-    v=v.replace(/تُجلب الشبكات مباشرة من\s*(Binance|Apex|بينانس)\s*وتُحدّث تلقائياً/g,'تُحدّث الشبكات تلقائياً');
-    v=v.replace(/\s*من\s*(Binance|بينانس|بيانسس)\s*/g,' ');
-    v=v.replace(BIN,'Apex');
-    node.nodeValue=v;
+  hits.forEach(function(h){
+    var node=h.n,el=node.parentElement;if(!el||!el.parentElement)return;
+    if(h.k==='bin'){
+      var nv=(node.nodeValue||'').replace(/Binance|بينانس|بيانسس/gi,'').replace(/\s*·\s*$/,'').trim();
+      node.nodeValue=nv;if(!nv)el.remove();return;
+    }
+    if(h.k==='live'){
+      var root=el;
+      while(root.parentElement&&root.parentElement!==doc.body&&labelOnly(root.parentElement))root=root.parentElement;
+      if(labelOnly(root))root.remove();else{node.nodeValue='';if(!(el.textContent||'').trim())el.remove();}
+      return;
+    }
+    /* note: «تُجلب الشبكات مباشرة وتُحدَّث تلقائياً» */
+    var r2=el;
+    for(var i=0;i<4&&r2.parentElement&&r2.parentElement!==doc.body;i++){
+      var t=(r2.parentElement.textContent||'').replace(/\s+/g,' ').trim();
+      if(t.length<=160&&/تُجلب|مباشرة|تلقائياً|تلقائيًا/.test(t))r2=r2.parentElement;else break;
+    }
+    r2.remove();
   });
-  /* سمات title/aria-label */
-  $$('[title],[aria-label]').forEach(function(el){
-    ['title','aria-label'].forEach(function(a){
-      var v=el.getAttribute(a);if(v&&/Binance|بينانس|بيانسس/i.test(v))el.setAttribute(a,v.replace(BIN,'Apex'));
+  /* شارة اسم المصدر «Apex» أو «Binance» داخل لوحة الشبكات */
+  ['mkGrid','netWrap'].forEach(function(id){
+    var box=doc.getElementById(id);if(!box)return;
+    $$('span,div,b,small,em,strong,p',box).forEach(function(e){
+      if(e.children.length>1)return;
+      var tx=(e.textContent||'').trim();
+      if(tx.length<=12&&/^(Apex|Binance|بينانس)$/i.test(tx))e.remove();
     });
   });
 }
-var scrubTimer=null;
-function schedule(){if(scrubTimer)return;scrubTimer=setTimeout(function(){scrubTimer=null;try{scrub();}catch(_){}},80);}
-if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',function(){schedule();},{once:true});else schedule();
+var tl=null;
+function schedule(){if(tl)return;tl=setTimeout(function(){tl=null;try{killLabels();}catch(_){}},80);}
+if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',schedule,{once:true});else schedule();
 try{new MutationObserver(schedule).observe(doc.documentElement,{childList:true,subtree:true,characterData:true});}catch(_){}
 setInterval(schedule,2500);
 })();

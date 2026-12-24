@@ -309,5 +309,7 @@ h1{font-size:24px;font-weight:800;margin:0 0 18px;letter-spacing:-.2px;animation
 <div class="legal">بالمتابعة أنت توافق على <a href="terms.html">شروط الاستخدام</a> و<a href="privacy.html">سياسة الخصوصية</a> الخاصة بـ Apex.</div>
 </div>
 <script src="auth-captcha.js?v=auth-brand-20261214-4"></script><script src="login-main-1.js?v=login-fix-1"></script>
-<script src="auth-passkey-login.js?v=auth-brand-20261214-4"></script></body>
+<script src="auth-passkey-login.js?v=auth-brand-20261214-4"></script><style id="apxCaptchaHide">#captchaStatus:empty{display:none}</style>
+<script id="apxCaptchaHideJs">(function(){var d=document;function clean(){try{var p=d.getElementById('captchaStatus');if(p&&/التحقق الأمني غير مفعّل|مفاتيح الكابتشا|غير مفعّل على السيرفر/.test(p.textContent||'')){p.textContent='';p.style.display='none';}var b=d.getElementById('authCaptcha');if(b&&/التحقق الأمني غير مفعّل|مفاتيح الكابتشا/.test(b.textContent||'')){b.textContent='';b.style.display='none';}}catch(_){}}if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',clean,{once:true});else clean();try{new MutationObserver(clean).observe(d.body,{childList:true,subtree:true,characterData:true});}catch(_){}setInterval(clean,1500);})();</script>
+</body>
 </html>
