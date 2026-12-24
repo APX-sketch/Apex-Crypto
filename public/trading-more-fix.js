@@ -68,4 +68,11 @@ doc.addEventListener('click',function(e){
   e.preventDefault();e.stopPropagation();
   try{fn();}catch(_){}
 },true);
+/* تبويبات البيانات (الطلبات المفتوحة / الأرصدة / بوتات) — ربط مباشر */
+doc.addEventListener('click',function(e){
+  var t=e.target;if(!t||!t.closest)return;
+  var tab=t.closest('.dtab[data-dt]');if(!tab)return;
+  var n=tab.getAttribute('data-dt');
+  if(typeof window.pickDtab==='function'){try{window.pickDtab(n);}catch(_){}}
+},false);
 })();
