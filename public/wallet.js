@@ -877,18 +877,6 @@ setInterval(function(){if(!document.hidden)window.refreshTodayPnl();},60000);
   document.addEventListener('touchend',function(){armed=false;},{passive:true});
 })();
 
-;
-
-(function(){
- let view,active=false;const sheet=document.getElementById('recSheet'),old=document.getElementById('recBody');if(!sheet||!old)return;
- const filters=sheet.querySelector('.recfilters'),controls=document.createElement('div');controls.className='woh-history-tabs';
- const all=document.createElement('button'),operations=document.createElement('button');all.type=operations.type='button';all.textContent='جميع الحركات';operations.textContent='السحوبات والتحويلات';all.className=operations.className='woh-button secondary';controls.append(all,operations);old.parentNode.insertBefore(controls,old);
- const panel=document.createElement('div');panel.id='walletFullHistory';panel.hidden=true;old.parentNode.insertBefore(panel,old);
- async function request(path){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const r=await fetch(path,{cache:'no-store',headers:{Authorization:'Bearer '+TOK},signal:controller.signal});const d=await r.json();if(!r.ok||d.ok!==true)throw Error(d.error||'error');return d;}finally{clearTimeout(timer);}}
- function select(show){active=show;old.hidden=show;if(filters)filters.hidden=show;panel.hidden=!show;operations.classList.toggle('selected',show);all.classList.toggle('selected',!show);if(show){if(!view)view=WalletOperationView.create(panel,{api:request});view.refresh();}}
- all.addEventListener('click',()=>select(false));operations.addEventListener('click',()=>select(true));
- const original=window.openRecords;window.openRecords=function(){original();select(true);};
-})();
 
 ;(function(){"use strict";const actions={"a1":function(n){location.href='index.html';},"a2":function(n){openRecords();},"a3":function(n){askPerm();},"a4":function(n){switchAccView('overview');},"a5":function(n){switchAccView('spot');},"a6":function(n){switchAccView('futures');},"a7":function(n){switchAccView('funding');},"a8":function(n){toggleEye();},"a9":function(n){location.href='deposit.html';},"a10":function(n){location.href='withdraw.html';},"a11":function(n){actMsg('aEarn');},"a12":function(n){location.href='convert.html';},"a13":function(n){actMsg('aMore');},"a14":function(n){pickTab(n);},"a15":function(n){renderBalances();},"a16":function(n){location.href='futures.html';},"a17":function(n){xferSwap();},"a18":function(n){updateXferAvail();},"a19":function(n){xferMax();},"a20":function(n){doTransfer();},"a21":function(n){closeRecords();},"a22":function(n){exportRecords();},"a23":function(n){loadRecords();},"a24":function(n){recFilter('all');},"a25":function(n){recFilter('deposit');},"a26":function(n){recFilter('withdraw');},"a27":function(n){recFilter('transfer');},"a28":function(n){recFilter('trade');},"a29":function(n){recFilter('futures');},"a30":function(n){recFilter('fee');},"a31":function(n){recFilter('admin');},"a32":function(n){closeRecDetail();},"a33":function(n){closeNotif();},"a34":function(n){markAllNotif();},"a35":function(n){notifFilter('all');},"a36":function(n){notifFilter('money');},"a37":function(n){notifFilter('admin');},"a38":function(n){notifFilter('unread');}};
 const dynamic={segPick:n=>segPick(n),rearm:n=>rearm(n.dataset.wValue),clearAlert:n=>clearAlert(n.dataset.wValue),setAlert:n=>setAlert(n.dataset.wValue),toggleFav:n=>toggleFav(n.dataset.wValue),showRecDetail:n=>showRecDetail(n.dataset.wValue),trade:n=>{if(/^[a-z0-9]{4,24}$/.test(n.dataset.wValue||''))location.assign('trading.html?symbol='+encodeURIComponent(n.dataset.wValue));}};

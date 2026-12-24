@@ -3931,7 +3931,7 @@ app.post('/api/wallet/fee', requireUser, (req, res) => {
 //  The trade fee is computed HERE on the server (not reported by
 //  the client), so it cannot be tampered with.
 // ============================================================
-const SPOT_FEE_RATE = Number(process.env.SPOT_FEE_RATE || 0.001); // 0.10% like Binance spot
+const SPOT_FEE_RATE = 0.002; // عمولة ثابتة 0.20% على كل عملية تداول فوري (شراء وبيع)
 const ORDERS_FILE = join(__dirname, 'data', 'apex-orders.json');
 function loadOrders() {
   try {
@@ -8404,7 +8404,7 @@ app.post('/api/referral/apply', requireUser, async (req, res) => {
    · عمولة المنصّة 0.20% تُحسب على الخادم فقط (STOCK_FEE_RATE).
    · تنفيذ أوامر السوق بآخر سعر موثوق؛ أوامر محدّدة تُنفَّذ تلقائياً عند بلوغ السعر.
    ================================================================================ */
-const STOCK_FEE_RATE = (() => { const n = Number(process.env.STOCK_FEE_RATE || 0.002); return (isFinite(n) && n >= 0 && n < 0.05) ? n : 0.002; })(); // 0.20%
+const STOCK_FEE_RATE = 0.002; // عمولة ثابتة 0.20% على كل عملية بيع أو شراء أسهم
 const STOCK_MARKET_CC = { us: 'USD', hk: 'HKD' };
 const STOCK_CODE_RE = /^[A-Z0-9.]{1,12}$/;
 const STOCK_SYMBOL_RE = /^[A-Z0-9.:_-]{1,24}$/;
