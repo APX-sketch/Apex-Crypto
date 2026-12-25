@@ -333,6 +333,7 @@ async function _apxFetchShape(){
           const cur=bars[bars.length-1],live=_apxLiveBtc();
           if(live>0){cur.c=live;if(live>cur.h)cur.h=live;if(live<cur.l)cur.l=live;}
           bars=bars.slice(-(APX_MONTH_HOURS+1));
+          bars=_apxVolatilize(bars,APX_VOL);
         }
       }else bars=null;
     }
@@ -399,12 +400,25 @@ function apxRatioBars(shape,interval){
   else{out=_apxAggregate(hb,ivMs);}
   m.set(interval,out);return out;
 }
+// ---- APX price ramp: admin price changes glide over an hour instead of jumping ----
+const APX_RAMP_MS=Math.max(0,Number(process.env.APX_RAMP_MS)||3600000);
+const APX_VOL=Math.max(1,Math.min(3,Number(process.env.APX_VOL)||1.6));
+const _APX_RAMP_FILE=join(__dirname,'data','apx-price-ramps.json');
+let _apxRamp=null,_apxRamps=[];
+try{const j=JSON.parse(readFileSync(_APX_RAMP_FILE,'utf8'));if(Array.isArray(j))_apxRamps=j.filter(r=>r&&r.startAt>0&&r.endAt>r.startAt&&r.f>0).slice(-80);}catch(_){}
+function _apxSaveRamps(){try{mkdirSync(join(__dirname,'data'),{recursive:true});writeFileSync(_APX_RAMP_FILE,JSON.stringify(_apxRamps.slice(-80)));}catch(_){}}
+function _apxRampG(r,t){if(t<=r.startAt)return 1;if(t>=r.endAt)return r.f;const u=(t-r.startAt)/(r.endAt-r.startAt);return Math.pow(r.f,u*u*(3-2*u));}
+function _apxRampAt(now){if(!_apxRamp)return null;const r=_apxRamp,u=Math.min(1,Math.max(0,(now-r.startAt)/Math.max(1,r.endAt-r.startAt))),e=u*u*(3-2*u);return {price:+(r.from*Math.pow(r.to/r.from,e)).toFixed(6),chg:+(r.chgFrom+(r.chgTo-r.chgFrom)*e).toFixed(2),done:u>=1,u:e};}
+function _apxRampScale(t,now){if(!_apxRamps.length)return 1;const tt=Math.min(t,now);let s=1;for(const r of _apxRamps){const g=_apxRampG(r,tt),gn=_apxRampG(r,now);if(gn>0)s*=g/gn;}return s;}
+let _apxChgSyncUntil=0;
+function _apxChartChg(){const sh=_apxShape;if(!sh||!sh.bars)return null;const now=Date.now(),t24=now-_APX_DAY,bars=sh.bars;let r=null;for(let i=bars.length-1;i>=0;i--){if(bars[i].t<=t24){r=bars[i].c;break;}}if(r==null)return null;const ratio=r*_apxRampScale(t24,now);if(!(ratio>0))return null;return +((1/ratio-1)*100).toFixed(2);}
+function _apxVolatilize(bars,k){if(!(k>1.001)||!Array.isArray(bars)||!bars.length)return bars;const out=[];let prev=bars[0].o;for(const b of bars){const r=Math.log(b.c/Math.max(1e-12,b.o)),c=prev*Math.exp(r*k),up=Math.max(0,b.h-Math.max(b.o,b.c))/Math.max(1e-12,b.c),dn=Math.max(0,Math.min(b.o,b.c)-b.l)/Math.max(1e-12,b.c);out.push({t:b.t,o:prev,h:Math.max(prev,c)*(1+up*k),l:Math.min(prev,c)*(1-dn*k),c,v:b.v});prev=c;}return out;}
 function apxMonthSeries(shape,interval,limit,endTime){
   const ivMs=_APX_IV_MS[interval]||900000,all=apxRatioBars(shape,interval),cfg=apx.config()||{};
   const P=Number(cfg.price)>0?Number(cfg.price):1,chg=Number(cfg.chg)||0,now=Date.now();
   const t24=now-_APX_DAY;
-  let r24=1,tPeak=now-_APX_DAY;
-  for(let i=all.length-1;i>=0;i--){if(all[i].t<=t24){r24=all[i].c;tPeak=Math.min(now,all[i].t+ivMs);break;}}
+  let r24=1,tPeak=now-_APX_DAY;const _hb=shape.bars;
+  for(let i=_hb.length-1;i>=0;i--){if(_hb[i].t<=t24){r24=_hb[i].c*_apxRampScale(_hb[i].t,now);tPeak=Math.min(now,_hb[i].t+_APX_HOUR);break;}}
   const D=Math.log((1/(1+chg/100))/Math.max(1e-9,r24));
   const tA=tPeak-7*_APX_DAY,tSpan=Math.max(1,now-tA),tP=Math.min(0.95,Math.max(0.05,(tPeak-tA)/tSpan));
   const fac=t=>{if(!(Math.abs(D)>1e-6)||t<=tA||t>=now)return 1;const u=(t-tA)/tSpan,w=u<=tP?u/tP:(1-u)/(1-tP);return Math.exp(D*w);};
@@ -415,7 +429,8 @@ function apxMonthSeries(shape,interval,limit,endTime){
   const out=[];
   for(const b of sel){
     const fo=fac(b.t),fc=fac(b.t+ivMs),fm=fac(b.t+ivMs/2);
-    let o=b.o*P*fo,c=b.c*P*fc,h=b.h*P*fm,l=b.l*P*fm;
+    const so=_apxRampScale(b.t,now),sc=_apxRampScale(b.t+ivMs,now),sm=_apxRampScale(b.t+ivMs/2,now);
+    let o=b.o*P*so*fo,c=b.c*P*sc*fc,h=b.h*P*sm*fm,l=b.l*P*sm*fm;
     const mx=Math.max(o,c),mn=Math.min(o,c);if(h<mx)h=mx;if(l>mn)l=mn;
     const v=Math.max(1,Math.round(b.v*vScale));
     out.push([b.t,+o.toFixed(6),+h.toFixed(6),+l.toFixed(6),+c.toFixed(6),v,b.t+ivMs-1,+(v*(o+h+l+c)/4).toFixed(2)]);
@@ -2858,6 +2873,33 @@ async function _apxSampleBtc() {
 }
 _apxSampleBtc();
 setInterval(_apxSampleBtc, 5000).unref();
+// محرّك تدرّج سعر APX: يحرّك السعر/النسبة تدريجياً حتى 1 ساعة بدل القفز دفعة واحدة
+
+try{const _c0=apx.config();if(Math.abs((Number(_c0.beta)||1)-APX_VOL)>0.01)apx.update({beta:APX_VOL});
+  if(!_apxRamp&&_apxRamps.length){const lr=_apxRamps[_apxRamps.length-1],n0=Date.now();
+    if(lr.endAt>n0){const g=_apxRampG(lr,n0),p0=(Number(_c0.price)||0)/g;
+      if(p0>0){_apxRamp={from:p0,to:p0*lr.f,startAt:lr.startAt,endAt:lr.endAt,chgFrom:Number(_c0.chg)||0,chgTo:Number(_c0.chg)||0};_apxChgSyncUntil=lr.endAt+86400000;}
+    }}
+}catch(_){}
+setInterval(()=>{
+  const now=Date.now();
+  if(_apxRamp){
+    const e=_apxRampAt(now);
+    if(e){
+      const c=_apxChartChg();
+      const patch={price:e.price,chg:(c!=null?c:e.chg)};
+      try{apx.update(patch);}catch(_){}
+      if(e.done)_apxRamp=null;
+      persistApxSnapshot({background:true}).catch(()=>{});
+    }
+    return;
+  }
+  if(now<_apxChgSyncUntil){
+    const c=_apxChartChg();
+    if(c!=null){const cur=Number(apx.config().chg)||0;if(Math.abs(c-cur)>0.05){try{apx.update({chg:c});}catch(_){}}}
+    persistApxSnapshot({background:true}).catch(()=>{});
+  }
+},5000).unref();
 // خطوة كل 3 ثوانٍ: نمرّر سعر BTC اللحظي → APX يتبع BTC تراكمياً بلا توقف (حركة هادئة مثل BTC)
 setInterval(async () => {
   try {
@@ -6613,7 +6655,9 @@ app.get('/api/apx/orders', requireUser, walletReportReady, (req, res) => {
 app.get('/api/admin/apx', requireAdmin, async (req, res) => {
   let history = [];
   try { history = await apxMonthPoints(720); } catch (_) {}
-  res.json({ config: apx.config(), history, bigOrder: apx.bigOrder });
+  const c = apx.config();
+  const out = _apxRamp ? { ...c, price: _apxRamp.to, chg: _apxRamp.chgTo, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : c;
+  res.json({ config: out, history, bigOrder: apx.bigOrder, ramping: !!_apxRamp });
 });
 // أرصدة المستخدمين من APX مقيّمة بالدولار (للوحة الأدمن)
 app.get('/api/admin/apx/holdings', requireAdmin, walletReportReady, (req, res) => {
@@ -6631,7 +6675,37 @@ app.post('/api/admin/apx/holding', requireAdmin, async (req, res) => {
   res.json({ ok: true, email, qty, usdt: +(qty * apx.config().price).toFixed(2) });}catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });
 app.post('/api/admin/apx', requireAdmin, async (req, res) => {
-  try{const config=apx.update(req.body || {});await persistApxSnapshot();res.json({ ok: true, config });}catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
+  try{
+    const b = req.body || {};
+    const now = Date.now();
+    const cur = apx.config();
+    const eff = _apxRamp ? _apxRampAt(now).price : (Number(cur.price) || 0);
+    const wantP = Number(b.price);
+    const wantChg = (b.chg != null && isFinite(Number(b.chg))) ? Number(b.chg) : null;
+    const patch = { ...b };
+    if (isFinite(wantP) && wantP > 0) {
+      const sameTarget = _apxRamp && Math.abs(wantP - _apxRamp.to) / _apxRamp.to < 0.0005;
+      if (sameTarget) {
+        if (wantChg != null && Math.abs(wantChg - _apxRamp.chgTo) > 0.005) { const e0 = _apxRampAt(now); _apxRamp.chgFrom = e0 ? e0.chg : _apxRamp.chgFrom; _apxRamp.chgTo = wantChg; }
+        delete patch.price; delete patch.chg;
+      } else if (eff > 0 && Math.abs(wantP / eff - 1) > 0.0005) {
+        const rampMs = (b.rampMs != null && isFinite(Number(b.rampMs))) ? Math.max(0, Math.min(7 * 86400000, Number(b.rampMs))) : APX_RAMP_MS;
+        if (rampMs > 0) {
+          if (_apxRamp) { const e0 = _apxRampAt(now); _apxRamps.push({ startAt: _apxRamp.startAt, endAt: now, f: Math.pow(_apxRamp.to / _apxRamp.from, e0 ? e0.u : 1) }); }
+          _apxRamp = { from: eff, to: wantP, startAt: now, endAt: now + rampMs, chgFrom: Number(cur.chg) || 0, chgTo: wantChg != null ? wantChg : (Number(cur.chg) || 0) };
+          _apxRamps.push({ startAt: now, endAt: now + rampMs, f: wantP / eff });
+          _apxRamps = _apxRamps.filter(r => r.endAt > now - 40 * 86400000).slice(-80);
+          _apxSaveRamps();
+          _apxChgSyncUntil = now + rampMs + 86400000;
+          delete patch.price; delete patch.chg;
+        }
+      }
+    }
+    const config = Object.keys(patch).length ? apx.update(patch) : cur;
+    await persistApxSnapshot();
+    const out = _apxRamp ? { ...config, price: _apxRamp.to, chg: _apxRamp.chgTo, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : config;
+    res.json({ ok: true, config: out, ramping: !!_apxRamp });
+  }catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });
 app.get('/api/admin/apx/notifications', requireAdmin, (req, res) => {
   res.json(apx.notifications({ unreadOnly: req.query.unread === '1' }));
