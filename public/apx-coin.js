@@ -18,5 +18,5 @@
  saveRemote:async(patch,authToken)=>{const r=await fetch('/api/admin/apx',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','Authorization':'Bearer '+(authToken||'')},body:JSON.stringify(patch||{})});if(!r.ok)throw Error('save_failed');const d=await r.json();if(!d||!d.config)throw Error('save_failed');config={...config,...d.config,price:Number(d.config.price)||Number(config.price)||0};emit();return {...config};},
  save:patch=>{config={...config,...(patch||{})};emit();return {...config};},
  refreshDepth,depth:(limit)=>{if(Date.now()-depthAt>850)refreshDepth(limit);return {...depthCache,bids:depthCache.bids.map(x=>x.slice()),asks:depthCache.asks.map(x=>x.slice())};}};
- refresh();setInterval(()=>{if(!document.hidden)refresh();},20000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+ refresh();setInterval(()=>{if(!document.hidden)refresh();},5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 })(window);

@@ -544,13 +544,57 @@ function renderSpark(){
   var up=h[h.length-1]>=h[0];
   p.setAttribute('d',d);p.setAttribute('stroke',up?'#0ecb81':'#f6465d');
 }
+/* ===== عملة عرض الرصيد (USDT / BTC / BNB / ...) كما في المنصات الكبرى ===== */
+var DISPLAY_CURS=['USDT','BTC','ETH','BNB','SOL','XRP','ADA','DOGE','USDC','TRX','TON','LTC'];
+var DISPLAY_CUR=(function(){try{var c=String(localStorage.getItem('apex_display_cur')||'USDT').toUpperCase();return DISPLAY_CURS.indexOf(c)>=0?c:'USDT';}catch(e){return 'USDT';}})();
+function displayCur(){return DISPLAY_CUR;}
+function displayRate(c){c=c||DISPLAY_CUR;if(c==='USDT')return 1;var p=priceOf(c);return (p>0)?p:null;}
+function fmtDisplayAmt(v,c){if(v===null||!isFinite(v))return '—';c=c||DISPLAY_CUR;if(c==='USDT')return fmt(v,2);var a=Math.abs(v);if(a>=1000)return fmt(v,2);if(a>=1)return fmt(v,4);if(a>=0.01)return fmt(v,6);return fmt(v,8);}
+function closeDisplayCurMenu(){var m=$('ovCurMenu'),b=$('ovCurBtn');if(m)m.hidden=true;if(b)b.setAttribute('aria-expanded','false');}
+function paintDisplayCur(){
+  var menu=$('ovCurMenu');if(!menu)return;
+  Array.prototype.forEach.call(menu.querySelectorAll('.ovcur-it'),function(it){
+    var c=it.getAttribute('data-cur'),on=c===DISPLAY_CUR;
+    it.classList.toggle('on',on);it.setAttribute('aria-selected',on?'true':'false');
+    var sm=it.querySelector('small');if(sm){var p=displayRate(c);sm.textContent=c==='USDT'?'$1.00':(p?('$'+fmt(p,pdec(p))):'—');}
+  });
+}
+function renderDisplayCurMenu(){
+  var menu=$('ovCurMenu');if(!menu)return;
+  menu.innerHTML='';
+  DISPLAY_CURS.forEach(function(c){
+    var hasPx=c==='USDT'||displayRate(c)!==null;
+    var b=document.createElement('button');b.type='button';b.className='ovcur-it'+(c===DISPLAY_CUR?' on':'')+(hasPx?'':' na');b.setAttribute('role','option');b.setAttribute('data-cur',c);b.setAttribute('aria-selected',c===DISPLAY_CUR?'true':'false');if(!hasPx)b.setAttribute('aria-disabled','true');
+    var nm=document.createElement('b');nm.textContent=c;b.appendChild(nm);
+    var sm=document.createElement('small');var p=displayRate(c);sm.textContent=c==='USDT'?'$1.00':(p?('$'+fmt(p,pdec(p))):'—');b.appendChild(sm);
+    var ok=document.createElement('span');ok.className='ovcur-ok';ok.textContent='✓';b.appendChild(ok);
+    b.addEventListener('click',function(){setDisplayCur(c);});
+    menu.appendChild(b);
+  });
+}
+function openDisplayCurMenu(){var m=$('ovCurMenu'),b=$('ovCurBtn');if(!m||!b)return;renderDisplayCurMenu();m.hidden=false;b.setAttribute('aria-expanded','true');}
+function setDisplayCur(c){
+  c=String(c||'').toUpperCase();if(DISPLAY_CURS.indexOf(c)<0)return;
+  if(c!=='USDT'&&displayRate(c)===null){toast('سعر '+c+' غير متاح حالياً');return;}
+  DISPLAY_CUR=c;try{localStorage.setItem('apex_display_cur',c);}catch(e){}
+  closeDisplayCurMenu();paintDisplayCur();renderOverview();
+}
+function initDisplayCur(){
+  var b=$('ovCurBtn');if(!b)return;
+  b.addEventListener('click',function(e){e.stopPropagation();var m=$('ovCurMenu');if(!m)return;if(m.hidden)openDisplayCurMenu();else closeDisplayCurMenu();});
+  document.addEventListener('click',function(e){var w=$('ovCur');if(w&&!w.contains(e.target))closeDisplayCurMenu();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeDisplayCurMenu();});
+  paintDisplayCur();
+}
 function renderOverview(){
   if(!WALLET_READY){if(!WALLET_ERROR)walletSkeleton('ovList');return;}
   if(typeof renderFrozen==='function')renderFrozen();
   var s=spotTotal(),f=futTotal(),futOk=Number.isFinite(f);var total=s+(futOk?f:0);var _miss=MISSING_VALUATION.slice();if(!futOk)_miss.push('العقود');var _note=$('valNote');if(!_note){_note=document.createElement('p');_note.id='valNote';_note.setAttribute('role','status');$('ovBig').closest('.hero').after(_note);}
   if(WALLET_SUMMARY){s=WALLET_SUMMARY.spotUsd;f=WALLET_SUMMARY.futuresUsd;total=WALLET_SUMMARY.displayTotalUsd??WALLET_SUMMARY.totalUsd;_miss=WALLET_SUMMARY.missingPrices.slice();if(f===null)_miss.push('العقود');var ref=Object.keys(WALLET_SUMMARY.prices).filter(c=>WALLET_SUMMARY.prices[c].status==='reference');_note.textContent=(WALLET_SUMMARY.displayBasis==='priced_assets_only'?'تقييم جزئي للأصول المسعّرة فقط. ':'')+(_miss.length?'لم يكتمل تقييم: '+_miss.join('، ')+'. ':'')+(ref.length?'تقييم مرجعي بالدولار: '+ref.join('، ')+'؛ ليس سعراً لتنفيذ التداول. ':'')+(WALLET_SUMMARY.status==='stale'?'بعض الأسعار من آخر تحديث متاح.':'');_note.hidden=!_note.textContent;}else total=null;
-  if($('ovBig'))$('ovBig').innerHTML=mask(total===null?'—':'$'+fmt(total,2))+' <small>USDT</small>';
-  if($('ovLoc'))$('ovLoc').textContent=mask(total!==null&&Number.isFinite(total)?'≈ '+fmt(total,2)+' USDT':'—');
+  paintDisplayCur();
+  var _cur=DISPLAY_CUR,_rate=displayRate(_cur),_amt=(total!==null&&Number.isFinite(total)&&_rate)?total/_rate:null;
+  if($('ovBig'))$('ovBig').innerHTML=mask(_amt===null?'—':fmtDisplayAmt(_amt,_cur))+' <small>'+esc(_cur)+'</small>';
+  if($('ovLoc'))$('ovLoc').textContent=mask(total!==null&&Number.isFinite(total)?'≈ $'+fmt(total,2):'—');
   if($('ovSpot'))$('ovSpot').textContent=mask(s===null?'—':'$'+fmt(s,2));
   if($('ovFut'))$('ovFut').textContent=mask(Number.isFinite(f)?'$'+fmt(f,2):'--');
   // أرباح وخسائر اليوم: من تغيّر قيمة المحفظة فعلياً (سيرفر) مع استثناء
@@ -632,6 +676,7 @@ setInterval(function(){if(document.hidden)return;renderOverview();if($('view-fut
 try{var _av=new URLSearchParams(location.search).get('acc')||(location.hash||'').replace('#','');
   if(_av==='futures'||_av==='spot'||_av==='funding'||_av==='overview')switchAccView(_av);}catch(e){}
 renderOverview();
+try{initDisplayCur();}catch(e){}
 
 ;
 

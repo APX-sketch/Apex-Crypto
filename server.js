@@ -2900,11 +2900,30 @@ setInterval(()=>{
     persistApxSnapshot({background:true}).catch(()=>{});
   }
 },5000).unref();
-// خطوة كل 3 ثوانٍ: نمرّر سعر BTC اللحظي → APX يتبع BTC تراكمياً بلا توقف (حركة هادئة مثل BTC)
+// ===== متابعة BTC لسعر APX — تعمل دائماً (بلا انتظار زائر) =====
+// كان الشرط visitorFeedsActive() يوقف التحديث لما يكون الزائر على صفحة APX فقط
+// (‏/api/apx و /api/apx/klines و /api/apx/depth ما بتوقّظ خلاصات الأسواق) → السعر يتجمّد،
+// و /api/apx/depth يردّ stale وفاضي → قائمة الطلبات ومخطط الطلبات يبينوا فاضيين.
+let _apxBtcPx=0,_apxBtcPxAt=0,_apxBtcPxBusy=false;
+async function _apxBtcPrice(){
+  const e=prices.get('BTCUSDT');
+  const p=Number(e&&(e.price!=null?e.price:e.c));
+  if(p>0&&e.updatedAt&&Date.now()-Number(e.updatedAt)<=30000)return p;
+  if(_apxBtcPx>0&&Date.now()-_apxBtcPxAt<15000)return _apxBtcPx;
+  if(_apxBtcPxBusy)return _apxBtcPx;
+  _apxBtcPxBusy=true;
+  try{const d=await bproxy.get('/api/v3/ticker/price',{symbol:'BTCUSDT'},10000);const q=Number(d&&d.price);if(q>0){_apxBtcPx=q;_apxBtcPxAt=Date.now();_apxBtcLast=q;}}
+  catch(_){}
+  finally{_apxBtcPxBusy=false;}
+  return _apxBtcPx;
+}
 setInterval(async () => {
   try {
-    const btc=prices.get('BTCUSDT');
-    if ((visitorFeedsActive()||futuresService?.hasActive())&&_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {const btcPrice=Number(btc.price??btc.c);if(btcPrice>0){apx.tick({price:btcPrice});await persistApxSnapshot({background:true});}}
+    const btcPrice=await _apxBtcPrice();
+    if(btcPrice<=0)return;
+    apx.tick({price:btcPrice}); // مرجع BTC يبقى طازجاً دائماً (حتى أثناء تدرّج تعديل الأدمن)
+    if(_apxRamp){const e=_apxRampAt(Date.now());if(e)try{apx.update({price:e.price});}catch(_){}} // أثناء التدرّج: السعر من محرّك التدرّج
+    await persistApxSnapshot({background:true});
   } catch (e) { console.error('[APX] market persistence failed:',e.message); }
 }, 1000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
