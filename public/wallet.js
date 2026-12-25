@@ -552,7 +552,6 @@ function displayRate(c){c=c||DISPLAY_CUR;if(c==='USDT')return 1;var p=priceOf(c)
 function fmtDisplayAmt(v,c){if(v===null||!isFinite(v))return '—';c=c||DISPLAY_CUR;if(c==='USDT')return fmt(v,2);var a=Math.abs(v);if(a>=1000)return fmt(v,2);if(a>=1)return fmt(v,4);if(a>=0.01)return fmt(v,6);return fmt(v,8);}
 function closeDisplayCurMenu(){var m=$('ovCurMenu'),b=$('ovCurBtn');if(m)m.hidden=true;if(b)b.setAttribute('aria-expanded','false');}
 function paintDisplayCur(){
-  var lbl=$('ovCurLbl');if(lbl)lbl.textContent=DISPLAY_CUR;
   var menu=$('ovCurMenu');if(!menu)return;
   Array.prototype.forEach.call(menu.querySelectorAll('.ovcur-it'),function(it){
     var c=it.getAttribute('data-cur'),on=c===DISPLAY_CUR;
@@ -595,7 +594,7 @@ function renderOverview(){
   paintDisplayCur();
   var _cur=DISPLAY_CUR,_rate=displayRate(_cur),_amt=(total!==null&&Number.isFinite(total)&&_rate)?total/_rate:null;
   if($('ovBig'))$('ovBig').innerHTML=mask(_amt===null?'—':fmtDisplayAmt(_amt,_cur))+' <small>'+esc(_cur)+'</small>';
-  if($('ovLoc'))$('ovLoc').textContent=mask(total!==null&&Number.isFinite(total)?'≈ '+fmt(total,2)+' USD':'—');
+  if($('ovLoc'))$('ovLoc').textContent=mask(total!==null&&Number.isFinite(total)?'≈ $'+fmt(total,2):'—');
   if($('ovSpot'))$('ovSpot').textContent=mask(s===null?'—':'$'+fmt(s,2));
   if($('ovFut'))$('ovFut').textContent=mask(Number.isFinite(f)?'$'+fmt(f,2):'--');
   // أرباح وخسائر اليوم: من تغيّر قيمة المحفظة فعلياً (سيرفر) مع استثناء
