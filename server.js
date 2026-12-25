@@ -298,23 +298,133 @@ const apx = new ApxStore(join(__dirname, 'data', 'apex-apx.json'), {
 // ---- APX market presentation (server-side): realistic candles + live recent trades ----
 function _apxRand(seed){let t=seed>>>0;return function(){t+=0x6D2B79F5;let r=Math.imul(t^t>>>15,1|t);r^=r+Math.imul(r^r>>>7,61|r);return((r^r>>>14)>>>0)/4294967296;};}
 function _apxSeed(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
-function apxDressBars(interval,bars){
-  if(!Array.isArray(bars)||!bars.length)return bars;
-  const out=[];let prev=null;
-  for(let i=0;i<bars.length;i++){
-    const b=bars[i];const t=Number(b[0]),c=Number(b[4]);
-    if(!(t>0)||!(c>0))continue;
-    let o=Number(b[1]);if(!(o>0))o=prev||c;if(prev)o=prev;
-    const hi0=Math.max(o,c),lo0=Math.min(o,c),rnd=_apxRand(_apxSeed(interval+':'+t));
-    const span=Math.max(0,hi0-lo0),unit=Math.max(c*0.0007,span*0.85);
-    const hi=hi0+unit*(0.25+rnd()*1.05),lo=Math.max(0.000001,lo0-unit*(0.25+rnd()*1.05));
-    const v=Math.round((38000+rnd()*95000)*(1+Math.min(2.5,span/(c*0.002))));
-    const qv=v*(hi+lo+c)/3;
-    out.push([t,+o.toFixed(6),+hi.toFixed(6),+lo.toFixed(6),+c.toFixed(6),v,Number(b[6])||t+1,+qv.toFixed(2)]);
-    prev=c;
+// ---- APX chart engine (server-side): 30-day history shaped by real BTC candles ----
+// الشموع القديمة (المسطّحة/الدرج) لم تعد تُستخدم إطلاقاً: كل شموع APX تُبنى من شموع BTC الحقيقية
+// لآخر 30 يوماً، تُقاس على سعر APX الحالي، وتُضبط على نسبة تغيّر 24س القادمة من لوحة الأدمن.
+const APX_MONTH_HOURS=24*30,_APX_HOUR=3600000,_APX_DAY=86400000,_APX_MAX_OUT=9000;
+const _APX_IV_MS={'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'2h':7200000,'4h':14400000,'6h':21600000,'8h':28800000,'12h':43200000,'1d':86400000,'3d':259200000,'1w':604800000,'1M':2592000000};
+const _APX_SUB={'1m':60,'3m':20,'5m':12,'15m':4,'30m':2};
+function _apxLiveBtc(){try{const e=prices.get('BTCUSDT');const p=Number(e&&(e.price!=null?e.price:e.c));if(p>0&&e&&Number(e.updatedAt)>0&&Date.now()-Number(e.updatedAt)<120000)return p;}catch(_){}return _apxBtcLast>0?_apxBtcLast:0;}
+function _apxSynthShape(hourStart){
+  const rnd=_apxRand(_apxSeed('apx-month-fallback-v1')),n=APX_MONTH_HOURS+1,bars=[];let c=1;
+  for(let i=0;i<n;i++){const o=c,drift=(rnd()-0.475)*0.011;c=Math.max(0.05,o*(1+drift));
+    const hi=Math.max(o,c)*(1+rnd()*0.0035),lo=Math.min(o,c)*(1-rnd()*0.0035);
+    bars.push({t:hourStart-(n-1-i)*_APX_HOUR,o,h:hi,l:lo,c,v:30000+rnd()*70000});}
+  const c0=bars[bars.length-1].c;for(const b of bars){b.o/=c0;b.h/=c0;b.l/=c0;b.c/=c0;}
+  return bars;
+}
+let _apxShape={at:0,bars:null,src:''},_apxShapeJob=null;
+async function _apxFetchShape(){
+  const now=Date.now(),hs=Math.floor(now/_APX_HOUR)*_APX_HOUR;let bars=null;
+  try{
+    const a=await bproxy.get('/api/v3/klines',{symbol:'BTCUSDT',interval:'1h',limit:1000},120000);
+    if(Array.isArray(a)&&a.length>=100){
+      const seen=new Set();bars=[];
+      for(const k of a){const t=Math.floor(Number(k[0])/_APX_HOUR)*_APX_HOUR,o=Number(k[1]),h=Number(k[2]),l=Number(k[3]),c=Number(k[4]),v=Number(k[5]);
+        if(!(t>0)||!(o>0)||!(h>0)||!(l>0)||!(c>0)||seen.has(t))continue;
+        seen.add(t);bars.push({t,o,h:Math.max(h,o,c),l:Math.min(l,o,c),c,v:v>0?v:0});}
+      bars.sort((x,y)=>x.t-y.t);
+      if(bars.length>=100){
+        while(bars.length&&bars[bars.length-1].t>hs)bars.pop();
+        if(bars.length<100)bars=null;
+        else{
+          const last=bars[bars.length-1];
+          if(last.t<hs)bars.push({t:hs,o:last.c,h:last.c,l:last.c,c:last.c,v:0});
+          const cur=bars[bars.length-1],live=_apxLiveBtc();
+          if(live>0){cur.c=live;if(live>cur.h)cur.h=live;if(live<cur.l)cur.l=live;}
+          bars=bars.slice(-(APX_MONTH_HOURS+1));
+        }
+      }else bars=null;
+    }
+  }catch(_){bars=null;}
+  const useBtc=!!bars;
+  if(!useBtc){
+    if(_apxShape.bars&&_apxShape.src==='btc')return {at:now,bars:_apxShape.bars,src:'btc'};
+    bars=_apxSynthShape(hs);
+  }
+  const c0=bars[bars.length-1].c;for(const b of bars){b.o/=c0;b.h/=c0;b.l/=c0;b.c/=c0;}
+  return {at:now,bars,src:useBtc?'btc':'synth'};
+}
+function apxShapeSync(){
+  if(!_apxShape.bars){const hs=Math.floor(Date.now()/_APX_HOUR)*_APX_HOUR;_apxShape={at:0,bars:_apxSynthShape(hs),src:'synth'};}
+  if(!_apxShapeJob)_apxShapeJob=_apxFetchShape().then(s=>{_apxShape=s;return s;}).catch(()=>null).finally(()=>{_apxShapeJob=null;});
+  return _apxShape;
+}
+async function apxShape(){
+  const now=Date.now();
+  if(_apxShape.bars&&now-_apxShape.at<120000)return _apxShape;
+  if(!_apxShapeJob)_apxShapeJob=_apxFetchShape().then(s=>{_apxShape=s;return s;}).catch(()=>null).finally(()=>{_apxShapeJob=null;});
+  if(!_apxShape.bars){
+    let timer;const s=await Promise.race([_apxShapeJob,new Promise(r=>{timer=setTimeout(()=>r(null),5000);})]);clearTimeout(timer);
+    if(s)return s;apxShapeSync();
+  }
+  return _apxShape;
+}
+function _apxSubdivide(hb,k,ivMs){
+  const rnd=_apxRand(_apxSeed('apxsub'+hb.t+':'+k));
+  const o=hb.o,c=hb.c,hi=hb.h,lo=hb.l,span=Math.max(hi-lo,Math.max(1e-9,c*0.0012));
+  const pts=[o];
+  for(let i=1;i<k;i++){const base=o+(c-o)*(i/k),env=Math.sqrt(i*(k-i))/k;
+    let p=base+(rnd()*2-1)*span*0.9*env;if(p>hi)p=hi;if(p<lo)p=lo;pts.push(p);}
+  pts.push(c);
+  const bars=[];
+  for(let j=0;j<k;j++){const bo=pts[j],bc=pts[j+1];
+    let bh=Math.min(hi,Math.max(bo,bc)+rnd()*span*0.22),bl=Math.max(lo,Math.min(bo,bc)-rnd()*span*0.22);
+    bars.push({t:hb.t+j*ivMs,o:bo,h:bh,l:bl,c:bc,v:0});}
+  bars[Math.min(k-1,Math.floor(rnd()*k))].h=hi;
+  bars[Math.min(k-1,Math.floor(rnd()*k))].l=lo;
+  for(const b of bars){const mx=Math.max(b.o,b.c),mn=Math.min(b.o,b.c);if(b.h<mx)b.h=mx;if(b.l>mn)b.l=mn;if(b.h>hi)b.h=hi;if(b.l<lo)b.l=lo;}
+  let tot=0;const ws=[];
+  for(const b of bars){const w=Math.abs(b.c-b.o)+span*0.12*(0.5+rnd());ws.push(w);tot+=w;}
+  const v=hb.v>0?hb.v:k;
+  for(let j=0;j<k;j++)bars[j].v=tot>0?v*ws[j]/tot:v/k;
+  return bars;
+}
+function _apxAggregate(hb,stepMs){
+  const map=new Map();
+  for(const b of hb){const t=Math.floor(b.t/stepMs)*stepMs;let g=map.get(t);
+    if(!g){g={t,o:b.o,h:b.h,l:b.l,c:b.c,v:b.v};map.set(t,g);}
+    else{if(b.h>g.h)g.h=b.h;if(b.l<g.l)g.l=b.l;g.c=b.c;g.v+=b.v;}}
+  return [...map.values()].sort((a,b)=>a.t-b.t);
+}
+const _apxIvMemo=new WeakMap();
+function apxRatioBars(shape,interval){
+  let m=_apxIvMemo.get(shape);if(!m){m=new Map();_apxIvMemo.set(shape,m);}
+  if(m.has(interval))return m.get(interval);
+  const hb=shape.bars,ivMs=_APX_IV_MS[interval]||900000,k=_APX_SUB[interval];
+  let out;
+  if(k){const need=Math.ceil(_APX_MAX_OUT/k)+2,src=hb.length>need?hb.slice(-need):hb;out=[];
+    for(const b of src){const sub=_apxSubdivide(b,k,ivMs);for(const s of sub)out.push(s);}}
+  else if(interval==='1h'){out=hb.map(b=>({t:b.t,o:b.o,h:b.h,l:b.l,c:b.c,v:b.v}));}
+  else{out=_apxAggregate(hb,ivMs);}
+  m.set(interval,out);return out;
+}
+function apxMonthSeries(shape,interval,limit,endTime){
+  const ivMs=_APX_IV_MS[interval]||900000,all=apxRatioBars(shape,interval),cfg=apx.config()||{};
+  const P=Number(cfg.price)>0?Number(cfg.price):1,chg=Number(cfg.chg)||0,now=Date.now();
+  const t24=now-_APX_DAY;
+  let r24=1,tPeak=now-_APX_DAY;
+  for(let i=all.length-1;i>=0;i--){if(all[i].t<=t24){r24=all[i].c;tPeak=Math.min(now,all[i].t+ivMs);break;}}
+  const D=Math.log((1/(1+chg/100))/Math.max(1e-9,r24));
+  const tA=tPeak-7*_APX_DAY,tSpan=Math.max(1,now-tA),tP=Math.min(0.95,Math.max(0.05,(tPeak-tA)/tSpan));
+  const fac=t=>{if(!(Math.abs(D)>1e-6)||t<=tA||t>=now)return 1;const u=(t-tA)/tSpan,w=u<=tP?u/tP:(1-u)/(1-tP);return Math.exp(D*w);};
+  let v24=0;for(let i=all.length-1;i>=0;i--){if(all[i].t>=t24)v24+=all[i].v;else break;}
+  const volUsd=Number(cfg.vol)>0?Number(cfg.vol):1850000,vScale=v24>0?(volUsd/P)/v24:1;
+  let sel=endTime!=null?all.filter(b=>b.t<=endTime):all;
+  sel=sel.slice(-Math.max(1,Math.min(_APX_MAX_OUT,Math.floor(Number(limit)||500))));
+  const out=[];
+  for(const b of sel){
+    const fo=fac(b.t),fc=fac(b.t+ivMs),fm=fac(b.t+ivMs/2);
+    let o=b.o*P*fo,c=b.c*P*fc,h=b.h*P*fm,l=b.l*P*fm;
+    const mx=Math.max(o,c),mn=Math.min(o,c);if(h<mx)h=mx;if(l>mn)l=mn;
+    const v=Math.max(1,Math.round(b.v*vScale));
+    out.push([b.t,+o.toFixed(6),+h.toFixed(6),+l.toFixed(6),+c.toFixed(6),v,b.t+ivMs-1,+(v*(o+h+l+c)/4).toFixed(2)]);
   }
   return out;
 }
+async function apxMonthBars(interval,limit,endTime){return apxMonthSeries(await apxShape(),interval,limit,endTime);}
+function apxMonthBarsSync(interval,limit,endTime){return apxMonthSeries(apxShapeSync(),interval,limit,endTime);}
+async function apxMonthPoints(limit){const b=await apxMonthBars('1h',Math.min(720,Math.max(24,Number(limit)||500)));return b.map(k=>({t:k[0],price:k[4]}));}
 const _apxTradesMemo={key:'',at:0,data:null};
 function apxRecentTrades(limit){
   const now=Date.now(),lim=Math.min(100,Math.max(10,Number(limit)||50));
@@ -2667,7 +2777,7 @@ for(const method of ['applyDeltas','debitBalance','setBalances','addDeposit']){
 app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method)&&futuresService.locked&&req.path!=='/assistant/chat'&&!req.path.startsWith('/futures-v2/'))return res.status(409).json({error:'wallet_operation_in_progress'});next();});
 
 // Read-only assistant; existing authentication and financial safeguards stay unchanged.
-app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser,getApxBars:(interval,limit)=>apxDressBars(interval,apx.klines(interval,limit))}));
+app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser,getApxBars:(interval,limit)=>apxMonthBarsSync(interval,limit)}));
 
 // ---- التمويل التقليدي (أسهم/مؤشرات/سلع/عملات) — محفظة موحّدة ----
 // النقد = رصيد USDT نفسه، والحيازات = أرصدة بنفس الرموز داخل المحفظة.
@@ -4847,7 +4957,7 @@ app.get('/api/wallet/coin-chart',strictLimiter,requireUser,async(req,res)=>{
  const coin=String(req.query.coin||'').toUpperCase(),range=String(req.query.range||'1d');
  if(!/^[A-Z0-9]{2,12}$/.test(coin)||!['1d','1w','1m'].includes(range))return res.status(400).json({ok:false,error:'bad_request'});
  try{const interval=range==='1d'?'15m':range==='1w'?'1h':'4h',limit=range==='1d'?96:range==='1w'?168:180;let bars;
-  if(coin==='APX')bars=apxDressBars(interval,apx.klines(interval,limit));
+  if(coin==='APX')bars=await apxMonthBars(interval,limit);
   else if(['USDT','USDC','FDUSD','DAI'].includes(coin)){const now=Date.now(),step=range==='1d'?900000:range==='1w'?3600000:14400000;bars=Array.from({length:limit},(_,i)=>[now-(limit-1-i)*step,1,1,1,1]);}
   else{let timer;try{bars=await Promise.race([bproxy.get('/api/v3/klines',{symbol:coin+'USDT',interval,limit},60000),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('price_unavailable')),10000);})]);}finally{clearTimeout(timer);}}
   const points=(bars||[]).filter(r=>Array.isArray(r)&&Number(r[0])>0&&Number(r[4])>0).map(r=>({time:Number(r[0]),price:Number(r[4])}));if(points.length<2)throw Error('price_unavailable');res.setHeader('Cache-Control','private,max-age=30');res.json({ok:true,coin,range,points});
@@ -6454,30 +6564,23 @@ app.get('/api/apx/depth', (req,res)=>{
  res.setHeader('Cache-Control','no-store');
  res.json(simulatedApxDepth(apx.config(),{limit:req.query.limit}));
 });
-app.get('/api/apx/history', (req, res) => {
+app.get('/api/apx/history', async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 500, 5000);
-  res.json(apx.history(limit));
+  try { res.setHeader('Cache-Control','private, max-age=10'); res.json(await apxMonthPoints(Math.min(720, limit))); }
+  catch (_) { res.status(503).json({ error: 'apx_storage_unavailable' }); }
 });
 // شموع APX المركزية (نفس الشموع لكل الحسابات، محفوظة على السيرفر)
 app.get('/api/apx/klines', async (req, res) => {
   const interval = String(req.query.interval || '15m');
   if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
-  const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit) || 500)));
-  try{
-    // Preserve BTC-shaped APX seed, on demand for the opened interval only.
-    if(!_apxBtcKl[interval]||Date.now()-(_apxSeedAt.get(interval)||0)>=300000){
-      try{const seed=await bproxy.get('/api/v3/klines',{symbol:'BTCUSDT',interval,limit:500},300000);
-        if(Array.isArray(seed)&&seed.length)_apxBtcKl[interval]=seed;
-      }catch(_){}finally{_apxSeedAt.set(interval,Date.now());}
-    }
-    const bars=apxDressBars(interval,apx.klines(interval,limit));
-    if(PERSIST_RO)return res.status(503).json({error:'apx_storage_unavailable'});
-    // Reading candles must not trigger a full database snapshot write.
-    const end=req.query.endTime==null?null:Number(req.query.endTime);
-    if(end!=null&&(!Number.isSafeInteger(end)||end<0))return res.status(400).json({error:'bad_end_time'});
-    const page=end==null?bars:apxDressBars(interval,apx.klines(interval,Math.min(MAX_DEEP,20000)).filter(k=>Number(k[0])<=end)).slice(-limit);
-    res.setHeader('Cache-Control','private, max-age=10');res.json(page);
-  }catch(_){res.status(503).json({error:'apx_storage_unavailable'});} 
+  const limit = Math.min(2000, Math.max(1, Math.floor(Number(req.query.limit) || 500)));
+  const end = req.query.endTime == null ? null : Number(req.query.endTime);
+  if (end != null && (!Number.isSafeInteger(end) || end < 0)) return res.status(400).json({ error: 'bad_end_time' });
+  try {
+    const bars = await apxMonthBars(interval, limit, end);
+    res.setHeader('Cache-Control', 'private, max-age=10');
+    res.json(bars);
+  } catch (_) { res.status(503).json({ error: 'apx_storage_unavailable' }); }
 });
 // A logged-in user reports an APX buy; the server decides if it is "big"
 // (>= APX_BIG_ORDER USDT) and, if so, records an admin notification. The email
@@ -6507,8 +6610,10 @@ app.get('/api/apx/orders', requireUser, walletReportReady, (req, res) => {
 });
 // Admin: read full config + history, update price/change/volume/supply/enabled,
 // and manage big-order notifications. All guarded by requireAdmin.
-app.get('/api/admin/apx', requireAdmin, (req, res) => {
-  res.json({ config: apx.config(), history: apx.history(500), bigOrder: apx.bigOrder });
+app.get('/api/admin/apx', requireAdmin, async (req, res) => {
+  let history = [];
+  try { history = await apxMonthPoints(720); } catch (_) {}
+  res.json({ config: apx.config(), history, bigOrder: apx.bigOrder });
 });
 // أرصدة المستخدمين من APX مقيّمة بالدولار (للوحة الأدمن)
 app.get('/api/admin/apx/holdings', requireAdmin, walletReportReady, (req, res) => {

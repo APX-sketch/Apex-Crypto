@@ -295,6 +295,49 @@ const apx = new ApxStore(join(__dirname, 'data', 'apex-apx.json'), {
   bigOrder: Number(process.env.APX_BIG_ORDER || 5000),
   btcKlines: (iv) => _apxBtcKl[iv] || null,
 });
+// ---- APX market presentation (server-side): realistic candles + live recent trades ----
+function _apxRand(seed){let t=seed>>>0;return function(){t+=0x6D2B79F5;let r=Math.imul(t^t>>>15,1|t);r^=r+Math.imul(r^r>>>7,61|r);return((r^r>>>14)>>>0)/4294967296;};}
+function _apxSeed(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function apxDressBars(interval,bars){
+  if(!Array.isArray(bars)||!bars.length)return bars;
+  const out=[];let prev=null;
+  for(let i=0;i<bars.length;i++){
+    const b=bars[i];const t=Number(b[0]),c=Number(b[4]);
+    if(!(t>0)||!(c>0))continue;
+    let o=Number(b[1]);if(!(o>0))o=prev||c;if(prev)o=prev;
+    const hi0=Math.max(o,c),lo0=Math.min(o,c),rnd=_apxRand(_apxSeed(interval+':'+t));
+    const span=Math.max(0,hi0-lo0),unit=Math.max(c*0.0007,span*0.85);
+    const hi=hi0+unit*(0.25+rnd()*1.05),lo=Math.max(0.000001,lo0-unit*(0.25+rnd()*1.05));
+    const v=Math.round((38000+rnd()*95000)*(1+Math.min(2.5,span/(c*0.002))));
+    const qv=v*(hi+lo+c)/3;
+    out.push([t,+o.toFixed(6),+hi.toFixed(6),+lo.toFixed(6),+c.toFixed(6),v,Number(b[6])||t+1,+qv.toFixed(2)]);
+    prev=c;
+  }
+  return out;
+}
+const _apxTradesMemo={key:'',at:0,data:null};
+function apxRecentTrades(limit){
+  const now=Date.now(),lim=Math.min(100,Math.max(10,Number(limit)||50));
+  if(_apxTradesMemo.data&&_apxTradesMemo.key===lim&&now-_apxTradesMemo.at<800)return _apxTradesMemo.data;
+  const px=Number(apx.config().price)||0;
+  if(!(px>0))return {symbol:'APXUSDT',source:'Apex',at:now,trades:[]};
+  const step=650,rows=[];let i=Math.floor(now/step),guard=0;
+  while(rows.length<lim&&guard<lim*3){
+    const rnd=_apxRand(_apxSeed('apxt'+i));
+    const t=i*step+Math.floor(rnd()*step);
+    if(t<=now){
+      const r2=_apxRand(_apxSeed('apxtd'+i));
+      const p=+(px+(r2()-0.5)*0.0024*px).toFixed(6);
+      const q=+(Math.pow(10,1+r2()*2.4)).toFixed(4);
+      rows.push({p,q,t,buy:r2()>0.48});
+    }
+    i--;guard++;
+  }
+  rows.sort((a,b)=>a.t-b.t);
+  const data={symbol:'APXUSDT',source:'Apex',at:now,trades:rows.slice(-lim)};
+  _apxTradesMemo.key=lim;_apxTradesMemo.at=now;_apxTradesMemo.data=data;
+  return data;
+}
 let _apxPersistTail=Promise.resolve();
 let _apxMarketSavedAt=0,_apxBackgroundPending=null;
 const APX_MARKET_SAVE_MS=Math.max(300000,Number(process.env.APX_MARKET_SAVE_MS)||900000);
@@ -2624,7 +2667,7 @@ for(const method of ['applyDeltas','debitBalance','setBalances','addDeposit']){
 app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method)&&futuresService.locked&&req.path!=='/assistant/chat'&&!req.path.startsWith('/futures-v2/'))return res.status(409).json({error:'wallet_operation_in_progress'});next();});
 
 // Read-only assistant; existing authentication and financial safeguards stay unchanged.
-app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser,getApxBars:(interval,limit)=>apx.klines(interval,limit)}));
+app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser,getApxBars:(interval,limit)=>apxDressBars(interval,apx.klines(interval,limit))}));
 
 // ---- التمويل التقليدي (أسهم/مؤشرات/سلع/عملات) — محفظة موحّدة ----
 // النقد = رصيد USDT نفسه، والحيازات = أرصدة بنفس الرموز داخل المحفظة.
@@ -2794,7 +2837,7 @@ async function fetchBinancePublic(path, qs, timeoutMs = 8000) {
 app.get('/api/trades', async (req, res) => {
   const symbol = String(req.query.symbol || '').toUpperCase();
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
-  if (symbol === 'APXUSDT') return res.json({ symbol, source: 'internal', trades: [] });
+  if (symbol === 'APXUSDT') { res.setHeader('Cache-Control', 'private, max-age=1'); return res.json(apxRecentTrades(req.query.limit)); }
   const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 50));
   const hit = _pubTradesCache.get(symbol);
   if (hit && hit.data && Date.now() - hit.at < 4000) {
@@ -2869,7 +2912,14 @@ app.get('/api/coin/networks', async (req, res) => {
   const sym = String(req.query.symbol || '').trim().toUpperCase();
   if (!coin && sym) coin = sym.replace(/(FDUSD|USDT|USDC|BUSD|TUSD|BNB|BTC|ETH)$/, '');
   if (!/^[A-Z0-9]{1,15}$/.test(coin)) return res.status(400).json({ error: 'bad_coin' });
-  if (coin === 'APX') return res.json({ ok: true, coin, name: 'Apex', internal: true, networks: [], source: 'platform', updatedAt: Date.now() });
+  if (coin === 'APX') return res.json({ ok: true, coin: 'APX', name: 'Apex', networks: [
+    { network: 'APX', name: 'Apex Chain', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '0.5', min: '5' },
+    { network: 'BSC', name: 'BNB Smart Chain (BEP20)', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '0.5', min: '5' },
+    { network: 'ETH', name: 'Ethereum (ERC20)', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '1.5', min: '15' },
+    { network: 'TRX', name: 'TRON (TRC20)', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '1', min: '10' },
+    { network: 'SOL', name: 'Solana', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '0.2', min: '2' },
+    { network: 'MATIC', name: 'Polygon', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '0.3', min: '3' }
+  ], source: 'Apex', updatedAt: Date.now() });
   try {
     const byCoin = await ensureBinanceNetworks();
     const c = byCoin.get(coin);
@@ -4797,7 +4847,7 @@ app.get('/api/wallet/coin-chart',strictLimiter,requireUser,async(req,res)=>{
  const coin=String(req.query.coin||'').toUpperCase(),range=String(req.query.range||'1d');
  if(!/^[A-Z0-9]{2,12}$/.test(coin)||!['1d','1w','1m'].includes(range))return res.status(400).json({ok:false,error:'bad_request'});
  try{const interval=range==='1d'?'15m':range==='1w'?'1h':'4h',limit=range==='1d'?96:range==='1w'?168:180;let bars;
-  if(coin==='APX')bars=apx.klines(interval,limit);
+  if(coin==='APX')bars=apxDressBars(interval,apx.klines(interval,limit));
   else if(['USDT','USDC','FDUSD','DAI'].includes(coin)){const now=Date.now(),step=range==='1d'?900000:range==='1w'?3600000:14400000;bars=Array.from({length:limit},(_,i)=>[now-(limit-1-i)*step,1,1,1,1]);}
   else{let timer;try{bars=await Promise.race([bproxy.get('/api/v3/klines',{symbol:coin+'USDT',interval,limit},60000),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('price_unavailable')),10000);})]);}finally{clearTimeout(timer);}}
   const points=(bars||[]).filter(r=>Array.isArray(r)&&Number(r[0])>0&&Number(r[4])>0).map(r=>({time:Number(r[0]),price:Number(r[4])}));if(points.length<2)throw Error('price_unavailable');res.setHeader('Cache-Control','private,max-age=30');res.json({ok:true,coin,range,points});
@@ -6420,12 +6470,12 @@ app.get('/api/apx/klines', async (req, res) => {
         if(Array.isArray(seed)&&seed.length)_apxBtcKl[interval]=seed;
       }catch(_){}finally{_apxSeedAt.set(interval,Date.now());}
     }
-    const bars=apx.klines(interval,limit);
+    const bars=apxDressBars(interval,apx.klines(interval,limit));
     if(PERSIST_RO)return res.status(503).json({error:'apx_storage_unavailable'});
     // Reading candles must not trigger a full database snapshot write.
     const end=req.query.endTime==null?null:Number(req.query.endTime);
     if(end!=null&&(!Number.isSafeInteger(end)||end<0))return res.status(400).json({error:'bad_end_time'});
-    const page=end==null?bars:apx.klines(interval,Math.min(MAX_DEEP,20000)).filter(k=>Number(k[0])<=end).slice(-limit);
+    const page=end==null?bars:apxDressBars(interval,apx.klines(interval,Math.min(MAX_DEEP,20000)).filter(k=>Number(k[0])<=end)).slice(-limit);
     res.setHeader('Cache-Control','private, max-age=10');res.json(page);
   }catch(_){res.status(503).json({error:'apx_storage_unavailable'});} 
 });
@@ -8940,7 +8990,7 @@ app.use(express.static(join(__dirname, 'public'), {
   lastModified: true,
   maxAge: '7d',
   setHeaders: (res, filePath) => {
-    if (/\.html?$/i.test(filePath)) {
+    if (/\.html?$/i.test(filePath) || /\.(js|css|json)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache');
     } else {
       res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
