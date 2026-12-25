@@ -169,14 +169,13 @@
     var val = n(sum.holdingsValueUsd), cost = n(sum.holdingsCostUsd), pnl = n(sum.pnlUsd);
     var usdt = d.usdt || {};
     var cash = n(usdt.available), locked = n(usdt.locked);
-    var total = val + cash;
     var pct = cost > 0 ? (pnl / cost) * 100 : 0;
     var cls = pnl > 0 ? 'up' : (pnl < 0 ? 'dn' : 'flat');
 
     /* البطاقة العلوية */
     var big = byId('stkBig');
     if (big) {
-      big.textContent = num(total, 2);
+      big.textContent = num(val, 2); /* إجمالي قيمة الأسهم فقط (بدون النقد) */
       var sm = document.createElement('small');
       sm.textContent = 'USDT';
       big.appendChild(sm);
