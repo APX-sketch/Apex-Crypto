@@ -29,6 +29,23 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .hero .lbl{color:var(--muted);font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:7px}
 .hero .eye{cursor:pointer;display:inline-flex}
 .hero .eye svg{width:16px;height:16px;stroke:var(--muted);fill:none;stroke-width:1.8}
+.hero .lbl .ovcur{position:relative;display:inline-flex}
+.ovcur-btn{font:inherit;font-weight:800;color:var(--muted);background:transparent;border:0;padding:3px 7px;margin-inline-start:-7px;border-radius:9px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.ovcur-btn b{color:var(--txt);font-weight:900;direction:ltr}
+.ovcur-btn .ovcur-chev{width:13px;height:13px;stroke:var(--muted);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+.ovcur-btn[aria-expanded="true"] .ovcur-chev{transform:rotate(180deg)}
+.ovcur-btn:active,.ovcur-btn[aria-expanded="true"]{background:rgba(127,127,127,.12);color:var(--txt)}
+.ovcur-menu{position:absolute;top:calc(100% + 8px);inset-inline-start:0;min-width:200px;max-height:300px;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:14px;box-shadow:0 16px 36px rgba(0,0,0,.45);padding:6px;z-index:40;text-align:start}
+.ovcur-menu[hidden]{display:none}
+.ovcur-it{display:flex;align-items:center;gap:9px;width:100%;padding:10px 11px;border:0;background:transparent;color:var(--txt);font:inherit;font-size:13px;font-weight:800;border-radius:10px;cursor:pointer;text-align:start}
+.ovcur-it:active{background:var(--panel2)}
+.ovcur-it b{direction:ltr;font-weight:900}
+.ovcur-it small{margin-inline-start:auto;color:var(--muted);font-size:10.5px;font-weight:700;direction:ltr;font-variant-numeric:tabular-nums}
+.ovcur-it.on{background:rgba(224,166,21,.12)}
+.ovcur-it.na{opacity:.42}
+.ovcur-it .ovcur-ok{color:var(--gold2);font-weight:900;font-size:12px;margin-inline-start:6px;visibility:hidden}
+.ovcur-it.on .ovcur-ok{visibility:visible}
+html[data-theme=light] .ovcur-menu{box-shadow:0 14px 30px rgba(13,20,33,.16)}
 .hero .big{font-size:33px;font-weight:900;margin-top:9px;direction:ltr;letter-spacing:-.5px}
 .hero .big small{font-size:16px;font-weight:800;color:var(--muted);margin-inline-start:4px}
 .hero .pnl{font-size:12.5px;font-weight:800;margin-top:7px;direction:ltr;display:inline-flex;align-items:center;gap:6px}
@@ -329,7 +346,10 @@ html[data-theme=light] #view-stocks .stk-pnl.dn{color:#c62840}
 <!-- ===== OVERVIEW VIEW ===== -->
 <div class="accview on" id="view-overview">
 <div class="hero">
-<div class="lbl"><span>القيمة الإجمالية المقدرة</span>
+<div class="lbl"><span class="ovcur" id="ovCur">
+<button aria-haspopup="listbox" aria-expanded="false" aria-label="عملة عرض الرصيد" class="ovcur-btn" id="ovCurBtn" type="button"><span>إجمالي الأصول</span><b id="ovCurLbl">USDT</b><svg aria-hidden="true" class="ovcur-chev" viewbox="0 0 24 24"><path d="M6 9l6 6 6-6"></path></svg></button>
+<div aria-label="اختر عملة العرض" class="ovcur-menu" hidden="" id="ovCurMenu" role="listbox"></div>
+</span>
 <span class="eye" data-w-click="a8"><svg viewbox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></span></div>
 <div class="big" id="ovBig">—</div>
 <div class="ovloc" id="ovLoc">—</div>
@@ -498,9 +518,8 @@ html[data-theme=light] #view-stocks .stk-pnl.dn{color:#c62840}
 </div>
 </div>
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-<script src="wallet.js?v=pnl-text-20261225-1"></script>
-<script src="wallet-stocks-tab.js?v=stk-2"></script>
-<script src="wallet-stocks-tradfi.js?v=tradfi-1"></script>
+<script src="wallet.js?v=ovcur-20261226-1"></script>
+<script src="wallet-stocks-tradfi.js?v=tradfi-2"></script>
 <script src="futures-fix-4.js?v=fx4-3"></script>
 </body>
 </html>

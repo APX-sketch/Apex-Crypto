@@ -144,10 +144,26 @@
   }
 
   var painted = null;
+  S.sig = '';
+
+  function dataSig(d) {
+    var hs = (d.holdings || []).map(function (h) {
+      return [h.code, h.market, h.qty, h.avgCostUsd, h.price, h.priceUsd, h.valueUsd, h.costUsd, h.pnlUsd, h.pnlPct, h.name].join('|');
+    }).sort().join('~');
+    var sm = d.summary || {}, u = d.usdt || {};
+    return hs + '#' + [sm.holdingsValueUsd, sm.holdingsCostUsd, sm.pnlUsd, u.available, u.locked].join(',');
+  }
 
   function paint() {
     var d = S.data;
     if (!d) return;
+    var sig = dataSig(d);
+    if (sig === S.sig && painted && intact()) {
+      var a0 = byId('stkAsOf');
+      if (a0) { a0.textContent = 'آخر تحديث ' + clock(); painted.asof = a0.textContent; }
+      return;
+    }
+    S.sig = sig;
     var hs = (d.holdings || []).slice().sort(function (a, b) { return n(b.valueUsd) - n(a.valueUsd); });
     var sum = d.summary || {};
     var val = n(sum.holdingsValueUsd), cost = n(sum.holdingsCostUsd), pnl = n(sum.pnlUsd);
@@ -287,7 +303,6 @@
     if (cash && cash.textContent !== painted.cash) return false;
     if (cnt && cnt.textContent !== painted.cnt) return false;
     if (dv && dv.textContent !== painted.day) return false;
-    if (asof && asof.textContent !== painted.asof) return false;
     var list = byId('stkList');
     if (list) {
       if (painted.rows > 0 && !list.querySelector('[data-stk-own]')) return false;
@@ -296,12 +311,14 @@
     return true;
   }
 
+  var guardBusy = false;
   var guard = new MutationObserver(function () {
-    if (!root.classList.contains('on') || !S.data || S.guardTimer) return;
-    S.guardTimer = setTimeout(function () {
-      S.guardTimer = null;
-      if (root.classList.contains('on') && S.data && !intact()) paint();
-    }, 140);
+    if (guardBusy || !painted) return;
+    if (!root.classList.contains('on') || !S.data) return;
+    if (intact()) return;
+    /* إصلاح فوري داخل نفس الدورة قبل أن يرسم المتصفح أي إطار فارغ */
+    guardBusy = true;
+    try { paint(); } finally { guardBusy = false; }
   });
   guard.observe(root, { childList: true, subtree: true, characterData: true });
 

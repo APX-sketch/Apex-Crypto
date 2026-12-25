@@ -172,7 +172,7 @@ input{font-size:16px;font-family:inherit}
 
   <div class="meta">
     <div class="mrow"><span class="k">سعر التحويل</span><span class="v"><b id="rate">—</b><button class="inv" onclick="invRate()" aria-label="عكس السعر">⇄</button></span></div>
-    <div class="mrow"><span class="k">الرسوم</span><span class="v g" id="fee">بدون رسوم</span></div>
+    <div class="mrow"><span class="k">الرسوم (0.5%)</span><span class="v" id="fee">—</span></div>
     <div class="mrow"><span class="k">مصدر السعر</span><span class="v">سوق Apex اللحظي</span></div>
   </div>
 
@@ -285,18 +285,21 @@ function render(){
   setIco($('fromIco'),fromC,26);setIco($('toIco'),toC,26);
   calc();ensurePrices();
 }
+var FEE_PCT=0.005;
 function calc(){
   var v=parseFloat($('amt').value)||0;
   var pf=pxOf(fromC),pt=pxOf(toC);
-  var recv=(pf>0&&pt>0)?(v*pf/pt):0;
+  var fee=v>0?Math.ceil(v*FEE_PCT*1e8)/1e8:0;
+  var net=Math.max(0,v-fee);
+  var recv=(pf>0&&pt>0)?(net*pf/pt):0;
   $('recv').value=v>0?amtTxt(recv):'';
   $('fromUsd').textContent='≈ $'+fmt(v*pf,2);
   $('toUsd').textContent='≈ $'+fmt(recv*pt,2);
   $('toNote').textContent=(BAL[toC]||0)>0?('لديك '+amtTxt(BAL[toC])+' '+toC):'';
   $('rate').textContent=(pf>0&&pt>0)?(INV?('1 '+toC+' = '+fmt(pt/pf,pdec(pt/pf))+' '+fromC):('1 '+fromC+' = '+fmt(pf/pt,pdec(pf/pt))+' '+toC)):'—';
-  $('fee').textContent='بدون رسوم';
+  $('fee').textContent=v>0?(amtTxt(fee)+' '+fromC):'تُخصم 0.5% من المبلغ';
   var bal=Number(BAL[fromC])||0;
-  var ok=v>0&&v<=bal&&fromC!==toC&&pf>0&&pt>0&&!BUSY;
+  var ok=v>0&&v<=bal&&fromC!==toC&&pf>0&&pt>0&&!BUSY&&recv>0;
   var g=$('go');g.disabled=!ok;g.className='cta'+(ok?'':' dis');
   g.textContent=BUSY?'جارٍ التحويل…':'تحويل';
 }
@@ -378,13 +381,14 @@ function doConvert(){
   if(fromC===toC){toast('اختر عملتين مختلفتين','err');return;}
   if(!TOK){location.replace('login.html?next=convert.html');return;}
   BUSY=true;calc();
-  fetch('/api/convert',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','Authorization':'Bearer '+TOK},body:JSON.stringify({from:fromC,to:toC,amount:v})})
+  var rk=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():('cv-'+Date.now()+'-'+Math.random().toString(36).slice(2,12));
+  fetch('/api/convert',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','Authorization':'Bearer '+TOK},body:JSON.stringify({from:fromC,to:toC,amount:v,requestKey:rk})})
     .then(function(r){return r.json().then(function(d){return{ok:r.ok,status:r.status,d:d||{}};});})
     .then(function(o){
       if(o.status===401){location.replace('login.html?next=convert.html');return;}
       if(!o.ok||!o.d.ok){
         var e=o.d.error||'failed';
-        var msg=(e==='insufficient_balance')?'الرصيد غير كافٍ':(e==='price_unavailable')?'الأسعار غير متاحة الآن، جرّب بعد لحظات':(e==='amount_too_small')?'المبلغ صغير جداً':(e==='frozen')?'حسابك مجمّد — تواصل مع الدعم':(e==='banned')?'الحساب موقوف':(e==='bad_pair'||e==='same_currency')?'اختر عملتين مختلفتين':'تعذّر إتمام التحويل، جرّب مرة أخرى';
+        var msg=(e==='insufficient_balance')?'الرصيد غير كافٍ':(e==='price_unavailable')?'الأسعار غير متاحة الآن، جرّب بعد لحظات':(e==='amount_too_small')?'المبلغ صغير جداً':(e==='frozen'||e==='balance_frozen')?'حسابك مجمّد — تواصل مع الدعم':(e==='banned')?'الحساب موقوف':(e==='account_not_approved')?'حسابك بانتظار توثيق الإدارة لإتمام التحويل':(e==='account_restricted')?'الحساب مقيّد حالياً':(e==='too_many_requests')?'محاولات كثيرة، انتظر دقيقة ثم أعد المحاولة':(e==='wallet_storage_unavailable')?'خدمة المحفظة غير متاحة مؤقتاً':(e==='operation_uncertain')?'لم يتأكد تنفيذ العملية — راجع السجل قبل الإعادة':(e==='bad_pair'||e==='same_currency')?'اختر عملتين مختلفتين':'تعذّر إتمام التحويل، جرّب مرة أخرى';
         toast(msg,'err');return;
       }
       var got=Number(o.d.receive)||0;
