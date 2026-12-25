@@ -72,6 +72,17 @@
     }
   }
 
+  /* «نقد الأسهم» في هذه المنصة هو نفسه رصيد USDT الفوري — نخفيه من تبويب الأسهم
+     حتى يبقى التبويب لرصيد الأسهم فقط ولا يبدو الفوري مدمجاً معه. */
+  function hideCashCard() {
+    var c = byId('stkCash');
+    if (!c) return;
+    var card = (c.closest ? c.closest('.stk-card') : null) || c.parentElement;
+    if (card) { card.hidden = true; if (card.style.display !== 'none') card.style.display = 'none'; }
+    var grid = card && card.parentElement;
+    if (grid && grid.style.gridTemplateColumns !== 'repeat(2,1fr)') grid.style.gridTemplateColumns = 'repeat(2,1fr)';
+  }
+
   function emptyBox(title, text, btnText, onBtn) {
     var box = el('div', 'stk-empty');
     var ic = el('span', 'stk-eico');
@@ -195,9 +206,9 @@
       }
     }
 
-    /* البطاقات الصغيرة */
+    /* البطاقات الصغيرة — رصيد الأسهم فقط (بدون نقد الفوري) */
+    hideCashCard();
     setCard('stkVal', num(val, 2), 'USDT');
-    setCard('stkCash', num(cash, 2), 'USDT');
     var cnt = byId('stkCnt');
     if (cnt) {
       cnt.textContent = String(hs.length);
@@ -226,13 +237,13 @@
     var note = byId('stkNote');
     if (note) {
       note.classList.remove('warn');
-      note.textContent = 'الأسهم والنقد معروضة من محفظة التمويل التقليدي. الربح/الخسارة غير المحققة تُحسب على متوسط تكلفة الشراء (بدون العمولة).' + (locked > 0 ? ' \u00b7 محجوز في أوامر مفتوحة: ' + num(locked, 2) + ' USDT.' : '');
+      note.textContent = 'قيمة الأسهم معروضة من محفظة التمويل التقليدي. الربح/الخسارة غير المحققة تُحسب على متوسط تكلفة الشراء (بدون العمولة).';
     }
 
     painted = {
       big: big ? big.textContent : '',
       val: byId('stkVal') ? byId('stkVal').textContent : '',
-      cash: byId('stkCash') ? byId('stkCash').textContent : '',
+      cash: null,
       cnt: cnt ? cnt.textContent : '',
       day: dv ? dv.textContent : '',
       rows: hs.length
@@ -296,10 +307,9 @@
   /* حارس: إن أعاد سكربت قديم رسم التبويب فارغاً نعيد رسم بياناتنا */
   function intact() {
     if (!painted) return true;
-    var big = byId('stkBig'), val = byId('stkVal'), cash = byId('stkCash'), cnt = byId('stkCnt'), dv = byId('stkDayVal'), asof = byId('stkAsOf');
+    var big = byId('stkBig'), val = byId('stkVal'), cnt = byId('stkCnt'), dv = byId('stkDayVal'), asof = byId('stkAsOf');
     if (!big || big.textContent !== painted.big) return false;
     if (val && val.textContent !== painted.val) return false;
-    if (cash && cash.textContent !== painted.cash) return false;
     if (cnt && cnt.textContent !== painted.cnt) return false;
     if (dv && dv.textContent !== painted.day) return false;
     var list = byId('stkList');
@@ -342,6 +352,7 @@
     if (!document.hidden && root.classList.contains('on')) load();
   });
 
+  hideCashCard();
   if (root.classList.contains('on')) load(true);
   window.WalletStocksTradfi = { refresh: function () { return load(true); } };
 })();
