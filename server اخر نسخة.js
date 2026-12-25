@@ -8555,10 +8555,10 @@ async function stockRowById(id) {
   return rows[0] || null;
 }
 function stockNotify(uid, title, body, kind) {
-  try { store.addNotification(uid, { title: title, body: body, kind: kind || 'trade' }); } catch (e) {}
+  try { store.addNotification(String(uid), { title: title, body: body, kind: kind || 'trade' }); } catch (e) {}
 }
 function stockTx(uid, type, amount, code, note) {
-  try { store.addTransaction(uid, { type: type, amount: amount, currency: 'USDT', counterparty: code, note: note }); } catch (e) {}
+  try { store.addTransaction(String(uid), { type: type, amount: amount, currency: 'USDT', counterparty: code, note: note }); } catch (e) {}
 }
 
 /* ---- محفظة الأسهم: أرصدة USDT + الحيازات + الطلبات المفتوحة + السجل ---- */
@@ -8662,10 +8662,10 @@ app.post('/api/stocks/trade/order', requireUser, async (req, res) => {
           const totalUsd = stockR8(grossUsd + feeUsd);
           const avail = await stockAvailableUsdt(uid);
           if (avail + 1e-6 < totalUsd) return { ok: false, code: 400, error: 'insufficient_balance' };
-          const u = store.applyDeltas(uid, { USDT: -totalUsd });
+          const u = store.applyDeltas(String(uid), { USDT: -totalUsd });
           if (!u) return { ok: false, code: 400, error: 'insufficient_balance' };
           try { await stockAddHolding(uid, code, market, symbol, name, qty, pxUsd, feeUsd); }
-          catch (e) { try { store.applyDeltas(uid, { USDT: totalUsd }); } catch (_) {} throw e; }
+          catch (e) { try { store.applyDeltas(String(uid), { USDT: totalUsd }); } catch (_) {} throw e; }
           const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             [uid, code, market, symbol, name, 'buy', 'market', stockQty(qty), null, px, stockR8(pxUsd), stockQty(qty), feeUsd, totalUsd, 0, 'filled', requestKey, now, now, now]);
           try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: req.user.name || '', source: 'stocks' }); } catch (e) {}
@@ -8679,10 +8679,10 @@ app.post('/api/stocks/trade/order', requireUser, async (req, res) => {
         const held = hold ? Number(hold.qty) || 0 : 0;
         const reserved = await stockReservedQty(uid, code, market);
         if (held - reserved + 1e-9 < qty) return { ok: false, code: 400, error: 'insufficient_qty' };
-        const u = store.applyDeltas(uid, { USDT: netUsd });
+        const u = store.applyDeltas(String(uid), { USDT: netUsd });
         if (!u) return { ok: false, code: 400, error: 'wallet_unavailable' };
         const okH = await stockReduceHolding(uid, code, market, qty);
-        if (!okH) { try { store.applyDeltas(uid, { USDT: -netUsd }); } catch (e) {} return { ok: false, code: 400, error: 'insufficient_qty' }; }
+        if (!okH) { try { store.applyDeltas(String(uid), { USDT: -netUsd }); } catch (e) {} return { ok: false, code: 400, error: 'insufficient_qty' }; }
         const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
           [uid, code, market, symbol, (hold && hold.name) || name, 'sell', 'market', stockQty(qty), null, px, stockR8(pxUsd), stockQty(qty), feeUsd, netUsd, 0, 'filled', requestKey, now, now, now]);
         try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: req.user.name || '', source: 'stocks' }); } catch (e) {}
@@ -8783,7 +8783,7 @@ async function stockMatchOpenOrders() {
               stockNotify(uid, 'أُلغي أمر معلّق', 'تعذّر تنفيذ أمر ' + (o.side === 'buy' ? 'الشراء' : 'البيع') + ' المحدّد لعدم كفاية الرصيد المتاح.', 'trade');
               return;
             }
-            const u = store.applyDeltas(uid, { USDT: -totalUsd });
+            const u = store.applyDeltas(String(uid), { USDT: -totalUsd });
             if (!u) {
               await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ?", [now, o.id]);
               return;
@@ -8809,10 +8809,10 @@ async function stockMatchOpenOrders() {
           const feeUsd = stockR8(grossUsd * STOCK_FEE_RATE);
           const netUsd = stockR8(grossUsd - feeUsd);
           if (netUsd < 0) return;
-          const u = store.applyDeltas(uid, { USDT: netUsd });
+          const u = store.applyDeltas(String(uid), { USDT: netUsd });
           if (!u) return;
           const okH = await stockReduceHolding(uid, o.code, o.market, qty);
-          if (!okH) { try { store.applyDeltas(uid, { USDT: -netUsd }); } catch (e) {} return; }
+          if (!okH) { try { store.applyDeltas(String(uid), { USDT: -netUsd }); } catch (e) {} return; }
           await pool.query("UPDATE stock_orders SET status = 'filled', fill_price = ?, fill_price_usd = ?, filled_qty = ?, fee_usd = ?, total_usd = ?, reserve_usd = 0, updated_at = ?, filled_at = ? WHERE id = ?", [px, stockR8(pxUsd), stockQty(qty), feeUsd, netUsd, now, now, o.id]);
           try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: '', source: 'stocks' }); } catch (e) {}
           stockTx(uid, 'stock_sell', netUsd, o.code, 'تنفيذ أمر بيع محدّد: ' + qty + ' ' + o.code + ' @ ' + px + ' ' + currency);

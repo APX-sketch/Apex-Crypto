@@ -156,7 +156,7 @@ function startFeed(){if(document.hidden||timers.length)return;pollTicker();if(bo
   /* مراقبة أوامر APX المعلّقة دائماً (حتى وأنت على زوج آخر) */
   timers.push(setInterval(checkApxPending,2000));
   timers.push(setInterval(function(){if(!document.hidden&&bookVisible()&&window.APX&&APX.is(cur.s))pollDepth();},1000));
-  timers.push(setInterval(function(){if(!document.hidden&&curMkt==='trades'&&!(window.APX&&APX.is(cur.s)))loadMktTrades();},6000));
+  timers.push(setInterval(function(){if(!document.hidden&&curMkt==='trades')loadMktTrades();},6000));
   timers.push(setInterval(function(){if(!document.hidden&&curMkt==='grid')loadNetworks();},120000));}
 async function pollTicker(){
   if(document.hidden)return;const requestedSymbol=cur.s;
@@ -1432,7 +1432,6 @@ function renderMkDepth(){var el=$('mkDepth');if(!el)return;if(!lastBook||!lastBo
 var mktTr={sym:'',at:0,rows:[]};
 function loadMktTrades(){
   var sym=cur.s;
-  if(window.APX&&APX.is(sym)){mktTr={sym:sym,at:Date.now(),rows:[]};renderMkTrades();return;}
   publicRead('mktr',API_BASE+'/api/trades?symbol='+encodeURIComponent(sym)+'&limit=60',sym,null,4000).then(function(d){
     if(!d||cur.s!==sym)return;
     mktTr={sym:sym,at:Date.now(),rows:Array.isArray(d.trades)?d.trades:[]};
@@ -1441,7 +1440,6 @@ function loadMktTrades(){
 }
 function renderMkTrades(){
   var el=$('mkTrades');if(!el)return;
-  if(window.APX&&APX.is(cur.s)){el.innerHTML='<div class="mk-empty">APX هي عملة المنصة الداخلية — التداولات متاحة في دفتر الأوامر.</div>';return;}
   if(mktTr.sym!==cur.s||(!mktTr.rows.length&&!mktTr.at)){el.innerHTML='<div class="mk-empty">جارٍ تحميل التداولات…</div>';loadMktTrades();return;}
   if(!mktTr.rows.length){el.innerHTML='<div class="mk-empty">لا توجد تداولات حديثة لهذا الزوج حالياً.</div>';return;}
   var dd=pdec(mark);
@@ -1456,7 +1454,6 @@ function renderMkTrades(){
 var netState={sym:'',rows:null,err:false,busy:false,internal:false,at:0};
 function loadNetworks(){
   var sym=cur.s,coin=cur.b;
-  if(window.APX&&APX.is(sym)){netState={sym:sym,rows:[],err:false,busy:false,internal:true,at:Date.now()};renderMkNetworks();return;}
   if(netState.busy)return;
   var keep=(netState.sym===sym&&netState.rows!==null)?netState.rows:null;
   netState={sym:sym,rows:keep,err:false,busy:true,internal:false,at:netState.at||0};
@@ -1468,7 +1465,6 @@ function loadNetworks(){
 }
 function renderMkNetworks(){
   var el=$('netWrap');if(!el)return;
-  if(window.APX&&APX.is(cur.s)){el.innerHTML='<div class="mk-empty">APX هي عملة المنصة الداخلية — لا تستخدم شبكات إيداع/سحب خارجية.</div>';return;}
   if(netState.sym!==cur.s||netState.rows===null){
     el.innerHTML='<div class="mk-empty">جارٍ جلب الشبكات…</div>';
     if(netState.sym!==cur.s||!netState.busy)loadNetworks();

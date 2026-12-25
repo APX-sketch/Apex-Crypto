@@ -988,6 +988,162 @@ html,body{margin:0;background:#05070a;color:var(--txt);font-family:'Segoe UI',Ta
 <script src="predict.js?v=prd-10"></script>
 <script src="trading-more-fix.js?v=more-4"></script>
 <script src="trading-fee-fix.js?v=fee-1"></script>
+<!-- Apex patch 2026-12-26: زر الرجوع في أعلى صفحة التداول + تعبئة نِسب الأداء (يوم/7ي/30ي/90ي/180ي/سنة) -->
+<script>
+(function(){
+'use strict';
+/* ===== 1) زر الرجوع: التقاط الضغطة في مرحلة الالتقاط قبل أي معالج آخر ===== */
+(function(){
+  if(window.__apxBackFix)return;window.__apxBackFix=true;
+  var busy=false;
+  function sameOrigin(u){try{return new URL(u,location.href).origin===location.origin;}catch(_){return false;}}
+  function refTarget(){
+    var ref='';try{ref=document.referrer||'';}catch(_){}
+    if(!ref||!sameOrigin(ref))return {usable:false,login:false,url:''};
+    var p='/';try{p=new URL(ref).pathname;}catch(_){}
+    var isLogin=/(login|register|signup|verify|reset|forgot)[^\/]*\.html$/i.test(p);
+    var isTrading=/\/trading\.html$/i.test(p);
+    return {usable:!isLogin&&!isTrading,login:isLogin,url:ref.split('#')[0]};
+  }
+  function onBack(e){
+    var t=e.target&&e.target.closest?e.target.closest('.back,[data-chart-event="event-21"],[data-back]'):null;
+    if(!t)return;
+    e.preventDefault();
+    if(e.stopImmediatePropagation)e.stopImmediatePropagation();
+    if(e.stopPropagation)e.stopPropagation();
+    if(busy)return;busy=true;
+    var info=refTarget();
+    var fb=info.usable?info.url:'index.html';
+    var left=false;
+    function mark(){left=true;}
+    window.addEventListener('pagehide',mark,{once:true});
+    document.addEventListener('visibilitychange',function(){if(document.hidden)mark();});
+    /* إن كان المرجع صفحة دخول (بعد تسجيل الدخول) لا نرجع لها كي لا تعيد توجيهنا للتداول */
+    if(!info.login && history.length>1){
+      try{history.back();}catch(_){}
+      setTimeout(function(){
+        if(left||document.hidden||document.visibilityState==='hidden'){return;}
+        try{location.assign(fb);}catch(_){location.href=fb;}
+      },700);
+    }else{
+      try{location.assign(fb);}catch(_){location.href=fb;}
+    }
+    setTimeout(function(){busy=false;},1200);
+  }
+  document.addEventListener('click',onBack,true);
+})();
+/* ===== 2) نِسب الأداء: يوم / 7ي / 30ي / 90ي / 180ي / سنة ===== */
+(function(){
+  if(window.__apxPerfFix)return;window.__apxPerfFix=true;
+  var DAYS=[1,7,30,90,180,365],LBL={1:'يوم',7:'7ي',30:'30ي',90:'90ي',180:'180ي',365:'سنة'};
+  var state={sym:'',at:0,loading:false,vals:null};
+  function curSym(){
+    try{if(typeof cur!=='undefined'&&cur&&cur.s)return String(cur.s).toUpperCase();}catch(_){}
+    try{var q=new URLSearchParams(location.search);var s=String(q.get('symbol')||'').toUpperCase();if(/^[A-Z0-9]{4,20}$/.test(s))return s;}catch(_){}
+    return 'BTCUSDT';
+  }
+  function daysOf(cell,idx){
+    var lb=cell.querySelector?cell.querySelector('.lb,.perf-lbl'):null;
+    if(!lb&&cell.firstElementChild)lb=cell.firstElementChild;
+    var t=lb?String(lb.textContent||'').trim():'';
+    if(!t)return DAYS[idx]||null;
+    if(/سن/.test(t))return 365;
+    var m=t.match(/\d+/);
+    if(m)return Math.max(1,Math.min(3650,parseInt(m[0],10)));
+    if(/يوم/.test(t))return 1;
+    return DAYS[idx]||null;
+  }
+  function fmtPct(v){var s=Math.abs(v).toFixed(2)+'%';return (v>0?'+':(v<0?'-':''))+s;}
+  function cellsOf(row){
+    var cells=Array.prototype.slice.call(row.children).filter(function(c){return c.nodeType===1;});
+    if(cells.length)return cells;
+    DAYS.forEach(function(d){
+      var c=document.createElement('div');c.className='pf';c.style.flex='1 1 0';c.style.minWidth='0';
+      var l=document.createElement('span');l.className='lb';l.textContent=LBL[d];
+      var v=document.createElement('span');v.className='vl';v.textContent='--';
+      c.appendChild(l);c.appendChild(v);row.appendChild(c);
+    });
+    return Array.prototype.slice.call(row.children);
+  }
+  function paint(){
+    var row=document.getElementById('perfRow');
+    if(!row||!state.vals)return;
+    cellsOf(row).forEach(function(cell,idx){
+      var d=daysOf(cell,idx),val=d!=null?state.vals[d]:null;
+      if(val==null||!isFinite(val))return;
+      var v=cell.querySelector?cell.querySelector('.vl,.perf-val'):null;
+      if(!v&&cell.lastElementChild)v=cell.lastElementChild;
+      if(!v)return;
+      var txt=fmtPct(val);
+      if(String(v.textContent||'').trim()!==txt)v.textContent=txt;
+      v.classList.remove(val>=0?'down':'up');
+      v.classList.add(val>=0?'up':'down');
+    });
+  }
+  function getK(sym){
+    var urls=[];
+    if(/^APX/.test(sym))urls.push('/api/apx/klines?interval=1d&limit=500');
+    urls.push('/api/klines?symbol='+encodeURIComponent(sym)+'&interval=1d&limit=500');
+    function tryNext(i){
+      if(i>=urls.length)return Promise.reject(Error('klines'));
+      return fetch(urls[i],{cache:'no-store'}).then(function(r){if(!r.ok)throw Error('http');return r.json();})
+        .then(function(d){if(!Array.isArray(d)||d.length<2)throw Error('empty');return d;})
+        .catch(function(){return tryNext(i+1);});
+    }
+    return tryNext(0);
+  }
+  function load(force){
+    var sym=curSym();
+    if(!force&&sym===state.sym&&state.vals&&Date.now()-state.at<120000){paint();return;}
+    if(state.loading&&sym===state.sym)return;
+    state.loading=true;state.sym=sym;
+    getK(sym).then(function(d){
+      if(state.sym!==sym)return;
+      var closes=[];
+      for(var i=0;i<d.length;i++){var c=Number(d[i]&&d[i][4]);if(isFinite(c)&&c>0)closes.push(c);}
+      if(closes.length<2)throw Error('short');
+      var n=closes.length,last=closes[n-1],vals={};
+      DAYS.forEach(function(dd){
+        var idx=n-1-dd;
+        if(idx<0){vals[dd]=null;return;}
+        var base=closes[idx];
+        vals[dd]=base>0?((last/base-1)*100):null;
+      });
+      state.vals=vals;state.at=Date.now();state.loading=false;paint();
+    }).catch(function(){state.loading=false;});
+  }
+  function hasRowIn(records){
+    var row=document.getElementById('perfRow');
+    if(!row)return false;
+    for(var i=0;i<records.length;i++){
+      var r=records[i],t=r.target;
+      if(r.type==='childList'){
+        if(!t||t===row||(t.contains&&t.contains(row)))return true;
+        if(r.addedNodes&&r.addedNodes.length){
+          for(var j=0;j<r.addedNodes.length;j++){var n=r.addedNodes[j];if(n===row||(n.contains&&n.contains(row)))return true;}
+        }
+      }else if(t&&t.nodeType===3&&row.contains(t.parentNode)){return true;}
+      else if(t&&row.contains&&row.contains(t)){return true;}
+    }
+    return false;
+  }
+  function boot(){
+    load();
+    try{
+      new MutationObserver(function(recs){if(hasRowIn(recs))paint();}).observe(document.body,{childList:true,subtree:true,characterData:true});
+    }catch(_){}
+    setInterval(function(){
+      if(document.hidden)return;
+      var s=curSym();
+      if(s!==state.sym||!state.vals){load();return;}
+      if(Date.now()-state.at>120000){load(true);return;}
+      paint();
+    },1500);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
+})();
+})();
+</script>
 </body>
 
 </html>
