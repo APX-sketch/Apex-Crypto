@@ -46,6 +46,21 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .ovcur-it .ovcur-ok{color:var(--gold2);font-weight:900;font-size:12px;margin-inline-start:6px;visibility:hidden}
 .ovcur-it.on .ovcur-ok{visibility:visible}
 html[data-theme=light] .ovcur-menu{box-shadow:0 14px 30px rgba(13,20,33,.16)}
+.hero .bigwrap{position:relative}
+.hero .big .ovcur-unit{font:inherit;font-size:16px;font-weight:800;color:var(--muted);background:transparent;border:0;padding:3px 6px;margin-inline-start:2px;border-radius:9px;display:inline-flex;align-items:center;gap:3px;cursor:pointer;letter-spacing:.2px;-webkit-tap-highlight-color:transparent;vertical-align:baseline}
+.hero .big .ovcur-unit:hover{background:rgba(127,127,127,.10);color:var(--txt)}
+.hero .big .ovcur-unit:active,.hero .big .ovcur-unit[aria-expanded="true"]{background:rgba(127,127,127,.18);color:var(--txt)}
+.hero .big .ovcur-unit .ovcur-chev{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+.hero .big .ovcur-unit[aria-expanded="true"] .ovcur-chev{transform:rotate(180deg)}
+.hero .bigwrap .ovcur-menu{inset-inline-start:auto;left:0;text-align:start}
+/* الوضع الفاتح: دوائر الإجراءات بيضاء واضحة بأيقونات داكنة */
+html[data-theme=light] .acts .act .circ{background:linear-gradient(180deg,#ffffff,#f2f5f9);border:1px solid #dfe5ee;box-shadow:0 2px 8px rgba(16,24,40,.10),inset 0 1px 0 #fff}
+html[data-theme=light] .acts .act .circ svg{stroke:#1c2733;stroke-width:2}
+html[data-theme=light] .acts .act:active .circ{background:#e8edf4;box-shadow:inset 0 1px 3px rgba(16,24,40,.14)}
+html[data-theme=light] .acts .act span{color:#1b2026}
+html[data-theme=light] .hero{background:linear-gradient(140deg,rgba(224,166,21,.10),rgba(255,255,255,0) 58%),linear-gradient(180deg,#ffffff,#f4f7fb);border-color:#e5e9ef;box-shadow:0 8px 22px rgba(13,20,33,.08)}
+html[data-theme=light] .hero .big{color:#0f1729}
+html[data-theme=light] .hero .lbl,html[data-theme=light] .hero .ovloc{color:#63708a}
 .hero .big{font-size:33px;font-weight:900;margin-top:9px;direction:ltr;letter-spacing:-.5px}
 .hero .big small{font-size:16px;font-weight:800;color:var(--muted);margin-inline-start:4px}
 .hero .pnl{font-size:12.5px;font-weight:800;margin-top:7px;direction:ltr;display:inline-flex;align-items:center;gap:6px}
@@ -346,12 +361,12 @@ html[data-theme=light] #view-stocks .stk-pnl.dn{color:#c62840}
 <!-- ===== OVERVIEW VIEW ===== -->
 <div class="accview on" id="view-overview">
 <div class="hero">
-<div class="lbl"><span class="ovcur" id="ovCur">
-<button aria-haspopup="listbox" aria-expanded="false" aria-label="عملة عرض الرصيد" class="ovcur-btn" id="ovCurBtn" type="button"><span>إجمالي الأصول</span><svg aria-hidden="true" class="ovcur-chev" viewbox="0 0 24 24"><path d="M6 9l6 6 6-6"></path></svg></button>
-<div aria-label="اختر عملة العرض" class="ovcur-menu" hidden="" id="ovCurMenu" role="listbox"></div>
-</span>
+<div class="lbl"><span>إجمالي الأصول</span>
 <span class="eye" data-w-click="a8"><svg viewbox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></span></div>
+<div class="bigwrap">
 <div class="big" id="ovBig">—</div>
+<div aria-label="اختر عملة العرض" class="ovcur-menu" hidden="" id="ovCurMenu" role="listbox"></div>
+</div>
 <div class="ovloc" id="ovLoc">—</div>
 <div id="ovFrozen" style="display:none;margin-top:10px;background:rgba(246,70,93,.14);border:1px solid rgba(246,70,93,.5);color:#f6465d;font-weight:900;font-size:13px;padding:9px 12px;border-radius:12px">⛔ الرصيد مجمّد</div>
 </div>
@@ -518,7 +533,7 @@ html[data-theme=light] #view-stocks .stk-pnl.dn{color:#c62840}
 </div>
 </div>
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-<script src="wallet.js?v=ovcur-20261226-3"></script>
+<script src="wallet.js?v=ovcur-20261226-4"></script>
 <script src="wallet-stocks-tradfi.js?v=tradfi-3"></script>
 <script src="futures-fix-4.js?v=fx4-3"></script>
 </body>

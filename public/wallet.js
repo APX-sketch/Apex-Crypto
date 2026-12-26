@@ -552,6 +552,7 @@ function displayRate(c){c=c||DISPLAY_CUR;if(c==='USDT')return 1;var p=priceOf(c)
 function fmtDisplayAmt(v,c){if(v===null||!isFinite(v))return '—';c=c||DISPLAY_CUR;if(c==='USDT')return fmt(v,2);var a=Math.abs(v);if(a>=1000)return fmt(v,2);if(a>=1)return fmt(v,4);if(a>=0.01)return fmt(v,6);return fmt(v,8);}
 function closeDisplayCurMenu(){var m=$('ovCurMenu'),b=$('ovCurBtn');if(m)m.hidden=true;if(b)b.setAttribute('aria-expanded','false');}
 function paintDisplayCur(){
+  if($('ovCurCode'))$('ovCurCode').textContent=DISPLAY_CUR;
   var menu=$('ovCurMenu');if(!menu)return;
   Array.prototype.forEach.call(menu.querySelectorAll('.ovcur-it'),function(it){
     var c=it.getAttribute('data-cur'),on=c===DISPLAY_CUR;
@@ -580,11 +581,21 @@ function setDisplayCur(c){
   closeDisplayCurMenu();paintDisplayCur();renderOverview();
 }
 function initDisplayCur(){
-  var b=$('ovCurBtn');if(!b)return;
-  b.addEventListener('click',function(e){e.stopPropagation();var m=$('ovCurMenu');if(!m)return;if(m.hidden)openDisplayCurMenu();else closeDisplayCurMenu();});
-  document.addEventListener('click',function(e){var w=$('ovCur');if(w&&!w.contains(e.target))closeDisplayCurMenu();});
+  /* زر العملة صار جوّا الرقم جنب USDT — الربط عبر التفويض حتى يبقى شغال بعد أي إعادة رسم */
+  document.addEventListener('click',function(e){
+    var t=e.target;
+    var b=t&&t.closest?t.closest('#ovCurBtn'):null;
+    if(b){e.stopPropagation();var m=$('ovCurMenu');if(!m)return;if(m.hidden)openDisplayCurMenu();else closeDisplayCurMenu();return;}
+    var mm=$('ovCurMenu');if(mm&&!mm.hidden&&!(t&&t.closest&&t.closest('#ovCurMenu')))closeDisplayCurMenu();
+  });
   document.addEventListener('keydown',function(e){if(e.key==='Escape')closeDisplayCurMenu();});
   paintDisplayCur();
+}
+/* الرقم الكبير + زر عملة العرض جنبه (USDT ⌄) مثل المنصات الكبرى */
+function ensureBigCur(){
+  var big=$('ovBig');if(!big)return;
+  if(big.querySelector('#ovCurBtn'))return;
+  big.innerHTML='<span id="ovBigAmt">—</span> <button type="button" class="ovcur-unit" id="ovCurBtn" aria-haspopup="listbox" aria-expanded="false" aria-label="تغيير عملة عرض الرصيد"><span id="ovCurCode">'+esc(DISPLAY_CUR)+'</span><svg aria-hidden="true" class="ovcur-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"></path></svg></button>';
 }
 /* ===== قيمة الأسهم (محفظة التمويل التقليدي) — تُضاف إلى «إجمالي الأصول» بالنظرة العامة فقط =====
    تُقرأ من نفس مسار تبويب «الأسهم» /api/stocks/trade/portfolio (قراءة فقط).
@@ -624,7 +635,9 @@ function renderOverview(){
   if(STK_ERR&&total!==null&&Number.isFinite(total)){_note.textContent=(_note.textContent?_note.textContent+' ':'')+'تعذّر تقييم الأسهم.';_note.hidden=false;}
   paintDisplayCur();
   var _cur=DISPLAY_CUR,_rate=displayRate(_cur),_amt=(total!==null&&Number.isFinite(total)&&_rate)?total/_rate:null;
-  if($('ovBig'))$('ovBig').innerHTML=mask(_amt===null?'—':fmtDisplayAmt(_amt,_cur))+' <small>'+esc(_cur)+'</small>';
+  ensureBigCur();
+  if($('ovBigAmt'))$('ovBigAmt').textContent=mask(_amt===null?'—':fmtDisplayAmt(_amt,_cur));
+  if($('ovCurCode'))$('ovCurCode').textContent=_cur;
   if($('ovLoc'))$('ovLoc').textContent=mask((total!==null&&Number.isFinite(total))?'≈ $'+fmt(total,2):'—');
   stripOverviewExtras();
   // أرباح وخسائر اليوم: من تغيّر قيمة المحفظة فعلياً (سيرفر) مع استثناء
