@@ -1,6 +1,6 @@
 /* Apex wallet — تحويل محفظة إلى محفظة (حساب ← حساب) عبر كود APX أو رمز QR.
-   يستخدم نفس مسارات الخادم المعتمدة: /api/wallet/me + /api/wallet/withdraw/request-otp + /api/wallet/withdraw
-   (شبكة internal) بلا أي تعديل على الرصيد من المتصفح. */
+   يستخدم مسارات الخادم المعتمدة: /api/wallet/me + /api/wallet/withdraw (شبكة internal)
+   مع تأكيد الهوية ببصمة الإصبع (مفتاح دخول WebAuthn) أو بكلمة سر المنصة — بدون رمز بريد. */
 (function () {
   'use strict';
   if (window.__apexWalletTransfer) return;
@@ -9,11 +9,16 @@
   var SCALE = 100000000n;
   var CODE_RE = /^APX[a-f0-9]{32}$/i;
   var S = { open: false, tab: 'send', step: 'send', to: '', coin: 'USDT', amount: '', busy: false, me: null, meErr: '', meLoading: false,
-    requestKey: '', otp: '', otpSent: false, error: '', info: '', result: null, uncertain: false, scanning: false, scanError: '', scanStream: null, scanTimer: null };
+    requestKey: '', password: '', showPass: false, proofMethod: 'password', error: '', info: '', result: null, uncertain: false,
+    tokenSwapped: false, scanning: false, scanError: '', scanStream: null, scanTimer: null };
 
   var ERR = {
     otp_cooldown: 'انتظر دقيقة قبل طلب رمز جديد.', otp_invalid: 'رمز التأكيد غير صحيح.', otp_expired: 'انتهت صلاحية الرمز — اطلب رمزاً جديداً.',
     otp_attempts_exceeded: 'تجاوزت عدد المحاولات — اطلب رمزاً جديداً.', mail_unavailable: 'تعذّر إرسال الرمز إلى بريدك. حاول لاحقاً.',
+    second_factor_invalid: 'التأكيد غير صحيح: كلمة سر المنصة أو البصمة ما تحققت. حاول مجدداً.', second_factor_locked: 'محاولات تأكيد خاطئة كثيرة — انتظر 5 دقائق ثم حاول.',
+    passkey_not_found: 'بصمة الإصبع غير مفعّلة على هذا الجهاز.', passkey_challenge_expired: 'انتهت مهلة التحقق — أعد المحاولة.', passkey_verification_failed: 'لم تتحقق البصمة — أعد المحاولة.',
+    passkey_timeout: 'انتهت مهلة الاتصال بالسيرفر — أعد المحاولة.', passkey_bad_response: 'رد غير صالح من السيرفر.', passkey_https_required: 'البصمة تحتاج اتصالاً آمناً HTTPS.',
+    otp_login_required: 'هذا الحساب يتطلب تسجيل دخول بالبريد.',
     insufficient_balance: 'الرصيد المتاح غير كافٍ.', invalid_recipient: 'الكود غير صحيح أو أنه كود حسابك أنت.',
     recipient_restricted: 'لا يمكن التحويل إلى هذا الحساب حالياً.', account_restricted: 'العملية غير متاحة لحسابك.',
     account_not_approved: 'أكمل توثيق حسابك أولاً.', bad_address: 'كود المستلم غير صحيح.', invalid_amount: 'أدخل مبلغاً صحيحاً (حتى 8 منازل عشرية).',
@@ -60,6 +65,61 @@
   function shortCode(c) { c = String(c || ''); return c.length > 18 ? c.slice(0, 9) + '…' + c.slice(-6) : c; }
   function nowTime(t) { try { return new Date(t || Date.now()).toLocaleString('ar', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } }
   function uuid() { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); var b = new Uint8Array(16); (crypto.getRandomValues ? crypto.getRandomValues(b) : 0); return 'w2w-' + Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
+
+  /* ---------- تأكيد الهوية: بصمة الإصبع (WebAuthn) أو كلمة سر المنصة ---------- */
+  function b64uBuf(s) { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = atob(s), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
+  function bufB64u(buf) { var u = new Uint8Array(buf), s = ''; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+  function pkDevice() { try { var d = JSON.parse(localStorage.getItem('apex_passkey_device') || 'null'); return d && d.id ? d : null; } catch (_) { return null; } }
+  function pkSupported() { return !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.get === 'function'); }
+  function pkReady() { return pkSupported() && !!pkDevice(); }
+  function pkOptions(raw) {
+    if (!raw || typeof raw.challenge !== 'string') throw { code: 'passkey_bad_response' };
+    var o = Object.assign({}, raw); o.challenge = b64uBuf(raw.challenge); o.timeout = raw.timeout || 60000;
+    if (o.allowCredentials) o.allowCredentials = o.allowCredentials.map(function (c) { return Object.assign({}, c, { id: b64uBuf(c.id) }); });
+    return o;
+  }
+  function pkSerialize(c) {
+    var r = c.response;
+    return { id: c.id, rawId: bufB64u(c.rawId), type: c.type, clientExtensionResults: (c.getClientExtensionResults ? c.getClientExtensionResults() : {}),
+      response: { clientDataJSON: bufB64u(r.clientDataJSON), authenticatorData: bufB64u(r.authenticatorData), signature: bufB64u(r.signature), userHandle: r.userHandle ? bufB64u(r.userHandle) : null } };
+  }
+  function pkApi(path, body) {
+    var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 15000);
+    return fetch('/api/auth/passkeys/' + path, { method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body || {}) })
+      .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { if (!r.ok || !d || d.ok !== true) throw { code: (d && d.error) || ('passkey_http_' + r.status) }; return d; }); })
+      .catch(function (e) { if (e && e.code) throw e; if (e && e.name === 'AbortError') throw { code: 'passkey_timeout' }; throw e; })
+      .finally(function () { clearTimeout(timer); });
+  }
+  function saveNewToken(d) {
+    var t = d && (d.token || (d.session && d.session.token)); if (!t) throw { code: 'passkey_bad_response' };
+    try {
+      var s = {}; try { s = JSON.parse(localStorage.getItem('skygo_session') || '{}') || {}; } catch (_) {}
+      s.token = t;
+      if (d.user) ['id', 'email', 'name', 'username', 'status'].forEach(function (k) { if (d.user[k] != null) s[k] = d.user[k]; });
+      localStorage.setItem('skygo_session', JSON.stringify(s)); localStorage.setItem('apex_token', t);
+    } catch (_) {}
+    S.tokenSwapped = true;
+    return t;
+  }
+  // تحقق فعلي بمفتاح الدخول على الجهاز (بصمة/وجه/قفل) — يعطي جلسة جديدة موقّعة يتحقق منها السيرفر وقت التحويل
+  function pkAssert() {
+    var dev = pkDevice(); if (!dev || !dev.id) return Promise.reject({ code: 'passkey_not_found' });
+    if (!pkSupported()) return Promise.reject({ code: window.isSecureContext ? 'passkey_not_found' : 'passkey_https_required' });
+    return pkApi('login/options', { credentialId: dev.id }).then(function (d) {
+      var opts = pkOptions(d.options);
+      return navigator.credentials.get({ publicKey: opts }).then(function (cred) {
+        if (!cred) throw { name: 'NotAllowedError' };
+        return pkApi('login/verify', { ticket: d.ticket, credential: pkSerialize(cred) });
+      });
+    }).then(saveNewToken);
+  }
+  function pkErrMsg(e) {
+    if (e && e.name === 'NotAllowedError') return 'أُلغي تأكيد البصمة أو انتهت مهلته — حاول مجدداً، أو استخدم كلمة سر المنصة.';
+    if (e && e.name === 'AbortError') return 'انتهت مهلة تأكيد البصمة — أعد المحاولة.';
+    if (e && (e.name === 'NotSupportedError' || e.name === 'SecurityError')) return 'البصمة غير متاحة على هذا المتصفح — استخدم كلمة سر المنصة.';
+    return msg(e);
+  }
   function toastOk(t) { try { if (typeof window.toast === 'function') window.toast(t); } catch (_) {} }
 
   /* ---------- markup ---------- */
@@ -67,6 +127,7 @@
   var ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>';
   var ICON_X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>';
   var ICON_SCAN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 015.5 4H9M15 4h3.5A1.5 1.5 0 0120 5.5V9M20 15v3.5a1.5 1.5 0 01-1.5 1.5H15M9 20H5.5A1.5 1.5 0 014 18.5V15M4 12h16"></path></svg>';
+  var ICON_FP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10a2 2 0 00-2 2c0 2.5-.5 4.5-1.5 6"></path><path d="M12 10a2 2 0 012 2c0 3-.3 5-1 7"></path><path d="M8.5 8.5A5 5 0 0117 12c0 2.7-.3 4.8-.9 6.8"></path><path d="M5.5 12A6.5 6.5 0 0112 5.5c1.6 0 3 .6 4.1 1.5"></path><path d="M5.5 12c0 3-.5 5-1.3 6.5"></path><path d="M9 4.5A8 8 0 0112 4c2.6 0 5 1.2 6.5 3.2"></path><path d="M19.5 12c0 2.5-.3 4.6-.8 6.3"></path></svg>';
 
   function mount() {
     if (root) return root;
@@ -84,7 +145,7 @@
     root.addEventListener('click', onClick);
     root.addEventListener('input', onInput);
     root.addEventListener('change', onChange);
-    root.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+    root.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); close(); } else if (e.key === 'Enter' && e.target && e.target.id === 'w2wPass') { e.preventDefault(); confirmPassword(); } });
     return root;
   }
 
@@ -97,10 +158,11 @@
     loadMe();
     render();
   }
-  function reset() { S.step = 'send'; S.to = ''; S.amount = ''; S.otp = ''; S.otpSent = false; S.requestKey = ''; S.result = null; S.error = ''; S.uncertain = false; S.info = ''; }
+  function reset() { S.step = 'send'; S.to = ''; S.amount = ''; S.password = ''; S.showPass = false; S.requestKey = ''; S.result = null; S.error = ''; S.uncertain = false; S.info = ''; }
   function close() {
     if (!root) return;
     stopScan();
+    if (S.tokenSwapped) { try { location.reload(); } catch (_) {} return; }
     S.open = false; root.hidden = true;
     document.documentElement.classList.remove('w2w-open');
     try { document.body.style.overflow = ''; } catch (_) {}
@@ -135,7 +197,7 @@
     body.innerHTML = S.tab === 'receive' ? viewReceive() : viewSend();
     try { scroller.scrollTop = 0; } catch (_) {}
     var focusId = null;
-    if (S.step === 'send') focusId = 'w2wTo'; else if (S.step === 'amount') focusId = 'w2wAmt'; else if (S.step === 'review' && S.otpSent) focusId = 'w2wOtp';
+    if (S.step === 'send') focusId = 'w2wTo'; else if (S.step === 'amount') focusId = 'w2wAmt'; else if (S.step === 'review' && S.proofMethod === 'password') focusId = 'w2wPass';
     if (focusId && !S.busy) { var f = document.getElementById(focusId); if (f && document.activeElement !== f) { try { f.focus({ preventScroll: true }); } catch (_) { f.focus(); } } }
   }
 
@@ -214,33 +276,32 @@
 
   function viewReview() {
     var info = amountInfo(); if (!info) return viewAmount();
-    if (!S.otpSent) {
-      return '<div class="w2w-card w2w-sum">' +
-          '<div class="w2w-line"><span>المستلم</span><b dir="ltr">' + esc(shortCode(S.to)) + '</b></div>' +
-          '<div class="w2w-line"><span>العملة</span><b dir="ltr">' + esc(S.coin) + '</b></div>' +
-          '<div class="w2w-line"><span>المبلغ</span><b dir="ltr">' + nf(Number(info.amtTxt), 8) + ' ' + esc(S.coin) + '</b></div>' +
-          '<div class="w2w-line"><span>رسوم التحويل (0.5%)</span><b dir="ltr">' + nf(Number(info.feeTxt), 8) + ' ' + esc(S.coin) + '</b></div>' +
-          '<div class="w2w-line"><span>يستلم المستلم</span><b dir="ltr" class="w2w-net">' + nf(Number(info.netTxt), 8) + ' ' + esc(S.coin) + '</b></div>' +
-          '<div class="w2w-line"><span>الشبكة</span><b>تحويل فوري داخل Apex</b></div>' +
-        '</div>' +
-        '<p class="w2w-note">تحويل داخلي بين حسابات Apex — يصل فوراً ولا يوجد عنوان شبكة خارجية.</p>' +
-        (S.error ? '<p class="w2w-err">' + esc(S.error) + '</p>' : '') +
-        '<button type="button" class="w2w-primary" data-w2w-act="sendotp"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'جارٍ الإرسال…' : 'إرسال رمز التأكيد') + '</button>' +
-        '<button type="button" class="w2w-link" data-w2w-act="back"' + (S.busy ? ' disabled' : '') + '>تعديل التفاصيل</button>';
-    }
-    return '<div class="w2w-card w2w-sum">' +
-        '<div class="w2w-line"><span>المبلغ</span><b dir="ltr">' + nf(Number(info.amtTxt), 8) + ' ' + esc(S.coin) + '</b></div>' +
+    var pk = pkReady();
+    var head = '<div class="w2w-card w2w-sum">' +
         '<div class="w2w-line"><span>المستلم</span><b dir="ltr">' + esc(shortCode(S.to)) + '</b></div>' +
+        '<div class="w2w-line"><span>العملة</span><b dir="ltr">' + esc(S.coin) + '</b></div>' +
+        '<div class="w2w-line"><span>المبلغ</span><b dir="ltr">' + nf(Number(info.amtTxt), 8) + ' ' + esc(S.coin) + '</b></div>' +
+        '<div class="w2w-line"><span>رسوم التحويل (0.5%)</span><b dir="ltr">' + nf(Number(info.feeTxt), 8) + ' ' + esc(S.coin) + '</b></div>' +
+        '<div class="w2w-line"><span>يستلم المستلم</span><b dir="ltr" class="w2w-net">' + nf(Number(info.netTxt), 8) + ' ' + esc(S.coin) + '</b></div>' +
+        '<div class="w2w-line"><span>الشبكة</span><b>تحويل فوري داخل Apex</b></div>' +
       '</div>' +
-      '<div class="w2w-card">' +
-        '<label class="w2w-label" for="w2wOtp">رمز التأكيد</label>' +
-        '<input class="w2w-input w2w-otp" id="w2wOtp" dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="— — — — — —" value="' + esc(S.otp) + '">' +
-        '<div class="w2w-hint">أرسلنا رمزاً من 6 أرقام إلى بريدك الإلكتروني. صالح لمدة 5 دقائق.</div>' +
-      '</div>' +
+      '<p class="w2w-note">تحويل داخلي بين حسابات Apex — يصل فوراً ولا يوجد عنوان شبكة خارجية. أكّد الهوية لإتمام التحويل.</p>';
+    var fp = pk
+      ? '<button type="button" class="w2w-fp" data-w2w-act="pkconfirm"' + (S.busy ? ' disabled' : '') + '>' + ICON_FP +
+          '<span class="w2w-fptxt"><b>' + (S.busy && S.proofMethod === 'passkey' ? 'جارٍ التحقق من البصمة…' : 'تأكيد ببصمة الإصبع') + '</b><small>بصمة الإصبع أو الوجه أو قفل الجهاز</small></span></button>'
+      : '<p class="w2w-authnote w2w-authmiss">بصمة الإصبع غير مفعّلة على هذا الجهاز. تقدر تفعّلها من إعدادات الحساب (بصمة / وجه)، أو أكّد التحويل بكلمة سر المنصة.</p>';
+    var pass = '<div class="w2w-card">' +
+        '<label class="w2w-label" for="w2wPass">كلمة سر المنصة</label>' +
+        '<div class="w2w-inrow"><input class="w2w-input" id="w2wPass" type="' + (S.showPass ? 'text' : 'password') + '" dir="ltr" autocomplete="current-password" maxlength="128" placeholder="••••••••••" value="' + esc(S.password) + '">' +
+          '<button type="button" class="w2w-mini" data-w2w-act="eyepass" aria-label="إظهار أو إخفاء كلمة السر">' + (S.showPass ? 'إخفاء' : 'إظهار') + '</button></div>' +
+        '<div class="w2w-hint">نفس كلمة سر الدخول إلى Apex — تُستخدم لمرة واحدة لهذا التحويل ولا تُحفظ.</div>' +
+      '</div>';
+    return head + fp +
+      (pk ? '<div class="w2w-or"><span>أو</span></div>' : '') + pass +
       (S.error ? '<p class="w2w-err">' + esc(S.error) + '</p>' : '') +
       (S.uncertain ? '<button type="button" class="w2w-ghost" data-w2w-act="checkop">التحقق من العملية</button>' : '') +
-      '<button type="button" class="w2w-primary" data-w2w-act="confirm"' + (S.busy || S.otp.length !== 6 ? ' disabled' : '') + '>' + (S.busy ? 'جارٍ التأكيد…' : 'تأكيد التحويل') + '</button>' +
-      '<button type="button" class="w2w-link" data-w2w-act="resend"' + (S.busy ? ' disabled' : '') + '>إعادة إرسال الرمز</button>';
+      '<button type="button" class="w2w-primary" data-w2w-act="passconfirm"' + (S.busy || !S.password ? ' disabled' : '') + '>' + (S.busy && S.proofMethod === 'password' ? 'جارٍ التأكيد…' : 'تأكيد التحويل بكلمة السر') + '</button>' +
+      '<button type="button" class="w2w-link" data-w2w-act="back"' + (S.busy ? ' disabled' : '') + '>تعديل التفاصيل</button>';
   }
 
   function viewSuccess() {
@@ -256,6 +317,7 @@
         '<div class="w2w-line"><span>المبلغ المحوَّل</span><b dir="ltr">' + nf(amt, 8) + ' ' + esc(r.currency || S.coin) + '</b></div>' +
         '<div class="w2w-line"><span>رسوم التحويل</span><b dir="ltr">' + nf(fee, 8) + ' ' + esc(r.feeCurrency || r.currency || S.coin) + '</b></div>' +
         '<div class="w2w-line"><span>وصل إلى المستلم</span><b dir="ltr" class="w2w-net">' + nf(net, 8) + ' ' + esc(r.currency || S.coin) + '</b></div>' +
+        (r.confirmedWith ? '<div class="w2w-line"><span>تم التأكيد بـ</span><b>' + esc(r.confirmedWith === 'passkey' ? 'بصمة الإصبع' : r.confirmedWith === 'password' ? 'كلمة سر المنصة' : r.confirmedWith === 'otp' ? 'رمز البريد' : r.confirmedWith) + '</b></div>' : '') +
         '<div class="w2w-line"><span>رقم العملية</span><b dir="ltr">' + esc(String(r.requestKey || S.requestKey || '').slice(0, 8)) + '</b></div>' +
         '<div class="w2w-line"><span>التاريخ</span><b>' + esc(nowTime()) + '</b></div>' +
       '</div>' +
@@ -272,7 +334,7 @@
     if (act === 'close') return close();
     if (act === 'back') {
       if (S.busy) return;
-      if (S.step === 'review') { S.step = 'amount'; S.error = ''; S.otpSent = false; S.otp = ''; S.uncertain = false; render(); return; }
+      if (S.step === 'review') { S.step = 'amount'; S.error = ''; S.password = ''; S.uncertain = false; render(); return; }
       if (S.step === 'amount') { S.step = 'send'; S.error = ''; render(); return; }
       return close();
     }
@@ -285,12 +347,12 @@
     if (act === 'next') { if (!validRecipient()) return; S.error = ''; S.step = 'amount'; render(); return; }
     if (act === 'max') return setMax();
     if (act === 'review') return toReview();
-    if (act === 'sendotp') return sendOtp();
-    if (act === 'confirm') return confirmTransfer();
-    if (act === 'resend') { S.requestKey = S.requestKey || uuid(); S.otpSent = false; S.otp = ''; return sendOtp(); }
+    if (act === 'pkconfirm') return confirmPasskey();
+    if (act === 'passconfirm') return confirmPassword();
+    if (act === 'eyepass') { if (S.busy) return; S.showPass = !S.showPass; render(); var pf = document.getElementById('w2wPass'); if (pf) { try { pf.focus({ preventScroll: true }); } catch (_) {} } return; }
     if (act === 'checkop') return checkOperation();
-    if (act === 'done') { close(); reset(); return; }
-    if (act === 'records') { close(); reset(); try { if (typeof window.openRecords === 'function') window.openRecords(); } catch (_) {} return; }
+    if (act === 'done') { if (S.tokenSwapped) { try { location.reload(); } catch (_) {} return; } close(); reset(); return; }
+    if (act === 'records') { if (S.tokenSwapped) { try { location.reload(); } catch (_) {} return; } close(); reset(); try { if (typeof window.openRecords === 'function') window.openRecords(); } catch (_) {} return; }
   }
 
   function onInput(e) {
@@ -318,18 +380,16 @@
       if (lines.length >= 2) { lines[0].textContent = info ? nf(Number(info.feeTxt), 8) + ' ' + S.coin : '—'; lines[1].textContent = info ? nf(Number(info.netTxt), 8) + ' ' + S.coin : '—'; }
       return;
     }
-    if (e.target.id === 'w2wOtp') {
-      var o = String(e.target.value || '').replace(/\D/g, '').slice(0, 6);
-      if (o !== e.target.value) e.target.value = o;
-      S.otp = o; S.error = '';
-      var btn3 = root.querySelector('[data-w2w-act="confirm"]'); if (btn3) btn3.disabled = S.busy || o.length !== 6;
+    if (e.target.id === 'w2wPass') {
+      S.password = String(e.target.value || ''); S.error = '';
+      var btn3 = root.querySelector('[data-w2w-act="passconfirm"]'); if (btn3) btn3.disabled = S.busy || !S.password;
       return;
     }
   }
 
   function onChange(e) {
     if (e.target && e.target.id === 'w2wCoin') {
-      S.coin = e.target.value; S.error = ''; S.otpSent = false; S.requestKey = '';
+      S.coin = e.target.value; S.error = ''; S.requestKey = '';
       render();
     }
   }
@@ -370,36 +430,47 @@
     var info = amountInfo();
     if (!info) { S.error = 'أدخل مبلغاً صحيحاً.'; render(); return; }
     if (info.u > availUnits(S.coin)) { S.error = ERR.insufficient_balance; render(); return; }
-    S.requestKey = uuid(); S.otpSent = false; S.otp = ''; S.error = ''; S.uncertain = false;
+    S.requestKey = uuid(); S.password = ''; S.showPass = false; S.error = ''; S.uncertain = false;
+    S.proofMethod = pkReady() ? 'passkey' : 'password';
     S.step = 'review'; render();
   }
 
-  function sendOtp() {
-    if (S.busy) return;
-    S.busy = true; S.error = ''; render();
-    japi('/api/wallet/withdraw/request-otp', { currency: S.coin, amount: S.amount, address: S.to, network: 'internal', requestKey: S.requestKey })
-      .then(function (d) { S.otpSent = true; S.otp = ''; S.uncertain = false; if (d && d.fee != null) S.serverFee = d.fee; })
-      .catch(function (e) { S.error = msg(e); if (e && e.code === 'idempotency_conflict') S.requestKey = uuid(); })
-      .finally(function () { S.busy = false; render(); });
+  function baseBody() { return { currency: S.coin, amount: S.amount, address: S.to, network: 'internal', requestKey: S.requestKey }; }
+
+  function onTransferSuccess(d) {
+    S.result = d; S.step = 'success'; S.busy = false; S.error = ''; S.uncertain = false; S.password = '';
+    render();
+    toastOk('تم التحويل بنجاح');
+    if (!S.tokenSwapped) { try { if (typeof window.refreshWalletSummary === 'function') Promise.resolve(window.refreshWalletSummary()).catch(function () {}); } catch (_) {} }
+    if (window.Notification && Notification.permission === 'granted') { try { new Notification('Apex — تحويل ناجح', { body: 'تم تحويل ' + S.amount + ' ' + S.coin + ' بنجاح' }); } catch (_) {} }
+  }
+  function onTransferError(e) {
+    S.busy = false;
+    if (e && e.uncertain) { S.uncertain = true; S.error = 'تعذّر تأكيد النتيجة — اضغط «التحقق من العملية» قبل إعادة المحاولة.'; }
+    else { S.error = msg(e); if (e && e.code === 'second_factor_invalid') S.password = ''; }
+    render();
   }
 
-  function confirmTransfer() {
+  function confirmPassword() {
     if (S.busy) return;
-    if (!/^\d{6}$/.test(S.otp)) { S.error = 'أدخل رمز التأكيد المكوّن من 6 أرقام.'; render(); return; }
-    S.busy = true; S.error = ''; S.uncertain = false; render();
-    japi('/api/wallet/withdraw', { currency: S.coin, amount: S.amount, address: S.to, network: 'internal', requestKey: S.requestKey, otp: S.otp })
-      .then(function (d) {
-        S.result = d; S.step = 'success'; S.busy = false; render();
-        toastOk('تم التحويل بنجاح');
-        try { if (typeof window.refreshWalletSummary === 'function') Promise.resolve(window.refreshWalletSummary()).catch(function () {}); } catch (_) {}
-        if (window.Notification && Notification.permission === 'granted') { try { new Notification('Apex — تحويل ناجح', { body: 'تم تحويل ' + S.amount + ' ' + S.coin + ' بنجاح' }); } catch (_) {} }
-      })
-      .catch(function (e) {
-        S.busy = false;
-        if (e && e.uncertain) { S.uncertain = true; S.error = 'تعذّر تأكيد النتيجة — اضغط «التحقق من العملية» قبل إعادة المحاولة.'; }
-        else { S.error = msg(e); if (e && (e.code === 'otp_invalid' || e.code === 'otp_expired' || e.code === 'otp_attempts_exceeded' || e.code === 'otp_cooldown')) { S.otp = ''; } }
-        render();
-      });
+    if (!S.password) { S.error = 'أدخل كلمة سر المنصة.'; render(); return; }
+    S.proofMethod = 'password'; S.busy = true; S.error = ''; S.uncertain = false; render();
+    var body = baseBody(); body.proof = { type: 'password', password: S.password };
+    japi('/api/wallet/withdraw', body).then(onTransferSuccess).catch(onTransferError);
+  }
+
+  function confirmPasskey() {
+    if (S.busy) return;
+    S.proofMethod = 'passkey'; S.busy = true; S.error = ''; S.uncertain = false; render();
+    pkAssert().then(function (token) {
+      var body = baseBody(); body.proof = { type: 'passkey', token: token };
+      return japi('/api/wallet/withdraw', body).then(onTransferSuccess).catch(onTransferError);
+    }).catch(function (e) {
+      S.busy = false;
+      if (e && e.code === 'second_factor_invalid') { S.error = pkErrMsg(e); }
+      else S.error = pkErrMsg(e);
+      render();
+    });
   }
 
   function checkOperation() {
@@ -409,9 +480,7 @@
       .then(function (d) {
         S.busy = false;
         if (d && d.status === 'committed' && d.result) {
-          S.result = d.result; S.step = 'success'; S.uncertain = false; render();
-          toastOk('تم التحويل بنجاح');
-          try { if (typeof window.refreshWalletSummary === 'function') Promise.resolve(window.refreshWalletSummary()).catch(function () {}); } catch (_) {}
+          onTransferSuccess(d.result);
         } else { S.uncertain = false; S.error = 'لم تُنفَّذ العملية بعد — يمكنك إعادة المحاولة بأمان.'; render(); }
       })
       .catch(function (e) { S.busy = false; S.error = msg(e); render(); });

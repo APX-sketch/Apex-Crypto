@@ -4882,6 +4882,15 @@ function walletDecimal(n){return `${n/WALLET_SCALE}.${(n%WALLET_SCALE).toString(
 const walletNumber=n=>Number(walletDecimal(n));
 const walletFee=n=>(n+199n)/200n;
 const walletNetworks={BTC:['bitcoin'],ETH:['ethereum'],USDT:['ethereum','tron'],USDC:['ethereum','solana'],PEPE:['ethereum'],SHIB:['ethereum'],BNB:['bsc'],SOL:['solana'],TRX:['tron'],DOT:['polkadot'],ADA:['cardano'],DOGE:['dogecoin'],LTC:['litecoin']};
+// ---- تأكيد السحب/التحويل الداخلي ببصمة الإصبع (مفتاح دخول) أو كلمة سر المنصة بدل رمز البريد ----
+const WITHDRAW_PROOF_WINDOW_MS=180000;
+const withdrawProofFails=new Map(),withdrawProofUsed=new Map();
+function withdrawProofBlocked(id){const k=String(id),r=withdrawProofFails.get(k);if(!r)return false;if(r.until&&r.until>Date.now())return true;if(Date.now()-r.first>600000)withdrawProofFails.delete(k);return false;}
+function withdrawProofFail(id){const k=String(id),now=Date.now();let r=withdrawProofFails.get(k);if(!r||now-r.first>600000)r={n:0,first:now,until:0};r.n++;if(r.n>=5)r.until=now+300000;withdrawProofFails.set(k,r);}
+function withdrawProofClear(id){withdrawProofFails.delete(String(id));}
+// بصمة الإصبع: العميل ينفّذ تحقق مفتاح الدخول (WebAuthn) عبر مسارات /api/auth/passkeys/login/* ويُرسل التوكن الصادر للتو.
+function passkeyProofFresh(token,userId){try{const t=verifyUserToken(token);if(!t||String(t.id)!==String(userId))return false;const now=Date.now();for(const [k,v] of withdrawProofUsed){if(v<now)withdrawProofUsed.delete(k);}const s=String(token);if(withdrawProofUsed.has(s))return false;const dot=s.lastIndexOf('.');if(dot<=0)return false;const payload=Buffer.from(s.slice(0,dot).replace(/-/g,'+').replace(/_/g,'/'),'base64').toString('utf8');const issued=Number(payload.split('.')[1])-TOKEN_TTL_MS;return Number.isFinite(issued)&&now-issued<=WITHDRAW_PROOF_WINDOW_MS&&now-issued>=-60000;}catch(_){return false;}}
+function withdrawProofMark(token){if(token)withdrawProofUsed.set(String(token),Date.now()+WITHDRAW_PROOF_WINDOW_MS+60000);}
 class WalletFinancialService{
  constructor({pool,store,quote,sendOtp,secret,queue,waitLegacy,onCommit,onFailure,now=()=>Date.now(),randomCode=()=>String(randomInt(0,1000000)).padStart(6,'0')}){Object.assign(this,{pool,store,quote,sendOtp,secret,queue,waitLegacy,onCommit,onFailure,now,randomCode});this.failed=false;}
  async init(){
@@ -4931,14 +4940,25 @@ class WalletFinancialService{
    return {ok:true,sent:true,requestKey:body.requestKey,expiresInSec:300,feePct:0.5,fee:walletNumber(walletFee(gross)),netAmount:walletNumber(gross-walletFee(gross))};
   }catch(e){if(conn)try{await conn.rollback();}catch(_){}throw e;}finally{conn?.release();}
  });}
- async execute(user,b,kind,lockedFor){const body=this.normalize(b,kind),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
+ async execute(user,b,kind,lockedFor){const rawProof=(kind==='withdraw'&&b&&b.proof&&typeof b.proof==='object')?{type:String(b.proof.type||''),password:typeof b.proof.password==='string'?b.proof.password:'',token:typeof b.proof.token==='string'?b.proof.token:''}:null;const body=this.normalize(b,kind),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
   if(this.failed)throw Error('wallet_reconciliation_required');await this.waitLegacy();let conn,commitAttempted=false,committed=false;
   try{conn=await this.pool.getConnection();await conn.beginTransaction();
    const [requests]=await conn.query('SELECT request_hash,status,result FROM apex_wallet_requests WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);if(requests.length&&requests[0].request_hash!==hash)throw Error('idempotency_conflict');if(requests[0]?.status==='committed'){await conn.rollback();return {...JSON.parse(requests[0].result),replayed:true};}
-   const [identity]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[id]);if(!identity.length||identity[0].status==='banned'||Number(identity[0].frozen))throw Error('account_restricted');if(identity[0].status!=='approved')throw Error('account_not_approved');
+   const [identity]=await conn.query('SELECT status,frozen,password FROM users WHERE id=? FOR UPDATE',[id]);if(!identity.length||identity[0].status==='banned'||Number(identity[0].frozen))throw Error('account_restricted');if(identity[0].status!=='approved')throw Error('account_not_approved');
+   let withdrawProof='';
    if(kind==='withdraw'){
-    const [rows]=await conn.query('SELECT code_hash,expires_at,attempts FROM apex_wallet_otps WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);const o=rows[0];if(!o||this.now()>Number(o.expires_at))throw Error('otp_expired');if(Number(o.attempts)>=5)throw Error('otp_attempts_exceeded');
-    const otp=String(b.otp||'');const actual=this.otpHash(id,body.requestKey,otp);if(!/^\d{6}$/.test(otp)||!timingSafeEqual(Buffer.from(actual),Buffer.from(o.code_hash))){await conn.query('UPDATE apex_wallet_otps SET attempts=attempts+1 WHERE user_id=? AND request_key=?',[id,body.requestKey]);await conn.commit();throw Error('otp_invalid');}
+    if(rawProof){
+     if(withdrawProofBlocked(id))throw Error('second_factor_locked');
+     let proofOk=false;
+     if(rawProof.type==='password'){const pw=rawProof.password;proofOk=pw.length>0&&pw.length<=200&&verifyPassword(pw,identity[0].password).ok;}
+     else if(rawProof.type==='passkey'){proofOk=passkeyProofFresh(rawProof.token,id);}
+     if(!proofOk){withdrawProofFail(id);throw Error('second_factor_invalid');}
+     withdrawProofClear(id);withdrawProof=rawProof.type;
+    }else{
+     const [rows]=await conn.query('SELECT code_hash,expires_at,attempts FROM apex_wallet_otps WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);const o=rows[0];if(!o||this.now()>Number(o.expires_at))throw Error('otp_expired');if(Number(o.attempts)>=5)throw Error('otp_attempts_exceeded');
+     const otp=String(b.otp||'');const actual=this.otpHash(id,body.requestKey,otp);if(!/^\d{6}$/.test(otp)||!timingSafeEqual(Buffer.from(actual),Buffer.from(o.code_hash))){await conn.query('UPDATE apex_wallet_otps SET attempts=attempts+1 WHERE user_id=? AND request_key=?',[id,body.requestKey]);await conn.commit();throw Error('otp_invalid');}
+     withdrawProof='otp';
+    }
    }
    // Shared platform snapshot is locked and committed with all financial rows.
    const [snap]=await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE',['apex-data.json']);if(!snap.length)throw Error('wallet_snapshot_missing');
@@ -4950,7 +4970,7 @@ class WalletFinancialService{
    u.balances={...(u.balances||{}),[body.currency]:walletNumber(sourceBalance-gross)};remember(u,body.currency,sourceBalance,sourceBalance-gross);
    if(kind==='convert'){const old=walletUnits(Number(u.balances[body.to]||0));u.balances[body.to]=walletNumber(old+receive);remember(u,body.to,old,old+receive);}
    else if(recipient){const old=walletUnits(Number(recipient.balances?.[body.currency]||0));recipient.balances={...(recipient.balances||{}),[body.currency]:walletNumber(old+net)};remember(recipient,body.currency,old,old+net);}
-   const at=this.now(),ref=body.requestKey,result={ok:true,requestKey:ref,kind,currency:body.currency,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:body.currency,feePct:0.5,netAmount:walletNumber(net),receive:walletNumber(receive),status:kind==='withdraw'&&!recipient?'pending_external':'completed',delivered:!!recipient,balances:u.balances,...(kind==='convert'?{from:body.currency,to:body.to}:{}),...(kind==='withdraw'?{network:body.network,address:body.address,memo:body.memo}:{})};
+   const at=this.now(),ref=body.requestKey,result={ok:true,requestKey:ref,kind,currency:body.currency,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:body.currency,feePct:0.5,netAmount:walletNumber(net),receive:walletNumber(receive),status:kind==='withdraw'&&!recipient?'pending_external':'completed',delivered:!!recipient,balances:u.balances,...(kind==='convert'?{from:body.currency,to:body.to}:{}),...(kind==='withdraw'?{network:body.network,address:body.address,memo:body.memo,...(withdrawProof?{confirmedWith:withdrawProof}:{})}:{})};
    // Seed ledger discrepancy from the already-established platform balance, never from a richer source.
    for(const change of changes.values()){
     const uid=String(change.account.id),cur=change.currency;const [sums]=await conn.query('SELECT COALESCE(SUM(amount),0) AS balance FROM wx_ledger WHERE user_id=? AND currency=?',[uid,cur]);const existing=walletUnitsSigned(String(sums[0]?.balance||'0'));const adjustment=change.before-existing;if(adjustment!==0n)await this.writeLedger(conn,uid,cur,adjustment,'wallet_baseline',ref,'توحيد رصيد المحفظة الحالي',at);
@@ -4966,7 +4986,7 @@ class WalletFinancialService{
    await conn.query('INSERT INTO apex_wallet_requests (user_id,request_key,request_hash,kind,status,payload,result,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),result=VALUES(result),updated_at=VALUES(updated_at)',[id,ref,hash,kind,'committed',JSON.stringify(body),JSON.stringify(result),at,at]);
    if(kind==='withdraw')await conn.query('DELETE FROM apex_wallet_otps WHERE user_id=? AND request_key=?',[id,ref]);
    await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',JSON.stringify(data),at]);
-   commitAttempted=true;await conn.commit();committed=true;this.mirror(data);return result;
+   commitAttempted=true;await conn.commit();committed=true;if(withdrawProof==='passkey'&&rawProof)withdrawProofMark(rawProof.token);this.mirror(data);return result;
   }catch(e){if(conn&&!committed)try{await conn.rollback();}catch(_){}
    if(commitAttempted&&!committed){try{const saved=await this.get(id,body.requestKey);if(saved.status==='committed'){const [rows]=await this.pool.query('SELECT v FROM kv_store WHERE k=?',['apex-data.json']);if(!rows.length)throw Error('wallet_reconciliation_required');this.mirror(JSON.parse(rows[0].v));return {...saved.result,replayed:true};}}catch(_){this.failed=true;this.onFailure();}throw Error('operation_uncertain');}
    throw e;
@@ -5010,7 +5030,7 @@ const apxSettlement=new ApxSettlement({pool,store,queue:walletFinancialQueue,
 });
 const walletFinancialLimiter=rateLimit({windowMs:60000,max:20,standardHeaders:true,legacyHeaders:false,message:{ok:false,error:'too_many_requests'}});
 async function walletFinancialReady(req,res,next){res.setHeader('Cache-Control','no-store');try{await walletFinancialService.initReady;if(walletFinancialService.failed||PERSIST_RO)throw Error('wallet_storage_unavailable');next();}catch(_){res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}}
-function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
+function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable','second_factor_invalid','second_factor_locked']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
 app.get('/api/wallet/operation',requireUser,walletFinancialReady,async(req,res)=>{try{res.json(await walletFinancialService.get(req.user.id,String(req.query.key||'')));}catch(e){walletFinancialError(res,e);}});
 app.get('/api/wallet/operations',requireUser,walletReportReady,async(req,res)=>{try{res.json({ok:true,operations:await walletFinancialService.history(req.user.id)});}catch(e){walletFinancialError(res,e);}});
 app.get('/api/wallet/fee-policy',requireUser,(req,res)=>{res.setHeader('Cache-Control','private,max-age=300');res.json({ok:true,convertPct:0.5,withdrawPct:0.5,deductedFromAmount:true,networks:walletNetworks});});

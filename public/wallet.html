@@ -437,6 +437,20 @@ html[data-theme="light"] #w2wSheet .w2w-qr{box-shadow:0 4px 14px rgba(16,24,40,.
 .w2w-cam i{position:absolute;inset:16%;border:2px solid rgba(248,217,121,.9);border-radius:14px;box-shadow:0 0 0 2000px rgba(0,0,0,.25)}
 .w2w-scanbox .w2w-sub{font-size:12px;color:#9ba4b2;margin:12px 2px 10px;direction:rtl}
 .w2w-scanbox .w2w-ghost{background:#1c232c;border:1px solid #2b3444;color:#eef2f6}
+
+/* تأكيد الهوية: بصمة الإصبع أو كلمة سر المنصة */
+#w2wSheet .w2w-fp{display:flex;align-items:center;gap:12px;width:100%;min-height:66px;padding:12px 16px;border-radius:16px;border:1px solid rgba(224,166,21,.55);background:linear-gradient(135deg,rgba(248,217,121,.16),rgba(224,166,21,.06));color:var(--txt,#eef2f6);font:inherit;cursor:pointer;text-align:right;margin-top:2px}
+#w2wSheet .w2w-fp:disabled{opacity:.5;cursor:not-allowed}
+#w2wSheet .w2w-fp svg{width:32px;height:32px;flex:0 0 auto;stroke:var(--gold1,#f8d979);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#w2wSheet .w2w-fptxt{display:flex;flex-direction:column;gap:3px;min-width:0}
+#w2wSheet .w2w-fptxt b{font-size:14.5px;font-weight:900;color:var(--gold1,#f8d979)}
+#w2wSheet .w2w-fptxt small{font-size:11.5px;color:var(--muted,#8a94a3);font-weight:600}
+html[data-theme="light"] #w2wSheet .w2w-fp{background:linear-gradient(135deg,#fff8e3,#fdeec4)}
+html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
+#w2wSheet .w2w-or{display:flex;align-items:center;gap:10px;margin:12px 2px;color:var(--muted,#8a94a3);font-size:12px;font-weight:800}
+#w2wSheet .w2w-or:before,#w2wSheet .w2w-or:after{content:"";flex:1;height:1px;background:var(--border,#252d38)}
+#w2wSheet .w2w-authnote{font-size:11.5px;color:var(--muted,#8a94a3);line-height:1.9;margin:10px 4px 12px;font-weight:600}
+#w2wSheet .w2w-authmiss{background:var(--panel,#141920);border:1px dashed var(--border,#252d38);border-radius:14px;padding:11px 13px}
 </style>
 </head>
 <body>
@@ -636,7 +650,7 @@ html[data-theme="light"] #w2wSheet .w2w-qr{box-shadow:0 4px 14px rgba(16,24,40,.
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
 <script src="wallet.js?v=w2w-20261226-1"></script>
 <script src="wallet-qr.js?v=w2w-20261226-1"></script>
-<script src="wallet-transfer.js?v=w2w-20261226-1"></script>
+<script src="wallet-transfer.js?v=w2w2-20261226-1"></script>
 <script src="wallet-stocks-tradfi.js?v=tradfi-3"></script>
 <script src="futures-fix-4.js?v=fx4-3"></script>
 </body>
