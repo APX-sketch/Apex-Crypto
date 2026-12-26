@@ -2836,6 +2836,276 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
 
 // ---- توقّعات المباريات (توقّع): قراءة فقط من مصدر مجاني + محفظة المنصّة لكل رصيد ----
 // كاش يومي/جداول على القرص: طلب واحد لكل يوم، ولا كتابة إلا عند تنفيذ أمر أو تسوية.
+/* ===== PREDICT_WALLET_BRIDGE_START =====
+   صفحة «توقّع» ↔ محفظة المنصّة (رصيد USDT نفسه لا رصيد منفصل):
+   • الشراء يخصم من رصيد USDT فوراً ويسجّل حركة في سجل المحفظة.
+   • البيع المبكر يرجّع المبلغ لرصيد المحفظة.
+   • تسوية آلية للمراكز المنتهية: 1$ لكل سهم صحيح يُضاف لرصيد USDT.
+   • /me و /report مبنيتان من نفس العمليات المسجّلة.
+   تُسجَّل هذه المسارات قبل installPredict حتى تُستخدم بدل النسخة القديمة. */
+{
+  const PDW_DIR = join(DATA_DIR, 'predict');
+  const PDW_FILE = join(PDW_DIR, 'wallet-positions.json');
+  const PDW_BASE = 'http://127.0.0.1:' + PORT;
+  let pdwState = null, pdwSaveTimer = null, pdwSettleBusy = false, pdwSettleAt = 0;
+  const pdwMatchCache = new Map();
+
+  function pdwLoad() {
+    if (pdwState) return pdwState;
+    try {
+      const d = JSON.parse(readFileSync(PDW_FILE, 'utf8')) || {};
+      pdwState = { positions: Array.isArray(d.positions) ? d.positions : [], trades: Array.isArray(d.trades) ? d.trades : [] };
+    } catch (e) { pdwState = { positions: [], trades: [] }; }
+    return pdwState;
+  }
+  function pdwSave() {
+    if (pdwSaveTimer) return;
+    pdwSaveTimer = setTimeout(function () {
+      pdwSaveTimer = null;
+      try { mkdirSync(PDW_DIR, { recursive: true }); writeFileSync(PDW_FILE, JSON.stringify(pdwState)); }
+      catch (e) { console.error('[predict-wallet] save failed:', e && e.message); }
+    }, 250);
+    if (pdwSaveTimer && typeof pdwSaveTimer.unref === 'function') pdwSaveTimer.unref();
+  }
+  function pdwId(prefix) { return prefix + '_' + randomBytes(6).toString('hex'); }
+  function pdwBal(uid) { const u = store.findUserById(String(uid)); return Math.max(0, Number((u && u.balances && u.balances.USDT) || 0)); }
+  function pdwAvail(uid) { let lock = 0; try { lock = Number((lockedBalances(uid) || {}).USDT) || 0; } catch (e) { lock = 0; } return pdwBal(uid) - lock; }
+  function pdwApply(uid, delta, tx) {
+    const u = store.findUserById(String(uid));
+    if (!u) return null;
+    const r = store.applyDeltas(String(uid), { USDT: Math.round(Number(delta) * 1000000) / 1000000 });
+    if (!r) return null;
+    if (tx) {
+      const u2 = store.findUserById(String(uid));
+      if (u2) {
+        u2.transactions = Array.isArray(u2.transactions) ? u2.transactions : [];
+        u2.transactions.push(tx);
+        try { if (typeof store._save === 'function') store._save(); } catch (e) {}
+      }
+    }
+    return r;
+  }
+
+  /* سعر السوق: نفس معادلة الواجهة (سعر الطلب/العرض حول الاحتمال) حتى يطابق المعروض للعميل */
+  function pdwAsk(p) {
+    const v = Math.max(0.01, Math.min(0.985, Number(p) || 0.01));
+    return Math.max(2, Math.min(98, Math.round((v * 1.025 + 0.004) * 100))) / 100;
+  }
+  function pdwBid(p) { const a = pdwAsk(1 - p); return Math.max(0.01, Math.round((1 - a) * 100) / 100); }
+  function pdwPickInfo(m, pick) {
+    const pr = (m && m.probs) || {};
+    if (pick === 'home' || pick === 'draw' || pick === 'away') {
+      const nm = pick === 'home' ? ('فوز ' + ((m.home && m.home.name) || 'الأول')) : pick === 'away' ? ('فوز ' + ((m.away && m.away.name) || 'الثاني')) : 'تعادل';
+      return { p: Number(pr[pick]) || 0, label: nm };
+    }
+    if (pick.indexOf('over:') === 0 || pick.indexOf('under:') === 0) {
+      const line = pick.slice(pick.indexOf(':') + 1);
+      const t = (m.totals || []).filter(function (x) { return String(x.line) === String(line); })[0];
+      if (!t) return null;
+      return { p: pick.indexOf('over:') === 0 ? Number(t.p) : 1 - Number(t.p), label: (pick.indexOf('over:') === 0 ? 'أكثر من ' : 'أقل من ') + line + ' هدف' };
+    }
+    if (pick.indexOf('score:') === 0) {
+      const s = pick.slice(6);
+      const sc = (m.scores || []).filter(function (x) { return String(x.s) === s; })[0];
+      return sc ? { p: Number(sc.p), label: 'النتيجة ' + s } : null;
+    }
+    return null;
+  }
+  function pdwOutcome(m, pick) {
+    if (!m || m.status !== 'ft' || !Array.isArray(m.score)) return null;
+    const a = Number(m.score[0]), b = Number(m.score[1]);
+    if (!isFinite(a) || !isFinite(b)) return null;
+    if (pick === 'home') return a > b;
+    if (pick === 'draw') return a === b;
+    if (pick === 'away') return b > a;
+    if (pick.indexOf('over:') === 0) return a + b > Number(pick.slice(5));
+    if (pick.indexOf('under:') === 0) return a + b < Number(pick.slice(6));
+    if (pick.indexOf('score:') === 0) { const s = pick.slice(6).split('-'); return a === Number(s[0]) && b === Number(s[1]); }
+    return null;
+  }
+
+  async function pdwMatch(id, fresh) {
+    const key = String(id || '');
+    if (!/^[A-Za-z0-9:_-]{2,48}$/.test(key)) return null;
+    const c = pdwMatchCache.get(key);
+    if (!fresh && c && Date.now() - c.at < 8000) return c.v;
+    let v = null;
+    try {
+      const ctl = new AbortController(); const tm = setTimeout(function () { ctl.abort(); }, 6000);
+      const r = await fetch(PDW_BASE + '/api/predict/match/' + encodeURIComponent(key), { signal: ctl.signal, headers: { Accept: 'application/json' } });
+      clearTimeout(tm);
+      if (r && r.ok) { const b = await r.json(); if (b && b.ok && b.match) v = b.match; }
+    } catch (e) { v = null; }
+    pdwMatchCache.set(key, { at: Date.now(), v: v });
+    return v;
+  }
+
+  /* تسوية المراكز المنتهية (uid محدد أو كل المستخدمين) */
+  async function pdwSettle(uid) {
+    if (pdwSettleBusy) return;
+    if (typeof PERSIST_RO !== 'undefined' && PERSIST_RO) return;
+    pdwSettleBusy = true;
+    try {
+      const st = pdwLoad();
+      const open = st.positions.filter(function (p) { return p.status === 'open' && (!uid || String(p.userId) === String(uid)); }).slice(0, 15);
+      let touched = false;
+      for (const pos of open) {
+        const m = await pdwMatch(pos.matchId, true);
+        const at = Date.now();
+        if (!m) {
+          if (Number(pos.kickoff || pos.openedAt) && at - Number(pos.kickoff || pos.openedAt) > 36e5 * 48) {
+            /* المباراة اختفت من المصدر بعد يومين → إرجاع المبلغ كاملاً بلا خسارة */
+            const back = Number(pos.amount) || 0;
+            pos.status = 'sold'; pos.settledBy = 'refund'; pos.closedAt = at; pos.payout = back;
+            pos.soldShares = (Number(pos.soldShares) || 0) + (Number(pos.shares) || 0);
+            pos.soldProceeds = (Number(pos.soldProceeds) || 0) + back; pos.shares = 0;
+            const rf = pdwId('pdw');
+            st.trades.push({ id: rf, userId: pos.userId, kind: 'sell', positionId: pos.id, matchId: pos.matchId, title: pos.title, pickLabel: pos.pickLabel, side: pos.side, price: Number(pos.price) || 0, shares: Number(pos.soldShares) || 0, amount: back, at: at });
+            pdwApply(pos.userId, back, { id: rf, type: 'predict_refund', amount: back, currency: 'USDT', at: at, status: 'completed', note: 'استرجاع توقّع: ' + pos.pickLabel });
+            touched = true;
+          }
+          continue;
+        }
+        if (m.status !== 'ft') continue;
+        const res = pdwOutcome(m, pos.pick);
+        if (res === null) continue;
+        const win = pos.side === 'no' ? !res : res;
+        const payout = win ? Number(pos.shares) : 0;
+        pos.status = win ? 'won' : 'lost'; pos.closedAt = at; pos.payout = payout; pos.finalScore = (m.score || []).join('-');
+        const rf = pdwId('pdw');
+        st.trades.push({ id: rf, userId: pos.userId, kind: 'settle', positionId: pos.id, matchId: pos.matchId, title: pos.title, pickLabel: pos.pickLabel, side: pos.side, price: win ? 1 : 0, shares: Number(pos.shares) || 0, amount: payout, at: at });
+        if (payout > 0) pdwApply(pos.userId, payout, { id: rf, type: 'predict_win', amount: payout, currency: 'USDT', at: at, status: 'completed', note: 'ربح توقّع: ' + pos.pickLabel + ' — ' + pos.title });
+        touched = true;
+      }
+      if (touched) pdwSave();
+    } catch (e) { console.error('[predict-wallet] settle:', e && e.message); }
+    finally { pdwSettleBusy = false; }
+  }
+  async function pdwSettleThrottled(uid) {
+    if (Date.now() - pdwSettleAt < 15000) return;
+    pdwSettleAt = Date.now();
+    await pdwSettle(uid);
+  }
+
+  app.get('/api/predict/me', requireUser, async function (req, res) {
+    try {
+      const uid = String(req.user.id);
+      try { await Promise.race([pdwSettleThrottled(uid), new Promise(function (r) { const t = setTimeout(r, 2500); if (t && t.unref) t.unref(); })]); } catch (e) {}
+      const st = pdwLoad();
+      const positions = st.positions
+        .filter(function (p) { return String(p.userId) === uid && p.status === 'open'; })
+        .sort(function (a, b) { return b.openedAt - a.openedAt; })
+        .map(function (p) { return { id: p.id, matchId: p.matchId, pick: p.pick, pickLabel: p.pickLabel, side: p.side, shares: Number(p.shares) || 0, avg: Number(p.price) || 0, amount: Number(p.amount) || 0, title: p.title || '', at: p.openedAt }; });
+      const trades = st.trades
+        .filter(function (t) { return String(t.userId) === uid; })
+        .sort(function (a, b) { return b.at - a.at; }).slice(0, 40)
+        .map(function (t) { return { id: t.id, kind: t.kind === 'buy' ? 'buy' : (t.kind === 'settle' ? 'settle' : 'sell'), title: t.title || '', pickLabel: t.pickLabel || '', side: t.side || 'yes', amount: Number(t.amount) || 0, price: Number(t.price) || 0, shares: Number(t.shares) || 0, at: t.at }; });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, guest: false, balance: Math.round(pdwBal(uid) * 100) / 100, positions: positions, trades: trades });
+    } catch (e) { res.status(500).json({ ok: false, error: 'server_error' }); }
+  });
+
+  app.post('/api/predict/order', requireUser, async function (req, res) {
+    try {
+      const uid = String(req.user.id);
+      const b = req.body || {};
+      const matchId = String(b.id || '').trim();
+      const pick = String(b.pick || '').trim();
+      const side = b.side === 'no' ? 'no' : (b.side === 'yes' || b.side == null ? 'yes' : '');
+      const amount = Math.round((Number(b.amount) || 0) * 100) / 100;
+      if (!matchId || !pick || !side) return res.status(400).json({ ok: false, error: 'bad_request' });
+      if (!(amount >= 1) || !isFinite(amount)) return res.status(400).json({ ok: false, error: 'bad_amount' });
+      const m = await pdwMatch(matchId);
+      if (!m) return res.status(404).json({ ok: false, error: 'not_found' });
+      if (m.status === 'ft') return res.status(400).json({ ok: false, error: 'closed' });
+      const info = pdwPickInfo(m, pick);
+      if (!info || !(info.p > 0)) return res.status(400).json({ ok: false, error: 'bad_pick' });
+      const price = side === 'yes' ? pdwAsk(info.p) : pdwAsk(1 - info.p);
+      if (!(price > 0)) return res.status(400).json({ ok: false, error: 'no_price' });
+      if (pdwAvail(uid) + 1e-9 < amount) return res.status(400).json({ ok: false, error: 'insufficient' });
+      const shares = Math.round((amount / price) * 100) / 100;
+      const at = Date.now();
+      const ref = pdwId('pdw');
+      const title = ((m.home && m.home.name) || '') + ' × ' + ((m.away && m.away.name) || '');
+      const tx = { id: ref, type: 'predict_buy', amount: -amount, currency: 'USDT', at: at, status: 'completed', note: 'توقّع: ' + info.label + ' — ' + title };
+      if (!pdwApply(uid, -amount, tx)) return res.status(400).json({ ok: false, error: 'insufficient' });
+      const st = pdwLoad();
+      st.positions.push({ id: ref, userId: uid, matchId: matchId, pick: pick, pickLabel: info.label, side: side, price: price, shares: shares, amount: amount, soldShares: 0, soldProceeds: 0, status: 'open', openedAt: at, kickoff: Number(m.kickoff) || 0, title: title, league: m.league || '' });
+      st.trades.push({ id: ref, userId: uid, kind: 'buy', positionId: ref, matchId: matchId, title: title, pickLabel: info.label, side: side, price: price, shares: shares, amount: amount, at: at });
+      pdwSave();
+      res.json({ ok: true, id: ref, shares: shares, price: price, amount: amount, balance: Math.round(pdwBal(uid) * 100) / 100 });
+    } catch (e) { console.error('[predict-wallet] order:', e && e.message); res.status(500).json({ ok: false, error: 'server_error' }); }
+  });
+
+  app.post('/api/predict/sell', requireUser, async function (req, res) {
+    try {
+      const uid = String(req.user.id);
+      const b = req.body || {};
+      const st = pdwLoad();
+      const pos = st.positions.filter(function (p) { return String(p.id) === String(b.positionId) && String(p.userId) === uid && p.status === 'open'; })[0];
+      if (!pos) return res.status(404).json({ ok: false, error: 'no_position' });
+      let want = Math.max(0, Number(b.shares) || Number(pos.shares) || 0);
+      want = Math.min(Number(pos.shares) || 0, want);
+      if (!(want > 0)) return res.status(400).json({ ok: false, error: 'bad_request' });
+      const m = await pdwMatch(pos.matchId, true);
+      if (!m) return res.status(400).json({ ok: false, error: 'market_unavailable' });
+      if (m.status === 'ft') { pdwSettleAt = 0; await pdwSettle(uid); return res.status(400).json({ ok: false, error: 'closed' }); }
+      const info = pdwPickInfo(m, pos.pick);
+      if (!info) return res.status(400).json({ ok: false, error: 'bad_pick' });
+      const bid = pos.side === 'yes' ? pdwBid(info.p) : pdwBid(1 - info.p);
+      const proceeds = Math.round(want * bid * 100) / 100;
+      const at = Date.now();
+      const ref = pdwId('pdw');
+      if (proceeds > 0 && !pdwApply(uid, proceeds, { id: ref, type: 'predict_sell', amount: proceeds, currency: 'USDT', at: at, status: 'completed', note: 'بيع توقّع: ' + pos.pickLabel + ' — ' + pos.title })) return res.status(500).json({ ok: false, error: 'credit_failed' });
+      pos.shares = Math.round(((Number(pos.shares) || 0) - want) * 100) / 100;
+      pos.soldShares = (Number(pos.soldShares) || 0) + want;
+      pos.soldProceeds = Math.round(((Number(pos.soldProceeds) || 0) + proceeds) * 100) / 100;
+      if (pos.shares <= 0.005) { pos.shares = 0; pos.status = 'sold'; pos.closedAt = at; }
+      st.trades.push({ id: ref, userId: uid, kind: 'sell', positionId: pos.id, matchId: pos.matchId, title: pos.title, pickLabel: pos.pickLabel, side: pos.side, price: bid, shares: want, amount: proceeds, at: at });
+      pdwSave();
+      res.json({ ok: true, amount: proceeds, shares: want, price: bid, balance: Math.round(pdwBal(uid) * 100) / 100 });
+    } catch (e) { console.error('[predict-wallet] sell:', e && e.message); res.status(500).json({ ok: false, error: 'server_error' }); }
+  });
+
+  app.get('/api/predict/report', requireUser, async function (req, res) {
+    try {
+      const uid = String(req.user.id);
+      try { await Promise.race([pdwSettleThrottled(uid), new Promise(function (r) { const t = setTimeout(r, 2500); if (t && t.unref) t.unref(); })]); } catch (e) {}
+      const st = pdwLoad();
+      const mine = st.positions.filter(function (p) { return String(p.userId) === uid; });
+      let buys = 0, settlements = 0, sells = 0, won = 0, lost = 0, openN = 0, openCost = 0, settledN = 0;
+      const rows = mine.slice().sort(function (a, b) { return b.openedAt - a.openedAt; }).slice(0, 120).map(function (p) {
+        const cost = Number(p.amount) || 0;
+        buys += cost;
+        const soldP = Number(p.soldProceeds) || 0;
+        sells += soldP;
+        const settled = p.status !== 'open';
+        let payout = 0;
+        if (p.status === 'won') { payout = Number(p.payout) || 0; won++; settlements += payout; settledN++; }
+        else if (p.status === 'lost') { payout = 0; lost++; settledN++; }
+        else if (p.status === 'sold') { payout = soldP; settledN++; }
+        else { openN++; openCost += Math.max(0, cost - soldP); }
+        const sharesShown = (Number(p.shares) || 0) + (Number(p.soldShares) || 0) || (Number(p.shares) || 0);
+        return { title: p.title || '', pickLabel: p.pickLabel || '', side: p.side || 'yes', shares: sharesShown, cost: cost, settled: settled, payout: payout, pnl: Math.round((payout - cost) * 100) / 100 };
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, totals: { buys: Math.round(buys * 100) / 100, settlements: Math.round(settlements * 100) / 100, sells: Math.round(sells * 100) / 100, net: Math.round((settlements + sells - buys) * 100) / 100, won: won, lost: lost, open: openN, openCost: Math.round(openCost * 100) / 100, settled: settledN, positions: mine.length }, rows: rows });
+    } catch (e) { res.status(500).json({ ok: false, error: 'server_error' }); }
+  });
+
+  /* تسوية دورية خفيفة لكل المستخدمين (كل دقيقتين) — لا طلبات إذا ما في مراكز مفتوحة */
+  try {
+    const t = setInterval(function () {
+      try {
+        const st = pdwLoad();
+        if (st.positions.some(function (p) { return p.status === 'open'; })) pdwSettle(null).catch(function () {});
+      } catch (e) {}
+    }, 120000);
+    if (t && typeof t.unref === 'function') t.unref();
+  } catch (e) {}
+}
+/* ===== PREDICT_WALLET_BRIDGE_END ===== */
+
 installPredict({
   app, requireUser, store, db: pool,
   dataDir: process.env.PREDICT_DATA_DIR || join(DATA_DIR, 'predict'),
@@ -4881,6 +5151,8 @@ function walletUnits(value){
 function walletDecimal(n){return `${n/WALLET_SCALE}.${(n%WALLET_SCALE).toString().padStart(8,'0')}`;}
 const walletNumber=n=>Number(walletDecimal(n));
 const walletFee=n=>(n+199n)/200n;
+/* كود حساب Apex: نقارنه دائماً بصيغة موحّدة (بلا مسافات، بأحرف كبيرة، ومع بادئة APX إن كانت ناقصة) — العميل يرسل الكود بأحرف كبيرة دائماً بينما قد يكون محفوظاً بأحرف صغيرة */
+function normApexCode(v){let s=String(v==null?'':v).replace(/[\s\u200b-\u200f\u202a-\u202e-]/g,'').toUpperCase();if(/^[0-9A-F]{32}$/.test(s))s='APX'+s;return s;}
 const walletNetworks={BTC:['bitcoin'],ETH:['ethereum'],USDT:['ethereum','tron'],USDC:['ethereum','solana'],PEPE:['ethereum'],SHIB:['ethereum'],BNB:['bsc'],SOL:['solana'],TRX:['tron'],DOT:['polkadot'],ADA:['cardano'],DOGE:['dogecoin'],LTC:['litecoin']};
 // ---- تأكيد السحب/التحويل الداخلي ببصمة الإصبع (مفتاح دخول) أو كلمة سر المنصة بدل رمز البريد ----
 const WITHDRAW_PROOF_WINDOW_MS=180000;
@@ -4908,7 +5180,7 @@ class WalletFinancialService{
   const gross=walletUnits(b.amount);if(gross<=0n||gross>1000000000000n*WALLET_SCALE)throw Error('invalid_amount');const fee=walletFee(gross);if(fee>=gross)throw Error('amount_too_small');
   const out={kind,currency:coin,amount:walletDecimal(gross),requestKey:b.requestKey};
   if(kind==='convert'){const to=String(b.to||'');if(!/^[A-Z0-9]{2,12}$/.test(to)||to===coin||to==='APX')throw Error('bad_pair');out.to=to;}
-  else{out.address=String(b.address||'').trim();out.network=String(b.network||'');out.memo=String(b.memo||'').trim();if(out.address.length<6||out.address.length>120||out.memo.length>80||/[\x00-\x1f]/.test(out.address+out.memo))throw Error('bad_address');if(out.network!=='internal'&&!(walletNetworks[coin]||[]).includes(out.network))throw Error('unsupported_network');this.validateAddress(out);}
+  else{out.address=String(b.address||'').trim();out.network=String(b.network||'');out.memo=String(b.memo||'').trim();if(out.network==='internal')out.address=normApexCode(out.address);if(out.address.length<6||out.address.length>120||out.memo.length>80||/[\x00-\x1f]/.test(out.address+out.memo))throw Error('bad_address');if(out.network!=='internal'&&!(walletNetworks[coin]||[]).includes(out.network))throw Error('unsupported_network');this.validateAddress(out);}
   return out;
  }
  validateAddress(b){const a=b.address,n=b.network;let valid=false;
@@ -4965,7 +5237,7 @@ class WalletFinancialService{
    const data=JSON.parse(String(snap[0].v));const financial=x=>JSON.stringify((x.users||[]).map(u=>[String(u.id),u.balances||{},u.transactions||[]]));if(financial(data)!==financial(this.store.db))throw Error('wallet_reconciliation_required');const u=data.users.find(x=>String(x.id)===id);if(!u)throw Error('account_not_found');const sourceBalance=walletUnits(Number(u.balances?.[body.currency]||0));const gross=walletUnits(body.amount),fee=walletFee(gross),net=gross-fee;const locked=walletUnits(Number(lockedFor(id,body.currency)||0));if(sourceBalance<gross+locked)throw Error('insufficient_balance');
    let receive=net,recipient=null,quote=null;
    if(kind==='convert'){quote=await this.preview(body.currency,body.to,body.amount);receive=walletUnits(quote.receiveDecimal);}
-   else if(body.network==='internal'){recipient=data.users.find(x=>x.depositAddress===body.address);if(!recipient||String(recipient.id)===id)throw Error('invalid_recipient');const [ri]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[String(recipient.id)]);if(!ri.length||ri[0].status==='banned'||Number(ri[0].frozen))throw Error('recipient_restricted');}
+   else if(body.network==='internal'){recipient=data.users.find(x=>normApexCode(x.depositAddress)===normApexCode(body.address));if(!recipient||String(recipient.id)===id)throw Error('invalid_recipient');const [ri]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[String(recipient.id)]);if(!ri.length||ri[0].status==='banned'||Number(ri[0].frozen))throw Error('recipient_restricted');}
    const changes=new Map();const remember=(account,currency,before,after)=>changes.set(String(account.id)+'|'+currency,{account,currency,before,after});
    u.balances={...(u.balances||{}),[body.currency]:walletNumber(sourceBalance-gross)};remember(u,body.currency,sourceBalance,sourceBalance-gross);
    if(kind==='convert'){const old=walletUnits(Number(u.balances[body.to]||0));u.balances[body.to]=walletNumber(old+receive);remember(u,body.to,old,old+receive);}
@@ -4977,11 +5249,11 @@ class WalletFinancialService{
     await conn.query('INSERT INTO wx_balances (user_id,currency,balance,updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE balance=VALUES(balance),updated_at=VALUES(updated_at)',[uid,cur,walletDecimal(change.after),at]);
     await conn.query('INSERT INTO wallets (user_id,currency,balance,locked_balance,updated_at) VALUES (?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE balance=VALUES(balance),locked_balance=VALUES(locked_balance),updated_at=NOW()',[change.account.uid||uid,cur,walletDecimal(change.after),String(lockedFor(uid,cur)||0)]);
    }
-   await this.writeLedger(conn,id,body.currency,-net,kind==='convert'?'conv':'wd',ref,kind==='convert'?'تحويل عملات':'طلب سحب',at);await this.writeLedger(conn,id,body.currency,-fee,'wallet_fee',ref,'رسوم '+(kind==='convert'?'التحويل':'السحب')+' 0.5%',at);
+   if(kind==='convert'){await this.writeLedger(conn,id,body.currency,-net,'conv',ref,'تحويل عملات',at);await this.writeLedger(conn,id,body.currency,-fee,'wallet_fee',ref,'رسوم التحويل 0.5%',at);}else{await this.writeLedger(conn,id,body.currency,-gross,'wd',ref,`سحب ${walletDecimal(gross)} ${body.currency} — وصل ${walletDecimal(net)} ${body.currency} بعد عمولة 0.5%`,at);}
    if(kind==='convert')await this.writeLedger(conn,id,body.to,receive,'conv',ref,'استلام التحويل',at);else if(recipient)await this.writeLedger(conn,String(recipient.id),body.currency,net,'dep',ref,'تحويل وارد',at);
    await conn.query('INSERT INTO apex_wallet_fee_totals (currency,amount,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE amount=amount+VALUES(amount),updated_at=VALUES(updated_at)',[body.currency,walletDecimal(fee),at]);
-   const tx={id:ref,type:kind,amount:walletNumber(kind==='convert'?receive:net),currency:kind==='convert'?body.to:body.currency,at,status:result.status,requestKey:ref,fee:walletNumber(fee),feeCurrency:body.currency,grossAmount:walletNumber(gross),netAmount:walletNumber(net),note:kind==='convert'?`تحويل ${walletDecimal(gross)} ${body.currency} إلى ${walletDecimal(receive)} ${body.to}`:`سحب ${walletDecimal(net)} ${body.currency}`,address:body.address||'',network:body.network||''};
-   u.transactions=Array.isArray(u.transactions)?u.transactions:[];u.transactions.push(tx,{id:ref+'-fee',type:'wallet_fee',amount:-walletNumber(fee),currency:body.currency,at,status:'completed',requestKey:ref,note:'رسوم 0.5%'});
+   const tx={id:ref,type:kind,amount:walletNumber(kind==='convert'?receive:gross),currency:kind==='convert'?body.to:body.currency,at,status:result.status,requestKey:ref,fee:walletNumber(fee),feeCurrency:body.currency,grossAmount:walletNumber(gross),netAmount:walletNumber(net),note:kind==='convert'?`تحويل ${walletDecimal(gross)} ${body.currency} إلى ${walletDecimal(receive)} ${body.to}`:`سحب ${walletDecimal(gross)} ${body.currency} — وصل ${walletDecimal(net)} ${body.currency} بعد عمولة 0.5%`,address:body.address||'',network:body.network||''};
+   u.transactions=Array.isArray(u.transactions)?u.transactions:[];if(kind==='convert')u.transactions.push(tx,{id:ref+'-fee',type:'wallet_fee',amount:-walletNumber(fee),currency:body.currency,at,status:'completed',requestKey:ref,note:'رسوم 0.5%'});else u.transactions.push(tx);
    if(recipient){recipient.transactions=Array.isArray(recipient.transactions)?recipient.transactions:[];recipient.transactions.push({id:ref+'-in',type:'deposit',amount:walletNumber(net),currency:body.currency,at,status:'completed',requestKey:ref,note:'تحويل وارد'});}
    await conn.query('INSERT INTO apex_wallet_requests (user_id,request_key,request_hash,kind,status,payload,result,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),result=VALUES(result),updated_at=VALUES(updated_at)',[id,ref,hash,kind,'committed',JSON.stringify(body),JSON.stringify(result),at,at]);
    if(kind==='withdraw')await conn.query('DELETE FROM apex_wallet_otps WHERE user_id=? AND request_key=?',[id,ref]);

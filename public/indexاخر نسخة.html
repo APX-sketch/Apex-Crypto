@@ -485,7 +485,7 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
 <div class="acts">
 <a class="act dep" href="deposit.html"><span class="ci"><svg viewbox="0 0 24 24"><path d="M12 3v13M7 11l5 5 5-5M5 21h14"></path></svg></span><span data-i18n="deposit">إيداع</span></a>
 <a class="act" href="withdraw.html"><span class="ci"><svg viewbox="0 0 24 24"><path d="M12 21V8M7 13l5-5 5 5M5 3h14"></path></svg></span><span data-i18n="withdraw">سحب</span></a>
-<a class="act" href="wallet.html?acc=funding" data-home-transfer="1"><span class="ci"><svg viewbox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"></path></svg></span><span data-i18n="transfer">تحويل</span></a>
+<a class="act" href="wallet.html?w2w=send" data-home-transfer="1"><span class="ci"><svg viewbox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"></path></svg></span><span data-i18n="transfer">تحويل</span></a>
 <!-- «المزيد»: مكانه محفوظ ومجهّز — معطّل حالياً. للتفعيل: بدّل data-enabled إلى 1 وحدّد data-href -->
 <div aria-disabled="true" class="act off" data-enabled="0" data-href="more.html" data-pro-event-click="p3-8" id="moreTile" role="button" tabindex="-1">
 <span class="ci"><svg viewbox="0 0 24 24"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg></span>
@@ -1046,6 +1046,85 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
     });
     mo.observe(host,{childList:true,subtree:true});
   }
+})();
+</script>
+<script id="home-gainlose-all">
+/* ===== «الأعلى ربحاً» و«الأعلى خسارة»: الترتيب يُحسب من كل عملات المنصة (نفس قائمة صفحة الأسواق) وليس من عملات الرئيسية فقط ===== */
+(function(){
+  'use strict';
+  var CATALOG='/api/catalog/markets?compact=1';
+  var busy=false, doneAt=0, loads=0;
+  function mkt(){try{return (typeof mktMap!=='undefined')?mktMap:null;}catch(e){return null;}}
+  function allUsdt(){
+    var m=mkt(),out=[];if(!m)return out;
+    Object.keys(m).forEach(function(s){
+      if(s.length<6||s.slice(-4)!=='USDT')return;
+      var d=m[s];if(!d)return;
+      var p=Number(d.c),ch=Number(d.P);
+      if(!isFinite(p)||p<=0||!isFinite(ch))return;
+      out.push(s);
+    });
+    return out;
+  }
+  function topSyms(cat){
+    var m=mkt(),a=allUsdt();
+    a.sort(function(x,y){
+      var d=Number(m[y].P)-Number(m[x].P);
+      if(d===0)d=Number(m[y].v||0)-Number(m[x].v||0);
+      return cat==='gain'?d:-d;
+    });
+    return a.slice(0,15);
+  }
+  function loadAll(){
+    if(busy||(doneAt&&Date.now()-doneAt<8000))return;
+    busy=true;loads++;
+    fetch(CATALOG,{headers:{'Accept':'application/json'}}).then(function(r){
+      if(!r.ok)throw new Error('http_'+r.status);
+      return r.json();
+    }).then(function(raw){
+      var arr=Array.isArray(raw)?raw:(raw&&Array.isArray(raw.data)?raw.data:null);
+      if(!arr)throw new Error('bad_payload');
+      var n=0;
+      for(var i=0;i<arr.length;i++){
+        var d=arr[i];if(!d)continue;
+        var sym=String(d.symbol||d.s||'').toUpperCase();
+        if(sym.length<6||sym.slice(-4)!=='USDT')continue;
+        try{
+          var last=Number(d.lastPrice!=null?d.lastPrice:(d.c!=null?d.c:d.price));
+          if(!isFinite(last)||last<=0)continue;
+          if(typeof homeApplyData==='function'&&homeApplyData(d))n++;
+        }catch(e){}
+      }
+      doneAt=Date.now();busy=false;
+      if(n&&typeof renderMarkets==='function')renderMarkets();
+    }).catch(function(){doneAt=Date.now();busy=false;});
+  }
+  var origCat=(typeof window.catSyms==='function')?window.catSyms:null;
+  if(origCat){
+    window.catSyms=function(cat){
+      if(cat==='gain'||cat==='lose'){
+        loadAll();
+        var t=topSyms(cat);
+        if(t.length)return t;
+      }
+      return origCat.apply(this,arguments);
+    };
+  }
+  var origSet=(typeof window.setCat==='function')?window.setCat:null;
+  if(origSet){
+    window.setCat=function(cat){
+      if(cat==='gain'||cat==='lose')loadAll();
+      return origSet.apply(this,arguments);
+    };
+  }
+  /* تحديث القائمة كل 20 ثانية ما دام التبويب مفتوحاً وظاهراً */
+  setInterval(function(){
+    if(document.hidden)return;
+    try{
+      if(typeof activeCat!=='undefined'&&(activeCat==='gain'||activeCat==='lose'))loadAll();
+    }catch(e){}
+  },20000);
+  window.__homeAllGainLose={top:topSyms,load:loadAll,info:function(){return {loads:loads,doneAt:doneAt,usdt:allUsdt().length};}};
 })();
 </script>
 </body>

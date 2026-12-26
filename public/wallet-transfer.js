@@ -104,6 +104,12 @@
       localStorage.setItem('skygo_session', JSON.stringify(s)); localStorage.setItem('apex_token', t);
     } catch (_) {}
     S.tokenSwapped = true;
+    /* تثبيت كوكي الصفحات على التوكن الجديد: تأكيد البصمة يُصدر جلسة جديدة،
+       وبدون تحديث الكوكي تطلع الصفحة «تسجيل دخول» بعد التحويل. */
+    try {
+      fetch('/api/auth/session/cookie', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { Accept: 'application/json', Authorization: 'Bearer ' + t } }).catch(function () {});
+    } catch (_) {}
     return t;
   }
   // تحقق فعلي بمفتاح الدخول على الجهاز (بصمة/وجه/قفل) — يعطي جلسة جديدة موقّعة يتحقق منها السيرفر وقت التحويل
