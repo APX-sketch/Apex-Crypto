@@ -1117,6 +1117,10 @@ function b64url(buf) {
 // ============================================================
 const SESSIONS_FILE = join(__dirname, 'data', 'apex-sessions.json');
 let activeSessions = {}; // { [userId:string]: sid:string }
+// sid سابق مقبول لفترة سماح قصيرة بعد تدوير الجلسة (مثلاً تأكيد التحويل ببصمة الإصبع
+// يُصدر توكن جلسة جديد). يمنع قطع الطلبات الجارية في الصفحة المفتوحة.
+let prevSessions = {}; // { [userId:string]: { sid:string, until:number } }
+const SID_GRACE_MS = 90000;
 (function loadSessions() {
   try {
     if (existsSync(SESSIONS_FILE)) {
@@ -1133,8 +1137,29 @@ function saveSessions() {
   } catch (e) {}
 }
 function setActiveSid(userId, sid) {
-  activeSessions[String(userId)] = String(sid);
+  const k = String(userId), next = String(sid), prev = activeSessions[k];
+  if (prev && prev !== next && next.indexOf('banned-') !== 0 && next.indexOf('revoked-') !== 0) {
+    prevSessions[k] = { sid: String(prev), until: Date.now() + SID_GRACE_MS };
+  } else {
+    delete prevSessions[k];
+  }
+  activeSessions[k] = next;
   saveSessions();
+}
+function revokeActiveSid(userId) {
+  const k = String(userId);
+  activeSessions[k] = 'revoked-' + Date.now();
+  delete prevSessions[k];
+  saveSessions();
+}
+function sidAccepted(userId, sid) {
+  const k = String(userId), x = String(sid || '');
+  if (!x) return false;
+  const cur = activeSessions[k];
+  if (cur && String(cur) === x) return true;
+  const p = prevSessions[k];
+  if (p && p.sid === x && p.until > Date.now()) return true;
+  return false;
 }
 function getActiveSid(userId) {
   const v = activeSessions[String(userId)];
@@ -2924,6 +2949,20 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     return null;
   }
 
+  /* مصادقة مسارات التوقّعات: صفحة التوقّعات (predict.js) ترسل كوكي الجلسة فقط
+     (بلا هيدر Authorization) فنقبل التوكن من الهيدر أو من الكوكي. */
+  async function pdwAuth(req, res, next) {
+    try {
+      const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
+      if (!tok || !sidAccepted(tok.id, tok.sid)) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      const dbu = await dbGetUserById(tok.id);
+      if (!dbu) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      if (dbu.status === 'banned') return res.status(403).json({ ok: false, error: 'banned' });
+      req.user = { id: String(dbu.id), uid: dbu.id, email: dbu.email, name: dbu.name || dbu.username || dbu.email, status: dbu.status || 'pending' };
+      return next();
+    } catch (e) { return res.status(401).json({ ok: false, error: 'unauthorized' }); }
+  }
+
   async function pdwMatch(id, fresh) {
     const key = String(id || '');
     if (!/^[A-Za-z0-9:_-]{2,48}$/.test(key)) return null;
@@ -2987,7 +3026,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     await pdwSettle(uid);
   }
 
-  app.get('/api/predict/me', requireUser, async function (req, res) {
+  app.get('/api/predict/me', pdwAuth, async function (req, res) {
     try {
       const uid = String(req.user.id);
       try { await Promise.race([pdwSettleThrottled(uid), new Promise(function (r) { const t = setTimeout(r, 2500); if (t && t.unref) t.unref(); })]); } catch (e) {}
@@ -3005,7 +3044,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     } catch (e) { res.status(500).json({ ok: false, error: 'server_error' }); }
   });
 
-  app.post('/api/predict/order', requireUser, async function (req, res) {
+  app.post('/api/predict/order', pdwAuth, async function (req, res) {
     try {
       const uid = String(req.user.id);
       const b = req.body || {};
@@ -3037,7 +3076,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     } catch (e) { console.error('[predict-wallet] order:', e && e.message); res.status(500).json({ ok: false, error: 'server_error' }); }
   });
 
-  app.post('/api/predict/sell', requireUser, async function (req, res) {
+  app.post('/api/predict/sell', pdwAuth, async function (req, res) {
     try {
       const uid = String(req.user.id);
       const b = req.body || {};
@@ -3067,7 +3106,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     } catch (e) { console.error('[predict-wallet] sell:', e && e.message); res.status(500).json({ ok: false, error: 'server_error' }); }
   });
 
-  app.get('/api/predict/report', requireUser, async function (req, res) {
+  app.get('/api/predict/report', pdwAuth, async function (req, res) {
     try {
       const uid = String(req.user.id);
       try { await Promise.race([pdwSettleThrottled(uid), new Promise(function (r) { const t = setTimeout(r, 2500); if (t && t.unref) t.unref(); })]); } catch (e) {}
@@ -3522,8 +3561,7 @@ async function requireUser(req, res, next) {
     // Single-device login: reject if another device minted a newer sid.
     // Grandfather: if no sid is stored yet for this user (fresh deploy /
     // legacy token), allow — the next login will set the active sid.
-    const activeSid = getActiveSid(uid);
-    if (!activeSid || !tok.sid || tok.sid !== activeSid) {
+    if (!sidAccepted(uid, tok.sid)) {
       return res.status(401).json({ error: 'session_revoked' });
     }
     const dbu = await dbGetUserById(uid);
@@ -3607,7 +3645,7 @@ async function softUser(req, res, next) {
   try {
     const tok = verifyUserToken(bearer(req));
     if (!tok) return next();
-    if (!tok.sid || !getActiveSid(tok.id) || tok.sid !== getActiveSid(tok.id)) return next();
+    if (!sidAccepted(tok.id, tok.sid)) return next();
     const dbu = await dbGetUserById(tok.id);
     if (!dbu || dbu.status === 'banned') return next();
     req.user = {
@@ -3954,11 +3992,20 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {
   try {
     const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
-    if (tok && tok.id && tok.sid && tok.sid === getActiveSid(tok.id)) {
-      try { setActiveSid(tok.id, b64url(randomBytes(24))); } catch (e) {}
+    if (tok && tok.id && sidAccepted(tok.id, tok.sid)) {
+      try { revokeActiveSid(tok.id); } catch (e) {}
     }
   } catch (e) {}
   clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+// ---- تثبيت كوكي الجلسة على التوكن الحالي ----
+// تأكيد العمليات ببصمة الإصبع (طلب التحويل) يُصدر توكن جلسة جديد؛ هذا المسار
+// يحدّث كوكي الصفحات (httpOnly) على نفس التوكن حتى ما تنطرد لتسجيل الدخول بعد التحويل.
+app.post('/api/auth/session/cookie', requireUser, (req, res) => {
+  try { setSessionCookie(res, bearer(req)); } catch (e) {}
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
 
@@ -9419,8 +9466,7 @@ function tokenFromRequest(req) {
 async function pageIsAuthed(req) {
   const tok = verifyUserToken(tokenFromRequest(req));
   if (!tok) return false;
-  const activeSid = getActiveSid(tok.id);
-  if (!activeSid || !tok.sid || tok.sid !== activeSid) return false;   // جهاز آخر سجّل دخوله
+  if (!sidAccepted(tok.id, tok.sid)) return false;   // جهاز آخر سجّل دخوله
   try {
     const dbu = await dbGetUserById(tok.id);
     if (!dbu) return false;
@@ -9614,7 +9660,7 @@ app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
     try { logSecurity(req, { user: { id: String(user.id), uid: user.id, name: user.name || user.username || user.email, email: user.email }, kind: 'password_reset_done', severity: 'warning', detail: 'تمّت إعادة تعيين كلمة المرور بنجاح' }); } catch (e) {}
     try { await sendMail({ to: user.email, subject: 'تم تغيير كلمة المرور - Apex', text: 'تمّ تغيير كلمة مرور حسابك بنجاح. إن لم تكن أنت من قام بذلك، تواصل مع الدعم فوراً.' }); } catch (e) {}
     try { _resetOtpChannel.delete(email); } catch (e) {}
-    try { setActiveSid(user.id, b64url(randomBytes(24))); } catch (e) {}
+    try { revokeActiveSid(user.id); } catch (e) {}
     res.json({ ok: true });
   } catch (err) {
     console.error('reset-password error:', err.message);
