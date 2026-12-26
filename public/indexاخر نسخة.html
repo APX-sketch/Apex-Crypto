@@ -485,7 +485,7 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
 <div class="acts">
 <a class="act dep" href="deposit.html"><span class="ci"><svg viewbox="0 0 24 24"><path d="M12 3v13M7 11l5 5 5-5M5 21h14"></path></svg></span><span data-i18n="deposit">إيداع</span></a>
 <a class="act" href="withdraw.html"><span class="ci"><svg viewbox="0 0 24 24"><path d="M12 21V8M7 13l5-5 5 5M5 3h14"></path></svg></span><span data-i18n="withdraw">سحب</span></a>
-<a class="act" href="transfer.html"><span class="ci"><svg viewbox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"></path></svg></span><span data-i18n="transfer">تحويل</span></a>
+<a class="act" href="wallet.html?acc=funding" data-home-transfer="1"><span class="ci"><svg viewbox="0 0 24 24"><path d="M7 8h13l-3-3M17 16H4l3 3"></path></svg></span><span data-i18n="transfer">تحويل</span></a>
 <!-- «المزيد»: مكانه محفوظ ومجهّز — معطّل حالياً. للتفعيل: بدّل data-enabled إلى 1 وحدّد data-href -->
 <div aria-disabled="true" class="act off" data-enabled="0" data-href="more.html" data-pro-event-click="p3-8" id="moreTile" role="button" tabindex="-1">
 <span class="ci"><svg viewbox="0 0 24 24"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg></span>
@@ -506,6 +506,7 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
 <div class="mcat" data-cat="fav" data-pro-event-click="p3-13" data-i18n="catFav">المفضلة</div>
 <div class="mcat on" data-cat="trending" data-pro-event-click="p3-14" data-i18n="catTrending">رائج</div>
 <div class="mcat" data-cat="new" data-pro-event-click="p3-15" data-i18n="catNew">جديدة</div>
+<div aria-label="أسهم الشركات" class="mcat" data-cat="tradfi" data-pro-event-click="p3-18" id="mcatTradfi">التمويل التقليدي</div>
 <div class="mcat" data-cat="gain" data-pro-event-click="p3-16" data-i18n="catGain">الأعلى ربحاً</div>
 <div class="mcat" data-cat="lose" data-pro-event-click="p3-17" data-i18n="catLoser">الأعلى خسارة</div>
 </div>
@@ -840,6 +841,211 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fix);
   fix();setTimeout(fix,600);setTimeout(fix,2000);
+})();
+</script>
+<script id="home-tradfi-tab">
+/* ===== تبويب «التمويل التقليدي» في شريط أسواق الرئيسية: يعرض أسهم الشركات بنفس جدول الرئيسية ===== */
+(function(){
+  'use strict';
+  var tabEl=document.getElementById('mcatTradfi');
+  if(!tabEl)return;
+  var MAX=8;
+  var NAMES={AAPL:'Apple Inc.',MSFT:'Microsoft Corp.',NVDA:'NVIDIA Corp.',TSLA:'Tesla Inc.',AMZN:'Amazon.com',GOOGL:'Alphabet Inc.',META:'Meta Platforms',NFLX:'Netflix',AMD:'Advanced Micro Devices',INTC:'Intel Corp.',JPM:'JPMorgan Chase',V:'Visa Inc.',MA:'Mastercard',WMT:'Walmart',DIS:'Walt Disney',BA:'Boeing Co.',KO:'Coca-Cola',PEP:'PepsiCo',XOM:'Exxon Mobil',CVX:'Chevron',COIN:'Coinbase Global',PLTR:'Palantir',UBER:'Uber Technologies',SHOP:'Shopify',ARM:'Arm Holdings',AVGO:'Broadcom',ORCL:'Oracle Corp.',CRM:'Salesforce',MSTR:'Strategy (MicroStrategy)',HOOD:'Robinhood',COST:'Costco',NKE:'Nike',PYPL:'PayPal',T:'AT&T',F:'Ford Motor',GM:'General Motors',BAC:'Bank of America',PFE:'Pfizer',MRK:'Merck & Co.',LLY:'Eli Lilly',UNH:'UnitedHealth',TSM:'TSMC',BABA:'Alibaba',NIO:'NIO Inc.',RIVN:'Rivian',LCID:'Lucid Group',SOFI:'SoFi Technologies',MARA:'MARA Holdings',RIOT:'Riot Platforms',SPY:'SPDR S&P 500 ETF',QQQ:'Invesco QQQ Trust',IWM:'iShares Russell 2000',DIA:'SPDR Dow Jones ETF'};
+  var STK={on:false,items:[],quotes:{},loaded:false,loading:false,fail:false,sort:'volume',dir:-1,lastPaint:0,pTimer:0};
+
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+  function px(v){var n=Number(v);if(!isFinite(n)||n<=0)return '\u2014';var d=n>=1?2:4;return n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});}
+  function pct(v){var n=Number(v);if(!isFinite(n))return '\u2014';return (n>0?'+':'')+n.toFixed(2)+'%';}
+  function compact(v){var n=Number(v)||0;if(n>=1e9)return (n/1e9).toFixed(2)+'B';if(n>=1e6)return (n/1e6).toFixed(2)+'M';if(n>=1e3)return (n/1e3).toFixed(1)+'K';return n.toFixed(0);}
+  function codeOf(it){var c=String(it&&it.code||'').toUpperCase();if(c)return c;return String(it&&it.symbol||'').toUpperCase().replace(/(B)?USDT$/,'');}
+  function mktOf(it){return it&&it.market==='hk'?'hk':'us';}
+  function api(url){return fetch(url,{credentials:'same-origin',headers:{'Accept':'application/json'}}).then(function(r){if(!r.ok){var e=new Error('http '+r.status);e.status=r.status;throw e;}return r.json();});}
+  function bodyEl(){return document.getElementById('cmpBody');}
+
+  /* ---------- تحميل قائمة الأسهم: الكتالوج ثم الأسعار، وإن رفض الخادم الزائر نعرض قائمة الأسواق العامة ---------- */
+  function load(){
+    if(STK.loading)return;
+    STK.loading=true;STK.fail=false;
+    api('/api/stocks/catalog?market=all&offset=0&limit='+MAX)
+      .then(function(b){
+        var items=(b&&b.items)||[];
+        if(!items.length)throw new Error('empty');
+        STK.items=items.map(function(it){var c=codeOf(it);return {symbol:it.symbol||c+'USDT',code:c,name:it.name||NAMES[c]||c,market:mktOf(it)};});
+        STK.quotes={};
+        var syms=STK.items.map(function(x){return x.symbol;}).join(',');
+        return api('/api/stocks/quotes?symbols='+encodeURIComponent(syms)).then(function(qb){
+          STK.quotes=(qb&&qb.quotes)||{};
+        }).catch(function(){});
+      })
+      .catch(function(){return loadFallback();})
+      .then(function(){
+        STK.loading=false;STK.loaded=true;STK.fail=!STK.items.length;
+        paint();
+      },function(){
+        STK.loading=false;STK.loaded=true;STK.fail=true;
+        paint();
+      });
+  }
+  function loadFallback(){
+    return api('/api/markets').then(function(rows){
+      if(!Array.isArray(rows))throw new Error('bad');
+      var seen={},items=[],quotes={};
+      rows.forEach(function(r){
+        var s=String(r&&r.s||'');
+        if(!/^[A-Z0-9.]{2,10}BUSDT$/.test(s))return;
+        var code=s.slice(0,-4).replace(/B$/,'');
+        if(!/^[A-Z.]{1,8}$/.test(code)||seen[code])return;
+        seen[code]=1;
+        var price=Number(r.c),chg=Number(r.P);
+        if(!isFinite(price)||price<=0)return;
+        items.push({symbol:s,code:code,name:NAMES[code]||code,market:'us'});
+        quotes[s]={price:price,changePct:isFinite(chg)?chg:0,quoteVolume:Number(r.q)||0};
+      });
+      STK.items=items;STK.quotes=quotes;
+    });
+  }
+
+  /* ---------- الترتيب ---------- */
+  function visible(){
+    var arr=STK.items.filter(function(it){var q=STK.quotes[it.symbol];return q&&isFinite(Number(q.price))&&Number(q.price)>0;});
+    if(!arr.length)arr=STK.items.slice();
+    var sk=STK.sort,d=STK.dir;
+    arr.sort(function(a,b){
+      var qa=STK.quotes[a.symbol]||{},qb=STK.quotes[b.symbol]||{},va=0,vb=0;
+      if(sk==='name'){va=codeOf(a);vb=codeOf(b);return (va<vb?-1:va>vb?1:0)*d;}
+      if(sk==='price'){va=Number(qa.price)||0;vb=Number(qb.price)||0;}
+      else if(sk==='change'){va=Number(qa.changePct)||0;vb=Number(qb.changePct)||0;}
+      else {va=Number(qa.quoteVolume)||0;vb=Number(qb.quoteVolume)||0;}
+      return (va-vb)*d;
+    });
+    return arr.slice(0,MAX);
+  }
+
+  /* ---------- بناء الصف ---------- */
+  function rowHtml(it){
+    var c=codeOf(it),mk=mktOf(it),q=STK.quotes[it.symbol]||{};
+    var unit=mk==='hk'?'HKD':'USD';
+    var m=String(c).replace(/[^A-Z0-9]/g,'').slice(0,2)||'?',chg=Number(q.changePct);
+    var badge='pc'+(chg>0?' up':chg<0?' dn':'');
+    var logo='/api/stocks/logo?code='+encodeURIComponent(c)+(mk==='hk'?'&market=hk':'');
+    var vol=isFinite(Number(q.quoteVolume))&&Number(q.quoteVolume)>0?(' \u062D\u062C\u0645 '+compact(q.quoteVolume)+' '+unit):'';
+    return '<tr data-stk="1" tabindex="0" role="link" aria-label="'+esc(c)+'" data-stk-code="'+esc(c)+'" data-stk-mkt="'+mk+'">'+
+      '<td><div class="coin">'+
+        '<span class="axic"><span class="apxlogo" style="display:none">'+esc(m)+'</span><img class="coin-real-image" alt="" decoding="async" loading="lazy" src="'+logo+'"></span>'+
+        '<div class="home-name">'+
+          '<span class="pair-title"><b>'+esc(c)+'</b><span>/'+unit+'</span></span>'+
+          '<div class="home-coin-meta">'+
+            '<span class="coin-name">'+esc(it.name||c)+'</span>'+
+            (vol?'<span class="home-volume">'+vol+'</span>':'')+
+          '</div>'+
+        '</div>'+
+      '</div></td>'+
+      '<td><span class="px">'+px(q.price)+'</span><span class="price-unit">\u2248 '+px(q.price)+' '+unit+'</span></td>'+
+      '<td><span class="'+badge+'">'+pct(chg)+'</span></td>'+
+    '</tr>';
+  }
+  function skRow(){return '<tr class="apex-skeleton" aria-hidden="true"><td><div class="sk-coin"><i class="sk sk-icon"></i><div><i class="sk sk-name"></i><i class="sk sk-meta"></i></div></div></td><td><i class="sk sk-price"></i><i class="sk sk-sub"></i></td><td><i class="sk sk-badge"></i></td></tr>';}
+  function msgRow(txt,retry){return '<tr data-stk="1" data-stk-msg="1"'+(retry?' data-stk-retry="1"':'')+'><td colspan="3" style="text-align:center;font-size:12.5px;color:var(--muted);padding:22px 12px;white-space:normal;font-weight:700">'+esc(txt)+'</td></tr>';}
+
+  function onLogoErr(){var img=this;if(!img||!img.parentNode)return;img.style.display='none';var m=img.parentNode.querySelector?img.parentNode.querySelector('.apxlogo'):null;if(m)m.style.display='';}
+
+  function paint(){
+    if(!STK.on)return;
+    var tb=bodyEl();if(!tb)return;
+    var html='';
+    if(!STK.loaded&&!STK.fail)html=skRow()+skRow()+skRow()+skRow();
+    else if(!STK.items.length)html=msgRow(STK.fail?'\u062A\u0639\u0630\u0651\u0631 \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0623\u0633\u0647\u0645 \u0627\u0644\u0622\u0646 \u2014 \u0627\u0636\u063A\u0637 \u0644\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0645\u062C\u062F\u062F\u0627\u064B':'\u0644\u0627 \u062A\u0648\u062C\u062F \u0623\u0633\u0647\u0645 \u0645\u062A\u0627\u062D\u0629 \u062D\u0627\u0644\u064A\u0627\u064B',!!STK.fail);
+    else {
+      var rows=visible();
+      html=rows.length?rows.map(rowHtml).join(''):msgRow('\u0644\u0627 \u062A\u0648\u062C\u062F \u0623\u0633\u0647\u0645 \u0645\u062A\u0627\u062D\u0629 \u062D\u0627\u0644\u064A\u0627\u064B');
+    }
+    STK.lastPaint=Date.now();
+    tb.innerHTML=html;
+    tb.setAttribute('aria-busy','false');
+    var imgs=tb.querySelectorAll('img.coin-real-image');
+    for(var i=0;i<imgs.length;i++)imgs[i].addEventListener('error',onLogoErr);
+  }
+
+  function schedulePaint(){
+    if(STK.pTimer)return;
+    STK.pTimer=setTimeout(function(){
+      STK.pTimer=0;
+      if(!STK.on)return;
+      var tb=bodyEl();if(!tb)return;
+      if(tb.querySelector('tr[data-stk]'))return;
+      paint();
+    },30);
+  }
+
+  function activate(){
+    STK.on=true;
+    var tabs=document.querySelectorAll('.mcats .mcat');
+    for(var i=0;i<tabs.length;i++)tabs[i].classList.toggle('on',tabs[i]===tabEl);
+    if(!STK.loaded&&!STK.loading)load();
+    paint();
+  }
+
+  function openStock(code){
+    try{sessionStorage.setItem('tfx.open','1');}catch(e){}
+    location.href='markets.html?tab=tradfi'+(code?'&symbol='+encodeURIComponent(code):'');
+  }
+
+  /* ---------- النقر: التبويب + صفوف الأسهم + أزرار الترتيب ---------- */
+  document.addEventListener('click',function(e){
+    var t=e.target;
+    if(!t||!t.closest)return;
+    var tab=t.closest('.mcat');
+    if(tab){
+      if(tab===tabEl){
+        e.preventDefault();
+        if(e.stopImmediatePropagation)e.stopImmediatePropagation();
+        activate();
+      }else{
+        STK.on=false;
+      }
+      return;
+    }
+    if(!STK.on)return;
+    var tr=t.closest('#cmpBody tr[data-stk]');
+    if(tr){
+      e.preventDefault();
+      if(e.stopImmediatePropagation)e.stopImmediatePropagation();
+      if(tr.getAttribute('data-stk-retry')){STK.loaded=false;STK.loading=false;load();paint();return;}
+      var code=tr.getAttribute('data-stk-code');
+      if(code)openStock(code);
+      return;
+    }
+    var sbtn=t.closest('.market-sort');
+    if(sbtn&&t.closest('.mcats, .cmp')){
+      e.preventDefault();
+      if(e.stopImmediatePropagation)e.stopImmediatePropagation();
+      var key=sbtn.getAttribute('data-market-sort')||'name';
+      if(STK.sort===key)STK.dir=-STK.dir;else{STK.sort=key;STK.dir=key==='name'?1:-1;}
+      paint();
+    }
+  },true);
+  document.addEventListener('keydown',function(e){
+    if(!STK.on)return;
+    if(e.key!=='Enter'&&e.key!==' ')return;
+    var t=e.target;
+    if(!t||!t.closest)return;
+    var tr=t.closest('#cmpBody tr[data-stk]');
+    if(!tr)return;
+    e.preventDefault();
+    var code=tr.getAttribute('data-stk-code');
+    if(code)openStock(code);
+  },true);
+
+  /* إذا أعاد سكربت الرئيسية رسم الجدول بينما تبويب الأسهم مفتوح، نعيد رسم صفوف الأسهم */
+  if(window.MutationObserver){
+    var host=document.querySelector('.cmp')||document.body;
+    var mo=new MutationObserver(function(){
+      if(!STK.on)return;
+      if(Date.now()-STK.lastPaint<30)return;
+      schedulePaint();
+    });
+    mo.observe(host,{childList:true,subtree:true});
+  }
 })();
 </script>
 </body>
