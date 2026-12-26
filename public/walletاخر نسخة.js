@@ -471,7 +471,7 @@ function usdValue(cur,amt){return walletValue(cur,+amt||0);}
 function switchAccView(v){
   document.querySelectorAll('.accnav button').forEach(function(b){b.classList.toggle('on',b.dataset.v===v);});
   document.querySelectorAll('.accview').forEach(function(el){el.classList.toggle('on',el.id==='view-'+v);});
-  if(v==='overview')renderOverview();
+  if(v==='overview'){renderOverview();try{loadStocksUsd();}catch(e){}}
   if(v==='futures')renderFutures();
   if(v==='funding')openXfer();
 }
@@ -479,7 +479,7 @@ window.switchAccView=switchAccView;
 /* ===== السحب بالإصبع بين تبويبات الحساب =====
    سحب لليمين ينتقل للتبويب التالي (نظرة عامة ← فورية ← العقود الآجلة ← التمويل)
    وسحب لليسار يرجع للتبويب السابق. الضغط على التابات يبقى شغّالاً كما هو. */
-var ACC_ORDER=['overview','spot','futures','funding'];
+var ACC_ORDER=['overview','spot','futures','stocks','funding'];
 function curAccView(){
   var b=document.querySelector('.accnav button.on');
   return (b&&b.dataset.v)||'overview';
@@ -586,17 +586,65 @@ function initDisplayCur(){
   document.addEventListener('keydown',function(e){if(e.key==='Escape')closeDisplayCurMenu();});
   paintDisplayCur();
 }
+/* ===== قيمة الأسهم (محفظة التمويل التقليدي) — تُضاف إلى «إجمالي الأصول» بالنظرة العامة فقط =====
+   تُقرأ من نفس مسار تبويب «الأسهم» /api/stocks/trade/portfolio (قراءة فقط).
+   نقد الأسهم هو نفسه USDT الفوري فلا نضيفه مرتين — نضيف قيمة الحيازات فقط. */
+var STK_USD=null,STK_ERR=false,STK_AT=0,_stkFlight=null;
+function loadStocksUsd(){
+  if(!TOK||_stkFlight)return _stkFlight||Promise.resolve();
+  if(Date.now()-STK_AT<12000)return Promise.resolve();
+  _stkFlight=fetch('/api/stocks/trade/portfolio',{headers:{Authorization:'Bearer '+TOK},cache:'no-store'})
+    .then(function(r){if(!r.ok)throw Error('http_'+r.status);return r.json();})
+    .then(function(d){var v=d&&d.summary?Number(d.summary.holdingsValueUsd):NaN;if(!isFinite(v))throw Error('bad_summary');STK_USD=v;STK_ERR=false;})
+    .catch(function(){STK_ERR=true;})
+    .then(function(){STK_AT=Date.now();_stkFlight=null;try{renderOverview();}catch(e){}});
+  return _stkFlight;
+}
+window.loadStocksUsd=loadStocksUsd;
+/* بطاقة «الأسهم» في صف بطاقات النظرة العامة (بجانب الفوري والعقود) — تُحقن مرة واحدة */
+function ensureStocksChip(){
+  if(document.getElementById('ovStk'))return;
+  var fut=document.getElementById('ovFut');if(!fut)return;
+  var row=fut.closest?fut.closest('.ovchips'):null;if(!row)return;
+  var chip=document.createElement('div');
+  chip.className='chip';chip.id='ovStkChip';chip.setAttribute('role','button');chip.tabIndex=0;
+  chip.style.gridColumn='1/-1';
+  chip.innerHTML='<small>الأسهم</small><b id="ovStk" dir="ltr">—</b>';
+  function go(){try{switchAccView('stocks');}catch(e){}}
+  chip.addEventListener('click',go);
+  chip.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});
+  row.appendChild(chip);
+}
+if(TOK){
+  setTimeout(function(){loadStocksUsd();},0);
+  setInterval(function(){var v=document.getElementById('view-overview');if(!document.hidden&&v&&v.classList.contains('on'))loadStocksUsd();},20000);
+}
 function renderOverview(){
   if(!WALLET_READY){if(!WALLET_ERROR)walletSkeleton('ovList');return;}
   if(typeof renderFrozen==='function')renderFrozen();
   var s=spotTotal(),f=futTotal(),futOk=Number.isFinite(f);var total=s+(futOk?f:0);var _miss=MISSING_VALUATION.slice();if(!futOk)_miss.push('العقود');var _note=$('valNote');if(!_note){_note=document.createElement('p');_note.id='valNote';_note.setAttribute('role','status');$('ovBig').closest('.hero').after(_note);}
   if(WALLET_SUMMARY){s=WALLET_SUMMARY.spotUsd;f=WALLET_SUMMARY.futuresUsd;total=WALLET_SUMMARY.displayTotalUsd??WALLET_SUMMARY.totalUsd;_miss=WALLET_SUMMARY.missingPrices.slice();if(f===null)_miss.push('العقود');var ref=Object.keys(WALLET_SUMMARY.prices).filter(c=>WALLET_SUMMARY.prices[c].status==='reference');_note.textContent=(WALLET_SUMMARY.displayBasis==='priced_assets_only'?'تقييم جزئي للأصول المسعّرة فقط. ':'')+(_miss.length?'لم يكتمل تقييم: '+_miss.join('، ')+'. ':'')+(ref.length?'تقييم مرجعي بالدولار: '+ref.join('، ')+'؛ ليس سعراً لتنفيذ التداول. ':'')+(WALLET_SUMMARY.status==='stale'?'بعض الأسعار من آخر تحديث متاح.':'');_note.hidden=!_note.textContent;}else total=null;
+  /* إجمالي الأصول = الفوري + العقود + الأسهم (الأسهم تُضاف هنا فقط — تبويب الفوري والعقود كل واحد برصيده) */
+  var stkUsd=(STK_USD!==null&&Number.isFinite(STK_USD))?STK_USD:0;
+  if(total!==null&&Number.isFinite(total)&&stkUsd>0)total+=stkUsd;
+  if(STK_ERR&&total!==null&&Number.isFinite(total)){_note.textContent=(_note.textContent?_note.textContent+' ':'')+'تعذّر تقييم الأسهم.';_note.hidden=false;}
   paintDisplayCur();
   var _cur=DISPLAY_CUR,_rate=displayRate(_cur),_amt=(total!==null&&Number.isFinite(total)&&_rate)?total/_rate:null;
   if($('ovBig'))$('ovBig').innerHTML=mask(_amt===null?'—':fmtDisplayAmt(_amt,_cur))+' <small>'+esc(_cur)+'</small>';
-  if($('ovLoc'))$('ovLoc').textContent=mask(total!==null&&Number.isFinite(total)?'≈ $'+fmt(total,2):'—');
+  if($('ovLoc')){
+    if(total!==null&&Number.isFinite(total)){
+      var _ovp=[];
+      if(s!==null&&Number.isFinite(s))_ovp.push('فوري <span dir="ltr">'+mask('$'+fmt(s,2))+'</span>');
+      if(Number.isFinite(f))_ovp.push('عقود <span dir="ltr">'+mask('$'+fmt(f,2))+'</span>');
+      if(stkUsd>0)_ovp.push('أسهم <span dir="ltr">'+mask('$'+fmt(stkUsd,2))+'</span>');
+      $('ovLoc').style.direction='rtl';
+      $('ovLoc').innerHTML=mask('≈ $'+fmt(total,2))+(_ovp.length?' <span class="ovsep">·</span> '+_ovp.join(' <span class="ovsep">·</span> '):'');
+    } else { $('ovLoc').textContent='—'; }
+  }
   if($('ovSpot'))$('ovSpot').textContent=mask(s===null?'—':'$'+fmt(s,2));
   if($('ovFut'))$('ovFut').textContent=mask(Number.isFinite(f)?'$'+fmt(f,2):'--');
+  ensureStocksChip();
+  if($('ovStk'))$('ovStk').textContent=mask(STK_ERR?'—':'$'+fmt(stkUsd,2));
   // أرباح وخسائر اليوم: من تغيّر قيمة المحفظة فعلياً (سيرفر) مع استثناء
   // الإيداع/السحب. لو تعذّر الاتصال نرجع لحساب تغيّر 24 ساعة كتقدير مؤقت.
   var rows=combinedHoldings();
@@ -608,9 +656,11 @@ function renderOverview(){
   // distribution bar + legend (top assets by value)
   var bar=$('ovDist'),leg=$('ovLegend');
   if(bar&&leg){
-    if(!rows.length||!Number.isFinite(total)||total<=0){bar.innerHTML='<span style="width:100%;background:var(--panel2)"></span>';leg.innerHTML='';}
+    if((!rows.length&&!(stkUsd>0))||!Number.isFinite(total)||total<=0){bar.innerHTML='<span style="width:100%;background:var(--panel2)"></span>';leg.innerHTML='';}
     else{
-      var priced=rows.filter(r=>r.val!==null&&Number.isFinite(r.val)&&r.val>0),distTotal=priced.reduce((a,r)=>a+r.val,0);
+      var priced=rows.filter(r=>r.val!==null&&Number.isFinite(r.val)&&r.val>0);
+      if(stkUsd>0)priced=priced.concat([{c:'الأسهم',val:stkUsd}]).sort(function(a,b){return b.val-a.val;});
+      var distTotal=priced.reduce((a,r)=>a+r.val,0);
       var top=priced.slice(0,7),others=priced.slice(7).reduce(function(a,r){return a+r.val;},0);
       var segs=top.map(function(r,i){return{c:r.c,val:r.val,col:DIST_COLORS[i%DIST_COLORS.length]};});
       if(others>0)segs.push({c:'أخرى',val:others,col:DIST_COLORS[7]});

@@ -601,20 +601,13 @@ function loadStocksUsd(){
   return _stkFlight;
 }
 window.loadStocksUsd=loadStocksUsd;
-/* بطاقة «الأسهم» في صف بطاقات النظرة العامة (بجانب الفوري والعقود) — تُحقن مرة واحدة */
-function ensureStocksChip(){
-  if(document.getElementById('ovStk'))return;
-  var fut=document.getElementById('ovFut');if(!fut)return;
-  var row=fut.closest?fut.closest('.ovchips'):null;if(!row)return;
-  var chip=document.createElement('div');
-  chip.className='chip';chip.id='ovStkChip';chip.setAttribute('role','button');chip.tabIndex=0;
-  chip.style.gridColumn='1/-1';
-  chip.innerHTML='<small>الأسهم</small><b id="ovStk" dir="ltr">—</b>';
-  function go(){try{switchAccView('stocks');}catch(e){}}
-  chip.addEventListener('click',go);
-  chip.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});
-  row.appendChild(chip);
+/* إزالة سطر التفصيل تحت الرصيد وصناديق (الفوري/العقود/الأسهم) من النظرة العامة — يبقى الرقم فقط */
+function stripOverviewExtras(){
+  try{var l=document.getElementById('ovLoc');if(l&&l.parentNode)l.parentNode.removeChild(l);}catch(e){}
+  try{var c=document.querySelector('#view-overview .ovchips');if(c&&c.parentNode)c.parentNode.removeChild(c);}catch(e){}
 }
+window.stripOverviewExtras=stripOverviewExtras;
+try{stripOverviewExtras();}catch(e){}
 if(TOK){
   setTimeout(function(){loadStocksUsd();},0);
   setInterval(function(){var v=document.getElementById('view-overview');if(!document.hidden&&v&&v.classList.contains('on'))loadStocksUsd();},20000);
@@ -631,20 +624,7 @@ function renderOverview(){
   paintDisplayCur();
   var _cur=DISPLAY_CUR,_rate=displayRate(_cur),_amt=(total!==null&&Number.isFinite(total)&&_rate)?total/_rate:null;
   if($('ovBig'))$('ovBig').innerHTML=mask(_amt===null?'—':fmtDisplayAmt(_amt,_cur))+' <small>'+esc(_cur)+'</small>';
-  if($('ovLoc')){
-    if(total!==null&&Number.isFinite(total)){
-      var _ovp=[];
-      if(s!==null&&Number.isFinite(s))_ovp.push('فوري <span dir="ltr">'+mask('$'+fmt(s,2))+'</span>');
-      if(Number.isFinite(f))_ovp.push('عقود <span dir="ltr">'+mask('$'+fmt(f,2))+'</span>');
-      if(stkUsd>0)_ovp.push('أسهم <span dir="ltr">'+mask('$'+fmt(stkUsd,2))+'</span>');
-      $('ovLoc').style.direction='rtl';
-      $('ovLoc').innerHTML=mask('≈ $'+fmt(total,2))+(_ovp.length?' <span class="ovsep">·</span> '+_ovp.join(' <span class="ovsep">·</span> '):'');
-    } else { $('ovLoc').textContent='—'; }
-  }
-  if($('ovSpot'))$('ovSpot').textContent=mask(s===null?'—':'$'+fmt(s,2));
-  if($('ovFut'))$('ovFut').textContent=mask(Number.isFinite(f)?'$'+fmt(f,2):'--');
-  ensureStocksChip();
-  if($('ovStk'))$('ovStk').textContent=mask(STK_ERR?'—':'$'+fmt(stkUsd,2));
+  stripOverviewExtras();
   // أرباح وخسائر اليوم: من تغيّر قيمة المحفظة فعلياً (سيرفر) مع استثناء
   // الإيداع/السحب. لو تعذّر الاتصال نرجع لحساب تغيّر 24 ساعة كتقدير مؤقت.
   var rows=combinedHoldings();
