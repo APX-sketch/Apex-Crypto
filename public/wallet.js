@@ -86,9 +86,89 @@ function startCoin(coin){
  function paintBalance(d){if(!d?.balances)return;balances=d.balances;locked=d.locked||{};ready=true;hold.textContent=mask(money(balances[coin])+' '+coin);free.textContent=mask(money(spendable())+' '+coin);reserved.textContent=mask(money(locked[coin])+' '+coin);const q=d.prices?.[coin],p=q?.price;if(p!==null&&Number.isFinite(Number(p))&&Number(p)>0){lastPrice=Number(p);price.textContent=money(lastPrice,Math.max(2,Math.min(8,lastPrice<1?8:4)))+' USDT';const pc=Number(q.pct)||0;change.textContent=(pc>=0?'+':'')+money(pc,2)+'%';change.classList.toggle('negative',pc<0);usd.textContent='≈ '+mask(money(Number(balances[coin]||0)*lastPrice,2)+' USDT')+(q.status==='reference'?' · تقييم مرجعي':'');}else usd.textContent='السعر غير متاح؛ الرصيد محفوظ';identityText.querySelector('h1').textContent=coinName(coin);}
  async function loadBalance(){if(WALLET_SUMMARY)paintBalance(WALLET_SUMMARY);const d=await refreshWalletSummary();if(d)paintBalance(d);else if(!ready)throw Error('تعذّر تحميل الرصيد من الخادم.');}
  if(WALLET_SUMMARY)paintBalance(WALLET_SUMMARY);
- function draw(points){chart.replaceChildren();if(points.length<2){chartNotice.hidden=false;chartNotice.textContent='الرسم غير متاح حالياً';return;}const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 420 180');svg.setAttribute('role','img');svg.setAttribute('aria-label','حركة سعر '+coin);const min=Math.min(...points.map(x=>x.price)),max=Math.max(...points.map(x=>x.price)),spread=max-min||Math.max(min*.01,.00000001);const coords=points.map((p,i)=>[8+i*404/(points.length-1),12+(max-p.price)*146/spread]);const path=coords.map(([x,y],i)=>(i?'L':'M')+x.toFixed(2)+' '+y.toFixed(2)).join(' ');const defs=document.createElementNS(ns,'defs'),gradient=document.createElementNS(ns,'linearGradient');gradient.id='wpChartFill';gradient.setAttribute('x1','0');gradient.setAttribute('y1','0');gradient.setAttribute('x2','0');gradient.setAttribute('y2','1');for(const [offset,opacity] of [['0%','.20'],['100%','0']]){const stop=document.createElementNS(ns,'stop');stop.setAttribute('offset',offset);stop.setAttribute('stop-color','#f0b90b');stop.setAttribute('stop-opacity',opacity);gradient.append(stop);}defs.append(gradient);svg.append(defs);
- for(const y of [40,95,150]){const line=document.createElementNS(ns,'path');line.setAttribute('d',`M8 ${y}H412`);line.setAttribute('class','wp-grid');svg.append(line);}const area=document.createElementNS(ns,'path');area.setAttribute('d',path+'L412 174L8 174Z');area.setAttribute('fill','url(#wpChartFill)');svg.append(area);const line=document.createElementNS(ns,'path');line.setAttribute('d',path);line.setAttribute('class','wp-line');svg.append(line);const dot=document.createElementNS(ns,'circle');const last=coords[coords.length-1];dot.setAttribute('cx',last[0]);dot.setAttribute('cy',last[1]);dot.setAttribute('r','3');dot.setAttribute('fill','#f0b90b');svg.append(dot);chart.append(svg);chartNotice.hidden=true;}
- async function loadChart(nextRange=range){range=nextRange;for(const [r,b] of rangeButtons)b.classList.toggle('on',r===range);const version=++chartVersion;chartNotice.hidden=false;chartNotice.textContent='جارٍ التحميل…';try{const d=await api('/api/wallet/coin-chart?coin='+encodeURIComponent(coin)+'&range='+range);if(version!==chartVersion)return;const points=d.points.filter(p=>Number.isFinite(Number(p.price))&&Number(p.price)>0).map(p=>({price:Number(p.price),time:Number(p.time)}));draw(points);}catch(_){if(version===chartVersion){chartNotice.hidden=false;chartNotice.textContent='الرسم غير متاح حالياً';}}}
+ const CHART_STABLE=['USDT','USDC','FDUSD','DAI','BUSD','TUSD','USDE'];
+ const CHART_RANGES={'1d':{iv:'15m',limit:96},'1w':{iv:'1h',limit:168},'1m':{iv:'4h',limit:180}};
+ /* تنسيق سعر مختصر حسب حجمه */
+ function chartPrice(v){v=Number(v);if(!isFinite(v))return '—';if(v>=1000)return v.toLocaleString('en-US',{maximumFractionDigits:2});if(v>=1)return v.toLocaleString('en-US',{maximumFractionDigits:4});return v.toLocaleString('en-US',{maximumFractionDigits:6});}
+ function chartTime(t,r){const d=new Date(Number(t));try{if(r==='1d')return d.toLocaleTimeString('ar-SY',{hour:'2-digit',minute:'2-digit'});return d.toLocaleDateString('ar-SY',{day:'numeric',month:'short'});}catch(_){return '';}}
+ function chartSvg(points,range){
+  const W=420,H=220,L=6,R=56,T=14,B=26;
+  const n=points.length;
+  const prices=points.map(p=>p.price);
+  let min=Math.min(...prices),max=Math.max(...prices);
+  if(max===min){const pad=Math.max(min*0.01,1e-8);min-=pad;max+=pad;}
+  const sp=max-min;min-=sp*0.10;max+=sp*0.10;
+  const pw=W-L-R,ph=H-T-B;
+  const X=i=>L+pw*i/(n-1),Y=v=>T+ph*(1-(v-min)/(max-min));
+  const up=points[n-1].price>=points[0].price;
+  const col=up?'#0ecb81':'#f6465d';
+  let d='';const coords=[];
+  for(let i=0;i<n;i++){const px=X(i),py=Y(points[i].price);coords.push([px,py]);d+=(i?'L':'M')+px.toFixed(2)+' '+py.toFixed(2);}
+  const area=d+'L'+X(n-1).toFixed(2)+' '+(H-B)+'L'+X(0).toFixed(2)+' '+(H-B)+'Z';
+  const gid='wpg'+Math.random().toString(36).slice(2,8);
+  let grid='';
+  for(let k=0;k<4;k++){const yy=(T+ph*k/3).toFixed(1);const val=max-(max-min)*k/3;grid+='<line class="wpc-grid" x1="'+L+'" y1="'+yy+'" x2="'+(W-R)+'" y2="'+yy+'"/><text class="wpc-ax" x="'+(W-4)+'" y="'+(Number(yy)+3.5)+'" text-anchor="end">'+chartPrice(val)+'</text>';}
+  const iMid=Math.floor((n-1)/2);
+  const times='<text class="wpc-ax" x="'+L+'" y="'+(H-6)+'" text-anchor="start">'+chartTime(points[0].time,range)+'</text>'+
+   '<text class="wpc-ax" x="'+X(iMid).toFixed(1)+'" y="'+(H-6)+'" text-anchor="middle">'+chartTime(points[iMid].time,range)+'</text>'+
+   '<text class="wpc-ax" x="'+(W-R)+'" y="'+(H-6)+'" text-anchor="end">'+chartTime(points[n-1].time,range)+'</text>';
+  const lastX=coords[n-1][0],lastY=coords[n-1][1];
+  return '<svg class="wpc-svg" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet" role="img" aria-label="حركة سعر '+esc(coin)+'">'+
+   '<defs><linearGradient id="'+gid+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="'+col+'" stop-opacity=".26"/><stop offset="100%" stop-color="'+col+'" stop-opacity="0"/></linearGradient></defs>'+
+   grid+
+   '<path class="wpc-area" d="'+area+'" fill="url(#'+gid+')"/>'+
+   '<path class="wpc-line" d="'+d+'" stroke="'+col+'"/>'+
+   '<line class="wpc-guide" x1="'+L+'" y1="'+lastY.toFixed(2)+'" x2="'+(W-R)+'" y2="'+lastY.toFixed(2)+'" stroke="'+col+'"/>'+
+   '<circle class="wpc-halo" cx="'+lastX.toFixed(2)+'" cy="'+lastY.toFixed(2)+'" r="7" fill="'+col+'"/>'+
+   '<circle class="wpc-dot" cx="'+lastX.toFixed(2)+'" cy="'+lastY.toFixed(2)+'" r="3.4" fill="'+col+'"/>'+
+   times+
+   '<g class="wpc-cross" visibility="hidden"><line class="wpc-cl"/><circle class="wpc-cd" r="3.6" fill="'+col+'"/><rect class="wpc-tip" rx="6" ry="6" width="92" height="38"/><text class="wpc-ttp"></text><text class="wpc-ttt"></text></g>'+
+   '</svg>';
+ }
+ function paintChart(points,range){
+  if(!points||points.length<2){chart.innerHTML='';chartNotice.hidden=false;chartNotice.textContent='الرسم غير متاح حالياً';return;}
+  chart.innerHTML=chartSvg(points,range);chartNotice.hidden=true;
+  const svg=chart.querySelector('svg');if(!svg)return;
+  const W=420,H=220,L=6,R=56,T=14,B=26,ph=H-T-B,pw=W-L-R;
+  const prices=points.map(p=>p.price);
+  let min=Math.min(...prices),max=Math.max(...prices);
+  if(max===min){const pad=Math.max(min*0.01,1e-8);min-=pad;max+=pad;}
+  const sp=max-min;min-=sp*0.10;max+=sp*0.10;
+  const cross=svg.querySelector('.wpc-cross'),cl=svg.querySelector('.wpc-cl'),cd=svg.querySelector('.wpc-cd'),tip=svg.querySelector('.wpc-tip'),ttp=svg.querySelector('.wpc-ttp'),ttt=svg.querySelector('.wpc-ttt');
+  const move=ev=>{
+   const r=svg.getBoundingClientRect();if(!r.width)return;
+   const cx=(ev.clientX-r.left)/r.width*W;
+   let i=Math.round((cx-L)/pw*(points.length-1));i=Math.max(0,Math.min(points.length-1,i));
+   const px=L+pw*i/(points.length-1),py=T+ph*(1-(points[i].price-min)/(max-min));
+   cl.setAttribute('x1',px.toFixed(2));cl.setAttribute('x2',px.toFixed(2));cl.setAttribute('y1',T);cl.setAttribute('y2',H-B);
+   cd.setAttribute('cx',px.toFixed(2));cd.setAttribute('cy',py.toFixed(2));
+   const tw=92,th=38;let tx=px+8;if(tx+tw>W-R+4)tx=px-tw-8;if(tx<L)tx=L;
+   let ty=py-th-8;if(ty<T)ty=py+10;
+   tip.setAttribute('x',tx.toFixed(1));tip.setAttribute('y',ty.toFixed(1));
+   ttp.setAttribute('x',(tx+8).toFixed(1));ttp.setAttribute('y',(ty+15).toFixed(1));ttp.textContent=chartPrice(points[i].price)+' USDT';
+   ttt.setAttribute('x',(tx+8).toFixed(1));ttt.setAttribute('y',(ty+30).toFixed(1));ttt.textContent=chartTime(points[i].time,range);
+   cross.setAttribute('visibility','visible');
+  };
+  const leave=()=>cross.setAttribute('visibility','hidden');
+  svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',move);svg.addEventListener('pointerleave',leave);svg.addEventListener('pointercancel',leave);
+ }
+ function chartPointsFromBars(bars){return (bars||[]).map(b=>Array.isArray(b)?{time:Number(b[0]),price:Number(b[4])}:null).filter(p=>p&&p.time>0&&p.price>0);}
+ function flatSeries(range,value){const cfg=CHART_RANGES[range]||CHART_RANGES['1d'],now=Date.now();const ms={'15m':900000,'1h':3600000,'4h':14400000}[cfg.iv];const out=[];for(let i=0;i<cfg.limit;i++)out.push({time:now-(cfg.limit-1-i)*ms,price:value});return out;}
+ async function loadChart(nextRange=range){
+  range=nextRange;for(const [r,b] of rangeButtons)b.classList.toggle('on',r===range);
+  const version=++chartVersion;chartNotice.hidden=false;chartNotice.textContent='جارٍ التحميل…';
+  let pts=[];
+  const norm=list=>list.filter(p=>Number.isFinite(Number(p.price))&&Number(p.price)>0&&Number.isFinite(Number(p.time))).map(p=>({price:Number(p.price),time:Number(p.time)})).sort((a,b)=>a.time-b.time);
+  try{const d=await api('/api/wallet/coin-chart?coin='+encodeURIComponent(coin)+'&range='+range);if(version!==chartVersion)return;pts=norm((d&&d.points)||[]);}catch(_){}
+  if(pts.length<2){
+   const cfg=CHART_RANGES[range]||CHART_RANGES['1d'];
+   try{const r=await fetch('/api/klines?symbol='+encodeURIComponent(coin)+'USDT&interval='+cfg.iv+'&limit='+cfg.limit,{cache:'no-store',headers:{Accept:'application/json'}});if(r.ok){const raw=await r.json();const bars=Array.isArray(raw)?raw:(raw&&raw.data)||[];pts=chartPointsFromBars(bars).sort((a,b)=>a.time-b.time);}}catch(_){}
+   if(version!==chartVersion)return;
+  }
+  if(pts.length<2&&CHART_STABLE.includes(coin))pts=flatSeries(range,1);
+  if(version!==chartVersion)return;
+  paintChart(pts,range);
+ }
  function pair(label,value,parent){const row=node('div',undefined,'wp-pair');row.append(node('span',label),node('b',value));parent.append(row);return row.lastChild;}
  function field(label,parent,inputType='text'){const wrap=node('label',undefined,'wp-field');wrap.append(node('span',label));const input=node('input');input.type=inputType;wrap.append(input);parent.append(wrap);return input;}
  function amountField(parent){const input=field('المبلغ',parent);input.inputMode='decimal';input.autocomplete='off';const max=btn('الحد الأقصى','wp-max');input.parentElement.append(max);max.addEventListener('click',()=>{if(ready){input.value=(Math.floor(spendable()*1e8)/1e8).toFixed(8);input.dispatchEvent(new Event('input'));}});return input;}
@@ -98,7 +178,7 @@ function startCoin(coin){
 
  async function resolvePending(){if(!pending||busy)return;const saved=pending;setBusy(true);try{const d=await api('/api/wallet/operation?key='+encodeURIComponent(saved.requestKey));if(d.status==='committed'){pending=null;setBusy(false);closeModal();form.hidden=true;await Promise.allSettled([loadBalance(),updateHistory()]);say(d.result?.status==='pending_external'?'تم تسجيل طلب السحب، وهو قيد المعالجة.':'اكتملت العملية.');return;}if(d.status==='not_found'||d.status==='prepared'){await sendMutation(saved,true);}else say('العملية بانتظار التأكيد.');}catch(e){say(e.message,true);}finally{setBusy(false);}}
  async function sendMutation(body,checking=false){if(busy&&!checking)return;pending=body;setBusy(true);try{const path=body.kind==='convert'?'/api/convert':'/api/wallet/withdraw';const d=await api(path,body);pending=null;form.hidden=true;closeModal();await Promise.allSettled([loadBalance(),updateHistory()]);say(d.status==='pending_external'?'تم تسجيل طلب السحب، وهو قيد المعالجة.':'اكتملت العملية.');}catch(e){if(!e.uncertain)pending=null;say(e.uncertain?'تعذّر تأكيد النتيجة. اضغط «التحقق من العملية» قبل المحاولة مجدداً.':e.message,true);}finally{setBusy(false);}}
- function showConvert(){if(busy||pending)return;say('');form.replaceChildren();form.hidden=false;quote=null;quoteVersion++;form.append(node('h2','تحويل العملة'));const source=node('div',undefined,'wp-source');source.append(node('span','من'),node('b',coin));form.append(source);const input=amountField(form);const wrap=node('label',undefined,'wp-field');wrap.append(node('span','إلى'));const select=node('select');const coins=new Set(['USDT','BTC','ETH','SOL','BNB',...Object.keys(balances)]);coins.delete(coin);for(const c of [...coins].filter(valid).sort()){const o=node('option',c);o.value=c;select.append(o);}select.value=coin==='USDT'?'BTC':'USDT';wrap.append(select);form.append(wrap);
+ function showConvert(){if(busy||pending)return;say('');form.replaceChildren();form.hidden=false;quote=null;quoteVersion++;try{setTimeout(()=>form.scrollIntoView({behavior:'smooth',block:'start'}),40);}catch(_){}form.append(node('h2','تحويل العملة'));const source=node('div',undefined,'wp-source');source.append(node('span','من'),node('b',coin));form.append(source);const input=amountField(form);setTimeout(()=>{try{input.focus({preventScroll:true});}catch(_){}},80);const wrap=node('label',undefined,'wp-field');wrap.append(node('span','إلى'));const select=node('select');const coins=new Set(['USDT','BTC','ETH','SOL','BNB',...Object.keys(balances)]);coins.delete(coin);for(const c of [...coins].filter(valid).sort()){const o=node('option',c);o.value=c;select.append(o);}select.value=coin==='USDT'?'BTC':'USDT';wrap.append(select);form.append(wrap);
  const preview=node('div',undefined,'wp-breakdown'),feeText=pair('الرسوم (0.5%)','—',preview),netText=pair('بعد الرسوم','—',preview),receiveText=pair('المبلغ المستلم','—',preview);form.append(preview);const review=btn('معاينة التحويل'),confirm=btn('تأكيد التحويل');confirm.hidden=true;form.append(review,confirm);
  const invalidate=()=>{quote=null;quoteVersion++;confirm.hidden=true;feeText.textContent='—';netText.textContent='—';receiveText.textContent='—';};input.addEventListener('input',invalidate);select.addEventListener('change',invalidate);
  review.addEventListener('click',async()=>{if(busy||pending)return;const version=++quoteVersion;try{const value=amount(input),to=select.value;setBusy(true);const d=await api('/api/convert/quote?from='+encodeURIComponent(coin)+'&to='+encodeURIComponent(to)+'&amount='+encodeURIComponent(value));if(version!==quoteVersion)return;quote={amount:value,to,at:Date.now()};feeText.textContent=money(d.fee)+' '+coin;netText.textContent=money(d.netAmount)+' '+coin;receiveText.textContent=money(d.receive)+' '+to;confirm.hidden=false;say('');}catch(e){say(e.message,true);}finally{setBusy(false);}});
