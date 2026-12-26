@@ -408,7 +408,7 @@ table.cmp-tbl td .pc{font-size:13.5px;font-weight:800;direction:ltr;padding:3px 
 <link href="icon.svg" rel="apple-touch-icon"/>
 <script defer="" src="alerts-core.js"></script>
 <script src="apx-coin.js"></script>
-<script src="i18n.js?v=soft-change-20261214-1"></script>
+<script src="i18n.js?v=cat-ar-20261226-1"></script>
 <link href="notification-toast.css?v=inbox-4" rel="stylesheet"/><link href="platform-elegant.css?v=elegant-8" rel="stylesheet"/>
 <script defer="" src="account-theme.js?v=final-20261211-3"></script><style>#balStat,#valNote,#marketSourceNote{display:none!important}</style><link href="platform-experience.css?v=experience-12" rel="stylesheet"/>
 <script src="platform-experience.js?v=experience-12"></script>
@@ -808,7 +808,7 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
 <script src="index-ui-main.js?v=home-visible-10s-20261214"></script>
 <!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
 <script src="index-ui-events.js?v=home-news-en-20261212-2"></script><script src="passkeys-client.js?v=elegant-8"></script><script src="notification-toast.js?v=experience-12"></script><script src="home-market-layout.js?v=experience-12"></script>
-<script src="account-balance-client.js?v=final-20261211-3"></script>
+<script src="account-balance-client.js?v=total-stocks-20261226-1"></script>
 <link rel="stylesheet" href="market-change-badges.css?v=auth-brand-20261214-4">
 <script src="apex-pages-fix.js?v=pages-2"></script>
 
@@ -828,6 +828,18 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
     else{if(a)a.textContent='';if(u)u.textContent='';}
   },true);
   try{if(localStorage.getItem('apex_hidebal')==='1')apply(true);}catch(_){}
+})();
+</script>
+<script>
+/* حارس: مفاتيح الترجمة الخام (catFav…) لا يجب أن تظهر كنص في الرئيسية إن فشلت ترجمتها */
+(function(){
+  var AR={catFav:'المفضلة',catTrending:'رائج',catNew:'جديدة',catGain:'الأعلى ربحاً',catLoser:'الأعلى خسارة',sortName:'الاسم',sortVolume:'الحجم',liveMarkets:'الأسواق',viewAll:'عرض الكل ›',totalAssets:'إجمالي الأصول (USDT)'};
+  function fix(){
+    var els=document.querySelectorAll('[data-i18n]');
+    for(var i=0;i<els.length;i++){var el=els[i],k=el.getAttribute('data-i18n');if(k&&AR[k]&&String(el.textContent||'').trim()===k)el.textContent=AR[k];}
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fix);
+  fix();setTimeout(fix,600);setTimeout(fix,2000);
 })();
 </script>
 </body>
