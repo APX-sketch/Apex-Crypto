@@ -2949,6 +2949,20 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     return null;
   }
 
+  /* مصادقة مسارات التوقّعات: صفحة التوقّعات (predict.js) ترسل كوكي الجلسة فقط
+     (بلا هيدر Authorization) فنقبل التوكن من الهيدر أو من الكوكي. */
+  async function pdwAuth(req, res, next) {
+    try {
+      const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
+      if (!tok || !sidAccepted(tok.id, tok.sid)) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      const dbu = await dbGetUserById(tok.id);
+      if (!dbu) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      if (dbu.status === 'banned') return res.status(403).json({ ok: false, error: 'banned' });
+      req.user = { id: String(dbu.id), uid: dbu.id, email: dbu.email, name: dbu.name || dbu.username || dbu.email, status: dbu.status || 'pending' };
+      return next();
+    } catch (e) { return res.status(401).json({ ok: false, error: 'unauthorized' }); }
+  }
+
   async function pdwMatch(id, fresh) {
     const key = String(id || '');
     if (!/^[A-Za-z0-9:_-]{2,48}$/.test(key)) return null;
@@ -3012,7 +3026,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     await pdwSettle(uid);
   }
 
-  app.get('/api/predict/me', requireUser, async function (req, res) {
+  app.get('/api/predict/me', pdwAuth, async function (req, res) {
     try {
       const uid = String(req.user.id);
       try { await Promise.race([pdwSettleThrottled(uid), new Promise(function (r) { const t = setTimeout(r, 2500); if (t && t.unref) t.unref(); })]); } catch (e) {}
@@ -3030,7 +3044,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     } catch (e) { res.status(500).json({ ok: false, error: 'server_error' }); }
   });
 
-  app.post('/api/predict/order', requireUser, async function (req, res) {
+  app.post('/api/predict/order', pdwAuth, async function (req, res) {
     try {
       const uid = String(req.user.id);
       const b = req.body || {};
@@ -3062,7 +3076,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     } catch (e) { console.error('[predict-wallet] order:', e && e.message); res.status(500).json({ ok: false, error: 'server_error' }); }
   });
 
-  app.post('/api/predict/sell', requireUser, async function (req, res) {
+  app.post('/api/predict/sell', pdwAuth, async function (req, res) {
     try {
       const uid = String(req.user.id);
       const b = req.body || {};
@@ -3092,7 +3106,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     } catch (e) { console.error('[predict-wallet] sell:', e && e.message); res.status(500).json({ ok: false, error: 'server_error' }); }
   });
 
-  app.get('/api/predict/report', requireUser, async function (req, res) {
+  app.get('/api/predict/report', pdwAuth, async function (req, res) {
     try {
       const uid = String(req.user.id);
       try { await Promise.race([pdwSettleThrottled(uid), new Promise(function (r) { const t = setTimeout(r, 2500); if (t && t.unref) t.unref(); })]); } catch (e) {}
