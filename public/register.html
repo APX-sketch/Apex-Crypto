@@ -36,12 +36,20 @@ h1{font-size:20px;margin:0 0 4px}
 .fld input[type=file]{padding:9px 12px;font-size:13px}
 .hint{color:var(--muted);font-size:11.5px;margin-top:6px}
 .idprev{margin-top:10px;width:100%;max-height:180px;object-fit:contain;border-radius:10px;border:1px solid var(--border);display:none;background:#000}
+.fld input.refok{border-color:rgba(14,203,129,.55);background:rgba(14,203,129,.08);color:#5be0a8;font-weight:800}
+.hint.ok{color:#5be0a8}
+.consent{display:flex;gap:9px;align-items:flex-start;margin:2px 0 12px;font-size:12px;color:var(--muted);line-height:1.8;cursor:pointer}
+.consent input{width:17px;height:17px;margin:3px 0 0;accent-color:var(--gold2);flex:0 0 auto}
+.consent a{color:var(--gold2);font-weight:700;text-decoration:none}
+#authCaptcha{min-height:0;margin-bottom:6px}
+#captchaStatus{font-size:11.5px;color:var(--muted);margin:0 0 10px}
+#captchaStatus:empty{display:none}
 </style>
 <script src="i18n.js"></script>
 </head>
 <body>
 <div class="wrap">
-  <div class="logo"><b>Apex</b><span>\\\\\</span></div>
+  <div class="logo"><b>Apex</b><span>تداول العملات الرقمية بثقة</span></div>
   <div class="card" id="formCard">
     <h1 data-i18n="regTitle">إنشاء حساب جديد</h1>
     <div class="sub" data-i18n="regSub">سيتم مراجعة طلبك من الإدارة قبل تفعيل الحساب</div>
@@ -49,6 +57,11 @@ h1{font-size:20px;margin:0 0 4px}
     <div class="fld"><label data-i18n="fullName">الاسم الكامل</label><input id="name" autocomplete="name" placeholder="الاسم الكامل"></div>
     <div class="fld"><label data-i18n="email">البريد الإلكتروني</label><input id="email" type="email" autocomplete="email" placeholder="name@email.com" dir="ltr" style="text-align:right"></div>
     <div class="fld"><label data-i18n="countryOpt">الدولة (اختياري)</label><input id="country" placeholder="الدولة"></div>
+    <div class="fld">
+      <label>كود الإحالة (اختياري)</label>
+      <input id="refCode" maxlength="20" autocomplete="off" placeholder="مثال: APX1A2B3C" dir="ltr" style="text-align:right;text-transform:uppercase;letter-spacing:1px">
+      <div class="hint" id="refHint">إذا دعاك صديق، يُملأ الكود تلقائياً من رابط الدعوة.</div>
+    </div>
     <div class="fld"><label data-i18n="password">كلمة المرور</label><input id="pass" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل"></div>
     <div class="fld"><label data-i18n="confirmPass">تأكيد كلمة المرور</label><input id="pass2" type="password" autocomplete="new-password" placeholder="أعد إدخال كلمة المرور"></div>
     <div class="fld"><label data-i18n="idType">نوع وثيقة الهوية</label>
@@ -62,6 +75,12 @@ h1{font-size:20px;margin:0 0 4px}
       <div class="hint" data-i18n="idHint">ارفع صورة واضحة للوثيقة (JPG/PNG)</div>
       <img id="idPrev" class="idprev" alt="">
     </div>
+    <label class="consent" for="consent">
+      <input type="checkbox" id="consent">
+      <span>أوافق على <a href="terms.html" target="_blank" rel="noopener">الشروط والأحكام</a> و<a href="privacy.html" target="_blank" rel="noopener">سياسة الخصوصية</a>، وأقرّ بفهمي لمخاطر التداول.</span>
+    </label>
+    <div id="authCaptcha"></div>
+    <p id="captchaStatus" role="status"></p>
     <button class="btn" id="submitBtn" onclick="doRegister()" data-i18n="createAccount">إنشاء الحساب</button>
     <div class="alt"><span data-i18n="haveAccount">لديك حساب بالفعل؟</span> <a href="login.html" data-i18n="loginBtn">تسجيل الدخول</a></div>
   </div>
@@ -70,10 +89,13 @@ h1{font-size:20px;margin:0 0 4px}
       <div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
       <h2>تم استلام طلبك</h2>
       <p>طلب إنشاء حسابك قيد المراجعة من فريق الإدارة. ستتمكّن من تسجيل الدخول بمجرّد الموافقة على الحساب.</p>
+      <p id="pendingRef" style="display:none;color:#5be0a8;font-weight:700">🎁 تم ربط حسابك بدعوة صديقك — ستدخل السحب على 100 USDT بعد توثيق حسابك.</p>
       <a class="btn" href="login.html" style="display:block;text-decoration:none;text-align:center">الذهاب لتسجيل الدخول</a>
     </div>
   </div>
 </div>
+<script src="auth-captcha.js?v=ref-1"></script>
+<script id="apxRefCaptchaClean">(function(){function clean(){try{var p=document.getElementById('captchaStatus');if(p&&/التحقق الأمني غير مفعّل|مفاتيح الكابتشا|غير مفعّل على السيرفر/.test(p.textContent||'')){p.textContent='';p.style.display='none';}}catch(e){}}setTimeout(clean,900);setTimeout(clean,2500);})();</script>
 <script>
 const $=id=>document.getElementById(id);
 var ID_IMG='';
@@ -100,27 +122,64 @@ function onIdFile(ev){
   };
   rd.readAsDataURL(f);
 }
+// ===== كود الإحالة: يُقرأ من رابط الدعوة (register.html?ref=CODE) أو من كوكي apex_ref أو آخر كود محفوظ =====
+function normRef(v){return String(v||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'');}
+function readCookie(n){try{var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)'));return m?decodeURIComponent(m[1]):'';}catch(e){return '';}}
+function detectRef(){
+  var q=null;try{q=new URLSearchParams(location.search);}catch(e){}
+  var c=normRef(q?(q.get('ref')||q.get('refCode')||q.get('referral')||q.get('invite')||q.get('inviteCode')||''):'');
+  var fromUrl=!!c;
+  if(!c)c=normRef(readCookie('apex_ref'));
+  if(!c){try{c=normRef(localStorage.getItem('apex_ref_code')||'');}catch(e){}}
+  if(c){try{localStorage.setItem('apex_ref_code',c);}catch(e){}}
+  return {code:c,fromUrl:fromUrl};
+}
+var REF_INFO=detectRef();
+(function initRefUI(){
+  var inp=$('refCode'),hint=$('refHint');
+  if(!inp)return;
+  if(REF_INFO.code){inp.value=REF_INFO.code;inp.classList.add('refok');hint.classList.add('ok');hint.textContent='🎁 أنت مدعوّ بكود '+REF_INFO.code+' — سيُربط حسابك بصاحب الدعوة تلقائياً.';}
+  inp.addEventListener('input',function(){
+    var v=normRef(inp.value);if(inp.value!==v)inp.value=v;
+    if(!v){inp.classList.remove('refok');hint.classList.remove('ok');hint.textContent='إذا دعاك صديق، يُملأ الكود تلقائياً من رابط الدعوة.';}
+  });
+})();
+
 async function doRegister(){
   const name=$('name').value.trim(),email=$('email').value.trim(),country=$('country').value.trim();
   const pass=$('pass').value,pass2=$('pass2').value;
   const idDocType=$('idType').value;
+  const refCode=normRef($('refCode').value);
   if(name.length<2)return showMsg('الرجاء إدخال الاسم الكامل');
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return showMsg('البريد الإلكتروني غير صالح');
   if(pass.length<8)return showMsg('كلمة المرور قصيرة (8 أحرف على الأقل)');
+  const passShape=(/[\u0621-\u064A]/.test(pass)&&!/[A-Za-z]/.test(pass))||(/[A-Z]/.test(pass)&&/[a-z]/.test(pass));
+  if(!(passShape&&/[0-9]/.test(pass)&&/[^A-Za-z0-9\u0621-\u064A\s]/.test(pass)))return showMsg('كلمة المرور يجب أن تحتوي حرفاً كبيراً وصغيراً ورقماً ورمزاً خاصاً (مثل: Apex@2026)');
   if(pass!==pass2)return showMsg('كلمتا المرور غير متطابقتين');
   if(!ID_IMG)return showMsg('الرجاء إرفاق صورة وثيقة الهوية');
+  if(!$('consent').checked)return showMsg('يجب الموافقة على الشروط والأحكام وسياسة الخصوصية');
+  try{if(window.AuthCaptcha&&AuthCaptcha.ready)await AuthCaptcha.ready;}catch(e){}
+  var ccfg=null,ctoken='';
+  try{ccfg=window.AuthCaptcha&&AuthCaptcha.getConfig?AuthCaptcha.getConfig():null;ctoken=window.AuthCaptcha&&AuthCaptcha.getToken?AuthCaptcha.getToken():'';}catch(e){}
+  if(ccfg&&ccfg.captchaConfigured&&!ctoken)return showMsg('أكمل التحقق الأمني قبل المتابعة');
   const btn=$('submitBtn');btn.disabled=true;btn.textContent='جارٍ الإرسال...';
   try{
-    const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,email,country,password:pass,idDocType,idImage:ID_IMG})});
-    const d=await r.json();
+    const payload={name,email,country,password:pass,idDocType,idImage:ID_IMG,legalAccepted:true,riskAccepted:true,legalVersion:'1.2'};
+    if(refCode)payload.refCode=refCode;
+    if(ctoken)payload.captchaToken=ctoken;
+    const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(payload)});
+    const d=await r.json().catch(()=>({}));
+    try{if(window.AuthCaptcha&&AuthCaptcha.reset)AuthCaptcha.reset();}catch(e){}
     if(!r.ok){
-      const map={email_exists:'البريد مسجّل مسبقاً',bad_email:'البريد غير صالح',weak_password:'كلمة المرور ضعيفة',bad_name:'الاسم غير صالح',bad_id_type:'اختر نوع وثيقة صالح',bad_id_image:'صورة الوثيقة غير صالحة أو كبيرة جداً'};
+      const map={email_exists:'البريد مسجّل مسبقاً',bad_email:'البريد غير صالح',weak_password:'كلمة المرور ضعيفة — استخدم حروفاً كبيرة وصغيرة ورقماً ورمزاً',bad_name:'الاسم غير صالح',bad_id_type:'اختر نوع وثيقة صالح',bad_id_image:'صورة الوثيقة غير صالحة أو كبيرة جداً',consent_required:'يجب الموافقة على الشروط والأحكام وسياسة الخصوصية',captcha_required:'أكمل التحقق الأمني قبل المتابعة',captcha_invalid:'انتهى التحقق الأمني، أكمله مجدداً',captcha_replayed:'أكمل تحققاً أمنياً جديداً'};
       showMsg(map[d.error]||'تعذّر إنشاء الحساب');btn.disabled=false;btn.textContent=tr('createAccount','إنشاء الحساب');return;
     }
+    try{localStorage.removeItem('apex_ref_code');}catch(e){}
     if(d.status==='approved'){
       showMsg('تم إنشاء الحساب! جارٍ التحويل...',true);
       setTimeout(()=>location.href='login.html',1200);return;
     }
+    if(d.referralApplied){var pr=$('pendingRef');if(pr)pr.style.display='block';}
     $('formCard').style.display='none';$('pendingCard').style.display='block';
   }catch(e){showMsg('خطأ في الاتصال بالخادم');btn.disabled=false;btn.textContent=tr('createAccount','إنشاء الحساب');}
 }

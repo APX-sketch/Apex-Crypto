@@ -85,18 +85,18 @@ body{animation:sqIn .24s ease-out}
 <div class="top">
   <a class="bk" href="index.html" aria-label="رجوع">›</a>
   <h1>الإحالة</h1>
-  <span class="pill">🎁 مكافأة لكل صديق موثّق</span>
+  <span class="pill">🎁 سحب على 100 USDT</span>
 </div>
 
 <div class="wrap">
   <section class="hero">
     <div class="gift"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"></rect><path d="M5 12v8h14v-8M12 8v12"></path><path d="M12 8c-1.5-4-6-4-6-1.5S9.5 8 12 8zM12 8c1.5-4 6-4 6-1.5S14.5 8 12 8z"></path></svg></div>
-    <h2>ادعُ أصدقاءك واربح <em id="heroReward">5 USDT</em> لكل صديق</h2>
-    <p>شارك رابط الإحالة الخاص بك. عندما يسجّل صديقك عبر الرابط ويكمل توثيق حسابه من الإدارة، تُضاف المكافأة إلى رصيدك تلقائياً.</p>
+    <h2>ادعُ أصدقاءك وادخل السحب على <em id="heroReward">100 USDT</em></h2>
+    <p>شارك رابط الإحالة الخاص بك. كل صديق يسجّل عبر رابطك ويثبّت حسابه يدخل السحب على 100 USDT، والفائز تُضاف له الجائزة في رصيده.</p>
     <div class="steps">
       <div class="step"><div class="n">1</div><b>انسخ رابطك وشاركه</b></div>
       <div class="step"><div class="n">2</div><b>يسجّل صديقك عبر الرابط</b></div>
-      <div class="step"><div class="n">3</div><b>استلم المكافأة بعد توثيقه</b></div>
+      <div class="step"><div class="n">3</div><b>ادخل السحب بعد توثيقه</b></div>
     </div>
   </section>
 
@@ -121,8 +121,8 @@ body{animation:sqIn .24s ease-out}
 
   <section class="stats">
     <div class="stat"><b id="stInvited">—</b><span>إجمالي المدعوين</span></div>
-    <div class="stat"><b id="stQualified">—</b><span>صديق موثّق</span></div>
-    <div class="stat"><b id="stReward">—</b><span>المكافآت المستلمة (USDT)</span></div>
+    <div class="stat"><b id="stQualified">—</b><span>داخل السحب</span></div>
+    <div class="stat"><b id="stReward">—</b><span>جوائزك (USDT)</span></div>
   </section>
 
   <section class="card" id="applyCard" style="display:none">
@@ -145,7 +145,7 @@ body{animation:sqIn .24s ease-out}
     <div class="list" id="invitedList"><div class="empty">جارٍ تحميل قائمة الأصدقاء…</div></div>
   </section>
 
-  <p class="terms">تُحتسب المكافأة بعد توثيق حساب صديقك من الإدارة. الكود الواحد يُستخدم مرة واحدة لكل حساب جديد، ولا يمكن استخدام كودك لنفسك.</p>
+  <p class="terms">جائزة السحب 100 USDT تُمنح يدوياً لفائز واحد لكل إحالة بعد اختياره. الكود الواحد يُستخدم مرة واحدة لكل حساب جديد، ولا يمكن استخدام كودك لنفسك.</p>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -188,9 +188,9 @@ function render(d){
     const sub=document.createElement('span');sub.textContent=(it.email?it.email+' · ':'')+fmtDate(it.createdAt);
     tx.appendChild(nm);tx.appendChild(sub);
     const chip=document.createElement('span');
-    if(it.status==='rewarded'){chip.className='ichip rewarded';chip.textContent='+'+fmtNum(it.reward)+' '+esc(it.rewardCurrency||'USDT');}
-    else if(it.status==='qualified'){chip.className='ichip qualified';chip.textContent='موثّق — المكافأة قيد الإيداع';}
-    else{chip.className='ichip pending';chip.textContent='قيد التوثيق';}
+    if(it.status==='rewarded'){chip.className='ichip rewarded';chip.textContent='فائز +'+fmtNum(it.reward)+' '+esc(it.rewardCurrency||'USDT');}
+    else if(it.status==='qualified'){chip.className='ichip qualified';chip.textContent='داخل السحب';}
+    else{chip.className='ichip pending';chip.textContent='بانتظار التوثيق';}
     row.appendChild(av);row.appendChild(tx);row.appendChild(chip);box.appendChild(row);
   });
   if(d.referred){$('applyCard').style.display='none';$('referredCard').style.display='';$('referredText').textContent='تم ربط حسابك بدعوة من '+(d.referrerName||'صديق')+'. لا يمكن إضافة كود إحالة آخر.';}
@@ -211,9 +211,9 @@ load();
 
 $('copyCode').addEventListener('click',()=>{if(!DATA||!DATA.code)return;copyText(DATA.code).then(()=>toast('تم نسخ كود الإحالة')).catch(()=>toast('تعذّر النسخ'));});
 $('copyLink').addEventListener('click',()=>{if(!DATA||!DATA.link)return;copyText(DATA.link).then(()=>toast('تم نسخ رابط الدعوة')).catch(()=>toast('تعذّر النسخ'));});
-function shareText(){const link=DATA&&DATA.link?DATA.link:'';const rw=DATA&&DATA.reward?fmtNum(DATA.reward.amount)+' '+DATA.reward.currency:'';return 'انضم إلى Apex عبر رابط الإحالة الخاص بي'+(rw?' واحصل على مكافأة '+rw:'')+': '+link;}
+function shareText(){const link=DATA&&DATA.link?DATA.link:'';const rw=DATA&&DATA.reward?fmtNum(DATA.reward.amount)+' '+DATA.reward.currency:'100 USDT';return 'انضم إلى Apex عبر رابط الإحالة الخاص بي وادخل السحب على '+rw+': '+link;}
 $('shWa').addEventListener('click',()=>{if(!DATA)return;window.open('https://wa.me/?text='+encodeURIComponent(shareText()),'_blank','noopener');});
-$('shTg').addEventListener('click',()=>{if(!DATA)return;window.open('https://t.me/share/url?url='+encodeURIComponent(DATA.link||'')+'&text='+encodeURIComponent('انضم إلى Apex عبر رابط الإحالة الخاص بي'),'_blank','noopener');});
+$('shTg').addEventListener('click',()=>{if(!DATA)return;window.open('https://t.me/share/url?url='+encodeURIComponent(DATA.link||'')+'&text='+encodeURIComponent('انضم إلى Apex عبر رابط الإحالة الخاص بي وادخل السحب على 100 USDT'),'_blank','noopener');});
 $('shX').addEventListener('click',()=>{if(!DATA)return;window.open('https://twitter.com/intent/tweet?text='+encodeURIComponent(shareText()),'_blank','noopener');});
 $('shMore').addEventListener('click',()=>{if(!DATA)return;if(navigator.share){navigator.share({title:'Apex — الإحالة',text:shareText(),url:DATA.link}).catch(()=>{});}else{copyText(shareText()).then(()=>toast('تم نسخ نص الدعوة')).catch(()=>toast('تعذّر النسخ'));}});
 

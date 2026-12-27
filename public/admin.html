@@ -226,6 +226,7 @@ tr:last-child td{border-bottom:0}
 <div class="navi" data-admin-event="a94" data-pg="finance"><svg viewbox="0 0 24 24"><path d="M3 3v18h18"></path><path d="M7 14l3-3 3 3 4-5"></path></svg><span>العمليات المالية</span></div>
 <div class="navi" data-admin-event="a99" data-pg="moneyflow"><svg viewbox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"></path><circle cx="12" cy="12" r="2"></circle></svg><span>الإيداعات والسحوبات</span><span class="badge" id="badgeFlow"></span></div>
 <div class="navi" data-pg="wallet-fees" id="walletFeesNav" role="button" tabindex="0"><svg viewbox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M8 9h8M8 12h8M8 15h5"></path></svg><span>رسوم السحب والتحويل</span></div>
+<div class="navi" data-pg="referrals" id="referralNav" role="button" tabindex="0"><svg viewbox="0 0 24 24"><circle cx="9" cy="8" r="3"></circle><path d="M3 20c0-3 3-5 6-5s6 2 6 5"></path><path d="M16 5a3 3 0 010 6"></path><path d="M18 20c0-2-1-3.5-3-4"></path></svg><span>الإحالات والسحب</span><span class="badge" id="badgeRef"></span></div>
 <div class="navi" data-admin-event="a110" data-pg="commission"><svg viewbox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M15 9.5a2.5 2.5 0 00-2.5-1.5h-1a2 2 0 000 4h1a2 2 0 010 4h-1A2.5 2.5 0 019 15M12 6v12"></path></svg><span>عمولات المنصة</span></div>
 <div class="navi" data-admin-event="a115" data-pg="apx"><svg viewbox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M9 15l3-7 3 7M10 13h4"></path></svg><span>عملة APX</span><span class="badge" id="badgeApx"></span></div>
 <div class="navi" data-admin-event="a121" data-pg="square"><svg viewbox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"></path><path d="M8 9h8M8 13h5"></path></svg><span>منشورات السكوير</span><span class="badge" id="badgeSq"></span></div>
@@ -418,6 +419,8 @@ tr:last-child td{border-bottom:0}
 </div>
 </div>
 <div class="page" id="pg-wallet-fees"><div id="walletFeeDashboard"></div></div>
+<!-- REFERRALS -->
+<div class="page" id="pg-referrals"><div id="adminReferrals"></div></div>
 <!-- SUPPORT -->
 <div class="page" id="pg-support">
 <h2 class="tt">الدعم والشكاوى</h2>
@@ -716,6 +719,7 @@ tr:last-child td{border-bottom:0}
 </div><script src="admin-notifications.js?v=console-2"></script><script src="admin-events.js?v=console-2"></script><script src="admin-actions.js?v=console-2"></script>
 
 <script src="admin-activity-log.js"></script>
+<script src="admin-referrals.js?v=ref-1"></script>
 <script src="admin-request-sound.js"></script>
 </body>
 </html>

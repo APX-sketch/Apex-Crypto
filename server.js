@@ -5825,7 +5825,7 @@ async function adminSetStatus(id, status, reason, action, res, req) {
     if (!r.affectedRows) return res.status(404).json({ error: 'not_found' });
     const u = await dbGetUserById(id);
     // الإحالة: اعتماد الحساب يؤهّل إحالة صديقه (إن كان مُحالاً)، ويصرف مكافآت كانت بانتظار توثيق هذا الحساب
-    try { if (String(status) === 'approved') { await qualifyReferral(id); await settleReferrer(id); } } catch (e) {}
+    try { if (String(status) === 'approved') { await qualifyReferral(id); } } catch (e) {}
     try { store.logAdmin && store.logAdmin({ admin: 'admin', action: action || status, targetId: String(id), targetEmail: u && u.email, targetName: u && (u.name || u.username) }); } catch (e) {}
     // سجل العمليات: قرار التوثيق / الحظر
     try {
@@ -8776,7 +8776,10 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
 app.get('/api/admin/users/:id/face-capture',strictLimiter,requireAdmin,async(req,res)=>{res.setHeader('Cache-Control','no-store');try{if(!/^\d{1,12}$/.test(String(req.params.id)))return res.status(400).json({error:'bad_user_id'});const capture=await authSecurity.readFace(req.params.id);if(!capture)return res.status(404).json({error:'face_capture_not_found'});try{logSecurity(req,{kind:'admin_face_view',severity:'info',detail:'قراءة صورة وجه لمراجعة الهوية',meta:{userId:req.params.id}});}catch(_){}res.json({ok:true,...capture});}catch(e){res.status(e.status||503).json({error:e.publicCode||'face_read_failed'});}});
 /* ================= نظام الإحالات (Referral Program) ================= */
 const REFERRAL_CURRENCY = 'USDT';
-const REFERRAL_REWARD = (() => { const n = Number(process.env.REFERRAL_REWARD_USDT || 5); return (isFinite(n) && n > 0) ? Math.min(n, 10000) : 0; })();
+// جائزة السحب على الإحالات = 100 USDT. تُمنح يدوياً من لوحة الإدارة لفائز واحد فقط لكل إحالة.
+const REFERRAL_PRIZE = (() => { const n = Number(process.env.REFERRAL_PRIZE_USDT || 100); return (isFinite(n) && n > 0) ? Math.min(n, 10000) : 0; })();
+// أُلغي المنح التلقائي (كان 5 USDT لكل صديق) — الإدارة وحدها تختار الفائز.
+const REFERRAL_REWARD = 0;
 const REFERRAL_CODE_RE = /^[A-Z0-9]{5,20}$/;
 function normalizeReferralCode(v) {
   const s = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -8840,46 +8843,44 @@ function refMaskEmail(v) {
   if (i <= 0) return '';
   return s.slice(0, Math.min(2, i)) + '•••' + s.slice(i);
 }
-// منح مكافأة الإحالة لصاحب الدعوة بعد توثيق صديقه (مرة واحدة فقط لكل إحالة)
-async function settleReferralReward(referralId) {
-  if (!(REFERRAL_REWARD > 0)) return false;
+// أُلغي المنح التلقائي: لم يعد هناك رصيد يُضاف عند توثيق الصديق. الإدارة تختار الفائز يدوياً.
+async function settleReferralReward() { return false; }
+// منح جائزة السحب (100 USDT) لصاحب الدعوة — تنفّذها الإدارة فقط من لوحة الإدارة، مرة واحدة لكل إحالة.
+async function awardReferralPrize(referralId, adminLabel) {
+  const amount = REFERRAL_PRIZE;
+  if (!(amount > 0)) return { ok: false, error: 'prize_disabled' };
   try {
-    const [rows] = await pool.query("SELECT r.id, r.referrer_id, r.status, r.credited_at, u.status AS referrer_status, u.name AS referrer_name, u.email AS referrer_email FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.id = ? LIMIT 1", [referralId]);
+    const [rows] = await pool.query("SELECT r.id, r.referrer_id, r.referred_id, r.status, r.credited_at, u.name AS referrer_name, u.email AS referrer_email, u.status AS referrer_status FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.id = ? LIMIT 1", [Number(referralId)]);
     const r = rows[0];
-    if (!r || r.credited_at || r.status !== 'qualified' || String(r.referrer_status) !== 'approved') return false;
+    if (!r) return { ok: false, error: 'not_found' };
+    if (Number(r.credited_at) > 0) return { ok: false, error: 'already_awarded' };
     const now = Date.now();
-    const [up] = await pool.query("UPDATE referrals SET credited_at = ?, reward_amount = ?, reward_currency = ? WHERE id = ? AND credited_at = 0 AND status = 'qualified'", [now, REFERRAL_REWARD, REFERRAL_CURRENCY, referralId]);
-    if (!up.affectedRows) return false;
+    const [up] = await pool.query('UPDATE referrals SET credited_at = ?, reward_amount = ?, reward_currency = ? WHERE id = ? AND credited_at = 0', [now, amount, REFERRAL_CURRENCY, r.id]);
+    if (!up || !up.affectedRows) return { ok: false, error: 'already_awarded' };
     try {
-      try { store.ensureUser(String(r.referrer_id), { uid: Number(r.referrer_id), name: r.referrer_name || '', email: r.referrer_email || '', status: 'approved' }); } catch (_) {}
-      store.addDeposit(r.referrer_id, { amount: REFERRAL_REWARD, currency: REFERRAL_CURRENCY, kind: 'referral', from: 'REFERRAL', fromName: 'مكافأة الإحالة', note: 'مكافأة إحالة — صديق موثّق' });
-      store.addTransaction(r.referrer_id, { type: 'referral_reward', amount: REFERRAL_REWARD, currency: REFERRAL_CURRENCY, counterparty: 'مكافأة الإحالة', note: 'مكافأة إحالة صديق' });
-      store.addNotification(r.referrer_id, { title: '🎁 مكافأة إحالة', kind: 'money', body: 'تمت إضافة ' + REFERRAL_REWARD + ' ' + REFERRAL_CURRENCY + ' إلى رصيدك بعد توثيق صديق دعوته برابط الإحالة.' });
+      try { store.ensureUser(String(r.referrer_id), { uid: Number(r.referrer_id), name: r.referrer_name || '', email: r.referrer_email || '', status: r.referrer_status || 'approved' }); } catch (_) {}
+      store.addDeposit(r.referrer_id, { amount: amount, currency: REFERRAL_CURRENCY, kind: 'referral_prize', from: 'REFERRAL_PRIZE', fromName: 'جائزة السحب — الإحالات', note: 'جائزة السحب على ' + amount + ' ' + REFERRAL_CURRENCY + ' — اختيار الإدارة' });
+      store.addTransaction(r.referrer_id, { type: 'referral_prize', amount: amount, currency: REFERRAL_CURRENCY, counterparty: 'جائزة السحب — الإحالات', note: 'جائزة السحب على ' + amount + ' ' + REFERRAL_CURRENCY });
+      store.addNotification(r.referrer_id, { title: '🏆 جائزة السحب — ' + amount + ' ' + REFERRAL_CURRENCY, kind: 'money', body: 'مبروك! اخترتك الإدارة للفوز بجائزة السحب على ' + amount + ' ' + REFERRAL_CURRENCY + ' بعد دعوتك أصدقاءك. تمت إضافة الجائزة إلى رصيدك.' });
     } catch (e) {
-      await pool.query('UPDATE referrals SET credited_at = 0 WHERE id = ? AND credited_at = ?', [referralId, now]).catch(() => {});
+      await pool.query('UPDATE referrals SET credited_at = 0, reward_amount = 0 WHERE id = ? AND credited_at = ?', [r.id, now]).catch(() => {});
       throw e;
     }
-    try { logOps(null, { user: { id: String(r.referrer_id) }, category: 'referral', kind: 'referral_reward', status: 'ok', detail: 'مكافأة إحالة', meta: { referralId: r.id, amount: REFERRAL_REWARD, currency: REFERRAL_CURRENCY } }); } catch (e) {}
-    return true;
-  } catch (e) { console.warn('[referral] settle', e && e.message); return false; }
+    try { logOps(null, { user: { id: String(r.referrer_id) }, category: 'referral', kind: 'referral_prize', status: 'ok', detail: 'جائزة السحب على الإحالات', meta: { referralId: r.id, amount: amount, currency: REFERRAL_CURRENCY, admin: adminLabel || 'admin' } }); } catch (e) {}
+    return { ok: true, referralId: r.id, referrerId: r.referrer_id, amount: amount, currency: REFERRAL_CURRENCY };
+  } catch (e) { console.warn('[referral] award', e && e.message); return { ok: false, error: 'award_failed' }; }
 }
-// عند اعتماد حساب: إن كان مُحالاً من صديق → تأهيل الإحالة ومحاولة منح المكافأة
+// عند اعتماد حساب: إن كان مُحالاً من صديق → يُعلَّم «داخل السحب». لا تُمنح أي جائزة تلقائياً.
 async function qualifyReferral(referredId) {
   try {
     const id = Number(referredId);
     const [rows] = await pool.query("SELECT id FROM referrals WHERE referred_id = ? AND status = 'pending' LIMIT 1", [id]);
     if (!rows.length) return;
     await pool.query("UPDATE referrals SET status = 'qualified', qualified_at = ? WHERE referred_id = ? AND status = 'pending'", [Date.now(), id]);
-    await settleReferralReward(rows[0].id);
   } catch (e) { console.warn('[referral] qualify', e && e.message); }
 }
-// عند اعتماد صاحب الدعوة: امنح أي مكافآت مؤهّلة كانت بانتظار توثيقه
-async function settleReferrer(referrerId) {
-  try {
-    const [rows] = await pool.query("SELECT id FROM referrals WHERE referrer_id = ? AND status = 'qualified' AND credited_at = 0 ORDER BY id ASC LIMIT 50", [Number(referrerId)]);
-    for (const r of rows) await settleReferralReward(r.id);
-  } catch (e) { console.warn('[referral] settle referrer', e && e.message); }
-}
+// أُلغي المنح التلقائي لصاحب الدعوة — لا شيء يُمنح عند الاعتماد؛ الإدارة تختار الفائز.
+async function settleReferrer() { return; }
 
 // حفظ كود الإحالة من رابط الدعوة (register.html?ref=CODE) في كوكي لمدة 30 يوماً
 app.use((req, res, next) => {
@@ -8911,7 +8912,7 @@ app.get('/api/referral/me', requireUser, async (req, res) => {
         email: refMaskEmail(r.email),
         status: r.credited_at ? 'rewarded' : (r.status === 'qualified' ? 'qualified' : 'pending'),
         accountStatus: r.user_status || 'pending',
-        reward: r.credited_at ? Number(r.reward_amount) : (r.status === 'qualified' ? REFERRAL_REWARD : 0),
+        reward: r.credited_at ? Number(r.reward_amount) : 0,
         rewardCurrency: r.reward_currency || REFERRAL_CURRENCY,
         createdAt: Number(r.created_at) || 0,
         qualifiedAt: Number(r.qualified_at) || 0,
@@ -8932,7 +8933,7 @@ app.get('/api/referral/me', requireUser, async (req, res) => {
     res.json({
       ok: true, code,
       link: referralBaseUrl(req) + '/register.html?ref=' + encodeURIComponent(code),
-      reward: { amount: REFERRAL_REWARD, currency: REFERRAL_CURRENCY },
+      reward: { amount: REFERRAL_PRIZE, currency: REFERRAL_CURRENCY, manual: true },
       stats: {
         invited: invited.length,
         pending: invited.filter(function (x) { return x.status === 'pending'; }).length,
@@ -8984,6 +8985,78 @@ app.post('/api/referral/apply', requireUser, async (req, res) => {
     console.error('[referral/apply]', e && e.message);
     res.status(503).json({ ok: false, error: 'referral_unavailable' });
   }
+});
+
+/* ================= إدارة الإحالات (لوحة الإدارة) =================
+   GET  /api/admin/referrals            → من شارك؟ كم صديق سجّل عبر رابطه؟ ومن دخل السحب ومن فاز؟
+   POST /api/admin/referrals/:id/award  → منح جائزة السحب (100 USDT) يدوياً لإحالة يختارها الأدمن. */
+app.get('/api/admin/referrals', strictLimiter, requireAdmin, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const [rows] = await pool.query(
+      'SELECT r.id, r.referrer_id, r.code, r.status, r.created_at, r.qualified_at, r.credited_at, r.reward_amount, r.reward_currency, ' +
+      'p.name AS referrer_name, p.username AS referrer_username, p.email AS referrer_email, p.referral_code AS referrer_code, p.status AS referrer_status, ' +
+      'u.name AS referred_name, u.username AS referred_username, u.email AS referred_email, u.status AS referred_status, u.created_at AS referred_created_at ' +
+      'FROM referrals r JOIN users p ON p.id = r.referrer_id LEFT JOIN users u ON u.id = r.referred_id ' +
+      'ORDER BY r.created_at DESC LIMIT 3000');
+    const map = new Map();
+    for (const r of rows) {
+      const rid = Number(r.referrer_id);
+      let g = map.get(rid);
+      if (!g) {
+        g = {
+          referrerId: rid,
+          name: r.referrer_name || r.referrer_username || ('# ' + rid),
+          email: r.referrer_email || '',
+          code: r.referrer_code || '',
+          accountStatus: r.referrer_status || '',
+          invited: 0, qualified: 0, awarded: 0, totalAwarded: 0, friends: [],
+        };
+        map.set(rid, g);
+      }
+      const awarded = Number(r.credited_at) > 0;
+      const qualified = awarded || r.status === 'qualified';
+      g.invited += 1;
+      if (qualified) g.qualified += 1;
+      if (awarded) { g.awarded += 1; g.totalAwarded += Number(r.reward_amount) || 0; }
+      g.friends.push({
+        id: Number(r.id),
+        name: r.referred_name || r.referred_username || '—',
+        email: r.referred_email || '',
+        accountStatus: r.referred_status || 'pending',
+        status: awarded ? 'rewarded' : (r.status === 'qualified' ? 'qualified' : 'pending'),
+        createdAt: Number(r.created_at) || 0,
+        qualifiedAt: Number(r.qualified_at) || 0,
+        awardedAt: Number(r.credited_at) || 0,
+        amount: awarded ? Number(r.reward_amount) || 0 : 0,
+        currency: r.reward_currency || REFERRAL_CURRENCY,
+      });
+    }
+    const groups = Array.from(map.values()).sort(function (a, b) { return (b.invited - a.invited) || (a.name > b.name ? 1 : -1); });
+    const totals = groups.reduce(function (t, g) { t.referrers += 1; t.invited += g.invited; t.qualified += g.qualified; t.awarded += g.awarded; t.totalAwarded += g.totalAwarded; return t; }, { referrers: 0, invited: 0, qualified: 0, awarded: 0, totalAwarded: 0 });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, prize: { amount: REFERRAL_PRIZE, currency: REFERRAL_CURRENCY }, groups: groups, totals: totals, generatedAt: Date.now() });
+  } catch (e) { console.error('[admin/referrals]', e && e.message); res.status(503).json({ ok: false, error: 'referral_unavailable' }); }
+});
+
+app.post('/api/admin/referrals/:id/award', strictLimiter, requireAdmin, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: 'bad_referral_id' });
+    const out = await awardReferralPrize(id, (req.admin && (req.admin.email || req.admin.name)) || 'admin');
+    if (!out.ok) {
+      const code = out.error === 'already_awarded' ? 409 : (out.error === 'not_found' ? 404 : (out.error === 'prize_disabled' ? 400 : 503));
+      return res.status(code).json({ ok: false, error: out.error });
+    }
+    try {
+      const [rr] = await pool.query('SELECT p.email AS referrer_email, p.name AS referrer_name, p.id AS referrer_id FROM referrals r JOIN users p ON p.id = r.referrer_id WHERE r.id = ? LIMIT 1', [id]);
+      const pr = rr[0] || {};
+      store.logAdmin && store.logAdmin({ admin: 'admin', action: 'referral_award', targetId: String(pr.referrer_id || out.referrerId || ''), targetEmail: pr.referrer_email || '', targetName: pr.referrer_name || '', note: 'منح جائزة السحب على الإحالات ' + out.amount + ' ' + out.currency + ' (إحالة #' + id + ')' });
+    } catch (e) {}
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, referralId: out.referralId, amount: out.amount, currency: out.currency });
+  } catch (e) { console.error('[admin/referrals/award]', e && e.message); res.status(503).json({ ok: false, error: 'award_failed' }); }
 });
 
 /* ================= تداول الأسهم والتمويل التقليدي (Stocks / TradFi) =================
