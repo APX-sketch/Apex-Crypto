@@ -8,7 +8,7 @@
   'use strict';
   var BASE = '/api/admin/predict-pool';
   var root = null, pageEl = null, timer = null, loading = false;
-  var S = { sum: null, matches: [], fees: [], feePct: 5, busy: '', msg: '', err: '', feeMsg: '' };
+  var S = { sum: null, matches: [], fees: [], dist: [], distTotals: null, feePct: 5, busy: '', msg: '', err: '', feeMsg: '' };
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; });
@@ -71,7 +71,7 @@
       '.ppa-wrap .ppa-set input:focus{border-color:var(--gold2)}' +
       '.ppa-wrap .ppa-set small{color:var(--muted);font-size:12px}' +
       '.ppa-wrap .ppa-tbl{width:100%;overflow-x:auto}' +
-      '.ppa-wrap .ppa-tbl table{min-width:760px}' +
+      '.ppa-wrap .ppa-tbl table{min-width:1080px}' +
       '.ppa-wrap th,.ppa-wrap td{padding:10px 12px;font-size:12.5px;text-align:right;border-bottom:1px solid var(--border);white-space:nowrap}' +
       '.ppa-wrap th{color:var(--muted);font-weight:700;background:var(--panel2)}' +
       '.ppa-wrap td b{font-weight:800}' +
@@ -92,6 +92,76 @@
     var st = m.status || 'open';
     var cls = st === 'live' ? 'warn' : (st === 'ended' || st === 'locked' ? 'bad' : '');
     return '<span class="ppa-pill ' + cls + '">' + esc(STATUS_AR[st] || st) + '</span>';
+  }
+  function winLabel(w) { return w === 'home' ? 'فوز الأول' : w === 'draw' ? 'تعادل' : w === 'away' ? 'فوز الثاني' : w === 'void' ? 'إلغاء' : '—'; }
+  function distHtml() {
+    var rows = S.dist || [];
+    if (!rows.length) return '<div class="ppa-empty">ما في مباريات مُسوّاة بعد — أول تسوية لمباراة فيها مجمّع بيظهر توزيعها هون.</div>';
+    var body = rows.map(function (r) {
+      var pk = r.picks || {};
+      var line = function (label, k) {
+        var p = pk[k] || { amount: 0, payout: 0, bets: 0 };
+        return '<span class="ppa-sub">' + label + ' <span class="ppa-num">$' + money(p.amount) + '</span> · ' + (p.bets || 0) + ' رهان' +
+          (p.payout > 0 ? ' → <span class="ppa-num">$' + money(p.payout) + '</span>' : '') + '</span>';
+      };
+      var res = r.noWinner
+        ? '<span class="ppa-pill bad">بلا فائز · المجمّع للمنصة</span>'
+        : (r.winner === 'void' ? '<span class="ppa-pill bad">ملغاة · استرجاع</span>' : '<span class="ppa-pill ok">' + winLabel(r.winner) + '</span>');
+      return '<tr>' +
+        '<td><b>' + esc(r.title) + '</b><span class="ppa-sub">' + esc(r.league) + (r.score ? (' · ' + r.score[0] + '-' + r.score[1]) : '') + '</span></td>' +
+        '<td class="ppa-num">$' + money(r.totalPool) + '<span class="ppa-sub">' + (r.betCount || 0) + ' رهان · ' + (r.users || 0) + ' مشارك</span></td>' +
+        '<td class="ppa-num"><b style="color:var(--gold1)">$' + money(r.feeAmount) + '</b>' + (r.noWinner ? '<span class="ppa-sub">100% من المجمّع</span>' : '<span class="ppa-sub">' + (Math.round((Number(r.feeRate) || 0) * 10000) / 100) + '%</span>') + '</td>' +
+        '<td class="ppa-num">$' + money(r.payoutPool) + '</td>' +
+        '<td class="ppa-num">$' + money(r.paid) + '</td>' +
+        '<td>' + (r.winners || 0) + '<span class="ppa-sub">خاسرون: ' + (r.losers || 0) + (r.refundedBets ? (' · مسترجعون: ' + r.refundedBets) : '') + '</span></td>' +
+        '<td>' + res + '</td>' +
+        '<td>' + line('١', 'home') + line('X', 'draw') + line('٢', 'away') + '</td>' +
+        '<td>' + when(r.settledAt) + '</td></tr>';
+    }).join('');
+    var t = S.distTotals || {};
+    var foot = '<tr style="background:var(--panel2);font-weight:900">' +
+      '<td>الإجمالي (' + (t.matches || rows.length) + ' مباراة)</td>' +
+      '<td class="ppa-num">$' + money(t.totalPool) + '</td>' +
+      '<td class="ppa-num">$' + money(t.feeAmount) + '</td>' +
+      '<td class="ppa-num">$' + money(t.payoutPool) + '</td>' +
+      '<td class="ppa-num">$' + money(t.paid) + '</td>' +
+      '<td>رابحون: ' + (t.winners || 0) + '</td>' +
+      '<td>' + (t.noWinnerMatches ? (t.noWinnerMatches + ' بلا فائز') : '—') + '</td>' +
+      '<td class="ppa-num">' + (t.bets || 0) + ' رهان</td>' +
+      '<td>—</td></tr>';
+    return '<table><thead><tr>' +
+      '<th>المباراة</th><th>المجمّع</th><th>عمولة المنصة (صافيها)</th><th>مجموع التوزيع للفائزين</th><th>المدفوع فعلياً</th>' +
+      '<th>رابحون / خاسرون</th><th>النتيجة</th><th>توزيع الخيارات (مجمّع ← مدفوع)</th><th>تاريخ التسوية</th>' +
+      '</tr></thead><tbody>' + body + foot + '</tbody></table>';
+  }
+  function distCsv() {
+    var rows = S.dist || [];
+    var t = S.distTotals || {};
+    var lines = [['المباراة', 'الدوري', 'النتيجة', 'إجمالي المجمّع', 'نسبة العمولة %', 'عمولة المنصة', 'مجموع التوزيع للفائزين', 'المدفوع فعلياً', 'عدد الرهانات', 'عدد المشاركين', 'رابحون', 'خاسرون', 'مسترجعون', 'مجمّع الأول', 'مجمّع التعادل', 'مجمّع الثاني', 'الفائز / الحالة', 'تاريخ التسوية']];
+    rows.forEach(function (r) {
+      var pk = r.picks || {};
+      lines.push([
+        r.title, r.league, r.score ? (r.score[0] + '-' + r.score[1]) : '',
+        Number(r.totalPool || 0).toFixed(2),
+        (Math.round((Number(r.feeRate) || 0) * 10000) / 100),
+        Number(r.feeAmount || 0).toFixed(2), Number(r.payoutPool || 0).toFixed(2), Number(r.paid || 0).toFixed(2),
+        r.betCount || 0, r.users || 0, r.winners || 0, r.losers || 0, r.refundedBets || 0,
+        Number((pk.home || {}).amount || 0).toFixed(2), Number((pk.draw || {}).amount || 0).toFixed(2), Number((pk.away || {}).amount || 0).toFixed(2),
+        r.noWinner ? 'بلا فائز — المجمّع للمنصة' : (r.winner === 'void' ? 'ملغاة — استرجاع' : winLabel(r.winner)),
+        r.settledAt ? new Date(Number(r.settledAt)).toISOString().replace('T', ' ').slice(0, 16) : ''
+      ]);
+    });
+    lines.push([]);
+    lines.push(['الإجمالي', '', '', Number(t.totalPool || 0).toFixed(2), '', Number(t.feeAmount || 0).toFixed(2), Number(t.payoutPool || 0).toFixed(2), Number(t.paid || 0).toFixed(2), t.bets || 0, '', t.winners || 0, t.losers || 0, '', '', '', '', '', '']);
+    var csv = '\uFEFF' + lines.map(function (row) { return row.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(','); }).join('\r\n');
+    try {
+      var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'predict-pool-distribution-' + new Date().toISOString().slice(0, 10) + '.csv';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    } catch (e) { S.err = 'تعذّر إنشاء الملف'; render(); }
   }
   function winnerAr(m) {
     if (!m.settled) return '';
@@ -165,6 +235,11 @@
             : '<div class="ppa-empty">ما في مباريات مسجّلة بعد — أول ما يفتح مستخدم صفحة «توقّع» بيظهر جدول المباريات هون.</div>') + '</div>' +
         '</div>' +
         '<div class="card ppa-card">' +
+          '<div class="card-h"><b>جدول توزيع الأرباح والعمولات لكل مباراة</b><div class="sp"></div>' +
+            '<button class="btn ghost sm" type="button" data-ppa="dl-dist">تنزيل Excel/CSV</button></div>' +
+          '<div class="ppa-tbl">' + distHtml() + '</div>' +
+        '</div>' +
+        '<div class="card ppa-card">' +
           '<div class="card-h"><b>سجل العمولات (prediction_pool_admin_fees)</b><div class="sp"></div><span class="ppa-sub">آخر ' + (S.fees || []).length + ' تسوية</span></div>' +
           '<div class="ppa-tbl">' + (frows
             ? '<table><thead><tr><th>المباراة</th><th>إجمالي المجمّع</th><th>النسبة</th><th>العمولة</th><th>مجموع التوزيع</th><th>التاريخ</th></tr></thead><tbody>' + frows + '</tbody></table>'
@@ -195,9 +270,10 @@
     if (loading) return;
     loading = true;
     if (!quiet) { S.err = ''; }
-    Promise.all([api('/summary'), api('/matches'), api('/fees?limit=80'), api('/settings')]).then(function (a) {
+    Promise.all([api('/summary'), api('/matches'), api('/fees?limit=80'), api('/settings'), api('/distribution?limit=60')]).then(function (a) {
       loading = false;
       S.sum = a[0]; S.matches = a[1].matches || []; S.fees = a[2].fees || [];
+      S.dist = (a[4] && a[4].rows) || []; S.distTotals = (a[4] && a[4].totals) || null;
       S.feePct = Math.round(Number(a[3].feePct) * 100) / 100;
       render();
     }).catch(function (e) {
@@ -220,6 +296,7 @@
       }).catch(function (e) { S.busy = ''; S.err = errText(e); render(); });
       return;
     }
+    if (a === 'dl-dist') { distCsv(); return; }
     if (a === 'rescan') {
       S.busy = 'rescan'; S.err = ''; S.msg = ''; render();
       api('/settle', {}).then(function () {

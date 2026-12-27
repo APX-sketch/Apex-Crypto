@@ -5452,6 +5452,616 @@ app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportRe
 
 /* WALLET_FINANCIAL_INTEGRATION_END */
 
+/* ===== PREDICT_POOL_START =====
+   نظام توقعات المباريات (Pool) — مراهنة مجمّعة 1X2 فوق بطاقات «توقّع» نفسها:
+   • الخيارات: home (فوز الفريق الأول) / draw (تعادل) / away (فوز الفريق الثاني).
+   • كل توقّع يخصم من رصيد USDT الفعلي (نفس kv_store + wx_ledger/wx_balances/wallets).
+   • تُقفل التوقعات تلقائياً عند kickoff_at + 10 دقائق أو عند locked/finished/void — المنع من السيرفر (409 predictions_locked).
+   • التسوية: total_pool → fee_amount = round(total_pool × fee_rate) → payout_pool يوزّع على أصحاب الخيار الفائز
+     بنسبة (stake / winning_pool) × payout_pool. لا فائز (winning_pool = 0) → كامل المجمّع للمنصة (fee_amount = total_pool, payout_pool = 0). إلغاء المباراة (void) → إرجاع كامل بلا عمولة.
+   • عمولة المنصة تُسجّل في prediction_pool_admin_fees (match_id, total_pool, fee_rate, fee_amount, created_at).
+   • تسوية تلقائية كل دقيقة + مسارات أدمن للعرض والتسوية/الإلغاء وضبط نسبة العمولة.
+   ===== PREDICT_POOL_END ===== */
+{
+  const PP_SOURCE = 'http://127.0.0.1:' + PORT;
+  const PP_LOCK_GRACE_MS = 10 * 60 * 1000;      // قفل التوقعات بعد 10 دقائق من البداية
+  const PP_MIN_UNITS = 100000000n;              // 1 USDT
+  const PP_MAX_UNITS = 1000000000000n * 100000000n;
+  const PP_PICKS = ['home', 'draw', 'away'];
+  const PP_PICK_COL = { home: 'home_pool', draw: 'draw_pool', away: 'away_pool' };
+  const PP_PICK_AR = { home: 'فوز الفريق الأول', draw: 'تعادل', away: 'فوز الفريق الثاني' };
+  const PP_PICK_SHORT = { home: '1', draw: 'X', away: '2' };
+
+  /* ---------- الجداول ---------- */
+  let ppInitP = null;
+  function ppInit() {
+    if (ppInitP) return ppInitP;
+    ppInitP = (async () => {
+      await pool.query("CREATE TABLE IF NOT EXISTS prediction_pool_matches (match_id VARCHAR(64) NOT NULL, day_key VARCHAR(10) NOT NULL DEFAULT '', league VARCHAR(160) NOT NULL DEFAULT '', home_name VARCHAR(160) NOT NULL DEFAULT '', away_name VARCHAR(160) NOT NULL DEFAULT '', kickoff_at BIGINT NOT NULL DEFAULT 0, status VARCHAR(16) NOT NULL DEFAULT 'open', score_home INT NULL, score_away INT NULL, home_pool DECIMAL(30,8) NOT NULL DEFAULT 0, draw_pool DECIMAL(30,8) NOT NULL DEFAULT 0, away_pool DECIMAL(30,8) NOT NULL DEFAULT 0, total_pool DECIMAL(30,8) NOT NULL DEFAULT 0, fee_rate DECIMAL(6,4) NULL, fee_amount DECIMAL(30,8) NULL, payout_pool DECIMAL(30,8) NULL, winner VARCHAR(8) NULL, settled_at BIGINT NULL, settlement_key VARCHAR(96) NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (match_id), UNIQUE KEY uq_pp_settlement_key (settlement_key), KEY idx_pp_day (day_key), KEY idx_pp_kickoff (kickoff_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      await pool.query("CREATE TABLE IF NOT EXISTS prediction_pool_bets (bet_id VARCHAR(48) NOT NULL, match_id VARCHAR(64) NOT NULL, user_id VARCHAR(64) NOT NULL, pick VARCHAR(8) NOT NULL, amount DECIMAL(30,8) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'pending', payout DECIMAL(30,8) NOT NULL DEFAULT 0, request_key VARCHAR(80) NOT NULL, created_at BIGINT NOT NULL, settled_at BIGINT NULL, PRIMARY KEY (bet_id), UNIQUE KEY uq_pp_bet_request (user_id, request_key), KEY idx_pp_bet_match (match_id, status), KEY idx_pp_bet_user (user_id, created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      await pool.query("CREATE TABLE IF NOT EXISTS prediction_pool_admin_fees (id BIGINT NOT NULL AUTO_INCREMENT, match_id VARCHAR(64) NOT NULL, league VARCHAR(160) NOT NULL DEFAULT '', title VARCHAR(260) NOT NULL DEFAULT '', total_pool DECIMAL(30,8) NOT NULL, fee_rate DECIMAL(6,4) NOT NULL, fee_amount DECIMAL(30,8) NOT NULL, payout_pool DECIMAL(30,8) NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (id), UNIQUE KEY uq_pp_fee_match (match_id), KEY idx_pp_fee_created (created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      await pool.query("CREATE TABLE IF NOT EXISTS prediction_pool_settings (k VARCHAR(64) NOT NULL, v VARCHAR(255) NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (k)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      await pool.query("INSERT IGNORE INTO prediction_pool_settings (k,v,updated_at) VALUES ('fee_bps',?,?)", [String(ppEnvBps()), Date.now()]);
+    })().catch((e) => { ppInitP = null; throw e; });
+    return ppInitP;
+  }
+
+  /* ---------- نسبة العمولة: PREDICTION_FEE_RATE (افتراضي 5%) أو من لوحة الأدمن ---------- */
+  function ppEnvBps() {
+    const v = Number(process.env.PREDICTION_FEE_RATE);
+    return Number.isFinite(v) && v >= 0 && v <= 0.5 ? Math.round(v * 10000) : 500;
+  }
+  let ppFeeCache = { at: 0, bps: null };
+  async function ppFeeBps() {
+    if (ppFeeCache.bps != null && Date.now() - ppFeeCache.at < 5000) return ppFeeCache.bps;
+    await ppInit();
+    let bps = ppEnvBps();
+    try {
+      const [r] = await pool.query("SELECT v FROM prediction_pool_settings WHERE k='fee_bps'");
+      if (r && r.length) { const n = parseInt(String(r[0].v), 10); if (Number.isFinite(n) && n >= 0 && n <= 5000) bps = n; }
+    } catch (_) {}
+    ppFeeCache = { at: Date.now(), bps };
+    return bps;
+  }
+
+  /* ---------- مصادقة (نفس نمط مسارات التوقّعات: كوكي أو هيدر) ---------- */
+  async function ppAuth(req, res, next) {
+    try {
+      const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
+      if (!tok || !sidAccepted(tok.id, tok.sid)) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      const dbu = await dbGetUserById(tok.id);
+      if (!dbu) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      if (dbu.status === 'banned') return res.status(403).json({ ok: false, error: 'banned' });
+      req.user = { id: String(dbu.id), uid: dbu.id, email: dbu.email, name: dbu.name || dbu.username || dbu.email, status: dbu.status || 'pending' };
+      return next();
+    } catch (e) { return res.status(401).json({ ok: false, error: 'unauthorized' }); }
+  }
+  function ppOptionalUserId(req) {
+    try { const tok = verifyUserToken(bearer(req) || tokenFromRequest(req)); if (!tok || !sidAccepted(tok.id, tok.sid)) return null; return String(tok.id); } catch (_) { return null; }
+  }
+
+  /* ---------- جلب المباريات من محرّك «توقّع» الحالي (loopback) ---------- */
+  async function ppSourceJson(path) {
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
+    try { const r = await fetch(PP_SOURCE + path, { signal: ctl.signal, headers: { Accept: 'application/json' } }); if (!r || !r.ok) return null; return await r.json(); }
+    catch (_) { return null; } finally { clearTimeout(tm); }
+  }
+  function ppNormMatch(m) {
+    if (!m || !m.id) return null;
+    const st = String(m.status || '').toLowerCase();
+    let status = 'open';
+    if (['ft', 'finished', 'ended', 'aet', 'pen'].includes(st)) status = 'finished';
+    else if (['live', 'inplay', 'in_play'].includes(st)) status = 'live';
+    else if (/postp|cancel|void|aband|suspend/.test(st)) status = 'void';
+    const sc = Array.isArray(m.score) && m.score.length >= 2 && m.score[0] != null && m.score[1] != null ? [Number(m.score[0]), Number(m.score[1])] : null;
+    return {
+      id: String(m.id).slice(0, 64),
+      league: String(m.league || '').slice(0, 160),
+      home: String((m.home && (m.home.name || m.home.short)) || '').slice(0, 160),
+      away: String((m.away && (m.away.name || m.away.short)) || '').slice(0, 160),
+      kickoff: Number(m.kickoff) || 0,
+      status,
+      score: sc && Number.isFinite(sc[0]) && Number.isFinite(sc[1]) ? sc : null
+    };
+  }
+  async function ppFetchDay(day) {
+    const b = await ppSourceJson('/api/predict/matches?day=' + encodeURIComponent(day));
+    if (!b) return null;
+    const out = [], seen = {};
+    (b.leagues || []).forEach((l) => (l.matches || []).forEach((m) => { const n = ppNormMatch(m); if (n && !seen[n.id]) { seen[n.id] = 1; out.push(n); } }));
+    (Array.isArray(b.matches) ? b.matches : []).forEach((m) => { const n = ppNormMatch(m); if (n && !seen[n.id]) { seen[n.id] = 1; out.push(n); } });
+    return out;
+  }
+  async function ppFetchMatch(id) {
+    const b = await ppSourceJson('/api/predict/match/' + encodeURIComponent(id));
+    return b && b.match ? ppNormMatch(b.match) : null;
+  }
+  async function ppUpsert(m, day, conn) {
+    if (!m) return;
+    const q = conn || pool; const now = Date.now();
+    const sh = m.score ? m.score[0] : null, sa = m.score ? m.score[1] : null;
+    await q.query(
+      "INSERT INTO prediction_pool_matches (match_id,day_key,league,home_name,away_name,kickoff_at,status,score_home,score_away,home_pool,draw_pool,away_pool,total_pool,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,0,0,0,0,?,?) " +
+      "ON DUPLICATE KEY UPDATE day_key=IF(VALUES(day_key)<>'',VALUES(day_key),day_key), league=IF(VALUES(league)<>'',VALUES(league),league), home_name=IF(VALUES(home_name)<>'',VALUES(home_name),home_name), away_name=IF(VALUES(away_name)<>'',VALUES(away_name),away_name), kickoff_at=IF(VALUES(kickoff_at)>0,VALUES(kickoff_at),kickoff_at), status=IF(settled_at IS NULL, IF(status='locked' AND VALUES(status) IN ('open','live'),'locked',VALUES(status)), status), score_home=IF(VALUES(score_home) IS NULL,score_home,VALUES(score_home)), score_away=IF(VALUES(score_away) IS NULL,score_away,VALUES(score_away)), updated_at=VALUES(updated_at)",
+      [m.id, String(day || '').slice(0, 10), m.league, m.home, m.away, m.kickoff, m.status, sh, sa, now, now]
+    );
+  }
+
+  /* ---------- القفل ---------- */
+  function ppIsLocked(row, now) {
+    if (!row) return true;
+    if (row.settled_at) return true;
+    const st = String(row.status || '');
+    if (st === 'locked' || st === 'finished' || st === 'void') return true;
+    const ko = Number(row.kickoff_at) || 0;
+    return ko > 0 && (now || Date.now()) >= ko + PP_LOCK_GRACE_MS;
+  }
+  function ppStatusOf(row) {
+    if (!row) return 'open';
+    if (row.settled_at) return row.status === 'void' ? 'void' : 'finished';
+    const st = String(row.status || 'open');
+    if (st === 'void' || st === 'finished' || st === 'locked') return st;
+    const ko = Number(row.kickoff_at) || 0;
+    if (ko > 0 && Date.now() >= ko + PP_LOCK_GRACE_MS) return 'ended';
+    return st === 'live' ? 'live' : 'open';
+  }
+
+  /* ---------- تمثيل JSON ---------- */
+  function ppR8(n) { return Math.round((Number(n) || 0) * 1e8) / 1e8; }
+  function ppMatchJson(row, my) {
+    const pools = { home: Number(row.home_pool) || 0, draw: Number(row.draw_pool) || 0, away: Number(row.away_pool) || 0 };
+    const total = Number(row.total_pool) || (pools.home + pools.draw + pools.away);
+    const st = ppStatusOf(row);
+    return {
+      id: row.match_id, league: row.league || '', home: { name: row.home_name || '' }, away: { name: row.away_name || '' },
+      kickoff: Number(row.kickoff_at) || 0, status: st, open: !ppIsLocked(row), locked: ppIsLocked(row),
+      closeAt: (Number(row.kickoff_at) || 0) + PP_LOCK_GRACE_MS, pools: pools, totalPool: ppR8(total),
+      settled: !!row.settled_at, winner: row.winner || null,
+      score: row.score_home != null && row.score_away != null ? [Number(row.score_home), Number(row.score_away)] : null,
+      my: my || null
+    };
+  }
+  function ppBetJson(b) {
+    if (!b) return null;
+    return {
+      id: b.bet_id, matchId: b.match_id, pick: b.pick, pickLabel: PP_PICK_AR[b.pick] || b.pick, pickShort: PP_PICK_SHORT[b.pick] || '',
+      amount: Number(b.amount) || 0, status: b.status, payout: Number(b.payout) || 0,
+      createdAt: Number(b.created_at) || 0, settledAt: b.settled_at ? Number(b.settled_at) : null,
+      title: b.home_name ? ((b.home_name || '') + ' × ' + (b.away_name || '')) : (b.title || '')
+    };
+  }
+  function ppToday() {
+    const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function ppFail(res, e) {
+    const m = String((e && e.message) || e || '');
+    const map = {
+      predictions_locked: 409, insufficient_balance: 409, match_not_found: 404, bad_pick: 400, invalid_amount: 400,
+      amount_too_small: 400, idempotency_key_required: 400, idempotency_conflict: 409, account_not_approved: 403,
+      account_restricted: 403, recipient_restricted: 409, wallet_storage_unavailable: 503, wallet_reconciliation_required: 503,
+      wallet_snapshot_missing: 503, wallet_operation_in_progress: 409, operation_uncertain: 503, not_finished: 409, bad_fee_rate: 400, bad_request: 400
+    };
+    const code = map[m] || 500;
+    if (code === 500) console.error('[predict-pool]', m);
+    res.status(code).json({ ok: false, error: map[m] ? m : 'server_error' });
+  }
+
+  /* ---------- كتابة الرصيد/الدفتر (نفس نمط WalletFinancialService.execute) ---------- */
+  const ppFinancialSig = (x) => JSON.stringify((x.users || []).map((u) => [String(u.id), u.balances || {}, u.transactions || []]));
+  async function ppLedgerWrite(conn, uid, beforeUnits, afterUnits, lockedUnits, ref, at) {
+    const [sums] = await conn.query('SELECT COALESCE(SUM(amount),0) AS balance FROM wx_ledger WHERE user_id=? AND currency=?', [uid, 'USDT']);
+    const existing = walletUnitsSigned(String((sums[0] && sums[0].balance != null) ? sums[0].balance : '0'));
+    const adjustment = beforeUnits - existing;
+    if (adjustment !== 0n) await walletFinancialService.writeLedger(conn, uid, 'USDT', adjustment, 'wallet_baseline', ref, 'توحيد رصيد المحفظة الحالي', at);
+    await conn.query('INSERT INTO wx_balances (user_id,currency,balance,updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE balance=VALUES(balance),updated_at=VALUES(updated_at)', [uid, 'USDT', walletDecimal(afterUnits), at]);
+    await conn.query('INSERT INTO wallets (user_id,currency,balance,locked_balance,updated_at) VALUES (?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE balance=VALUES(balance),locked_balance=VALUES(locked_balance),updated_at=NOW()', [uid, 'USDT', walletDecimal(afterUnits), walletDecimal(lockedUnits || 0n)]);
+  }
+  function ppLockedUnits(uid) { try { return walletUnits(Number((lockedBalances(uid) || {}).USDT) || 0); } catch (_) { return 0n; } }
+
+  /* ---------- تثبيت توقّع (خصم فوري من USDT + سجل + مجمّع) ---------- */
+  async function ppBetTx(uid, matchId, pick, units, key) {
+    return walletFinancialQueue(async () => {
+      let conn, committed = false, commitAttempted = false;
+      try {
+        conn = await pool.getConnection();
+        await conn.beginTransaction();
+        const [prev] = await conn.query('SELECT * FROM prediction_pool_bets WHERE user_id=? AND request_key=? FOR UPDATE', [uid, key]);
+        if (prev.length) { await conn.rollback(); return { ok: true, replay: true, bet: ppBetJson(prev[0]) }; }
+        const [mrows] = await conn.query('SELECT * FROM prediction_pool_matches WHERE match_id=? FOR UPDATE', [matchId]);
+        if (!mrows.length) throw Error('match_not_found');
+        const mr = mrows[0];
+        if (ppIsLocked(mr)) throw Error('predictions_locked');
+        const [snap] = await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE', ['apex-data.json']);
+        if (!snap.length) throw Error('wallet_snapshot_missing');
+        const data = JSON.parse(String(snap[0].v));
+        if (ppFinancialSig(data) !== ppFinancialSig(store.db)) throw Error('wallet_reconciliation_required');
+        const u = (data.users || []).find((x) => String(x.id) === uid);
+        if (!u) throw Error('account_not_found');
+        const bal = walletUnits(Number((u.balances || {}).USDT || 0));
+        const lockedU = ppLockedUnits(uid);
+        if (bal < units + lockedU) throw Error('insufficient_balance');
+        const at = Date.now();
+        const betId = 'ppb_' + randomBytes(8).toString('hex');
+        const after = bal - units;
+        const pickLabel = PP_PICK_AR[pick];
+        const title = (mr.home_name || '') + ' × ' + (mr.away_name || '');
+        u.balances = Object.assign({}, u.balances || {}, { USDT: walletNumber(after) });
+        u.transactions = Array.isArray(u.transactions) ? u.transactions : [];
+        u.transactions.push({ id: betId, type: 'predict_pool_bet', amount: -walletNumber(units), currency: 'USDT', at, status: 'completed', requestKey: key, matchId, pick, note: 'توقّع المجمع: ' + pickLabel + ' — ' + title });
+        await ppLedgerWrite(conn, uid, bal, after, lockedU, betId, at);
+        await walletFinancialService.writeLedger(conn, uid, 'USDT', -units, 'pred_pool_bet', betId, 'توقّع المجمع: ' + pickLabel + ' — ' + title, at);
+        await conn.query('INSERT INTO prediction_pool_bets (bet_id,match_id,user_id,pick,amount,status,payout,request_key,created_at) VALUES (?,?,?,?,?,?,0,?,?)', [betId, matchId, uid, pick, walletDecimal(units), 'pending', key, at]);
+        const col = PP_PICK_COL[pick];
+        await conn.query('UPDATE prediction_pool_matches SET total_pool=total_pool+?, ' + col + '=' + col + '+?, updated_at=? WHERE match_id=?', [walletDecimal(units), walletDecimal(units), at, matchId]);
+        await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)', ['apex-data.json', JSON.stringify(data), at]);
+        commitAttempted = true; await conn.commit(); committed = true;
+        walletFinancialService.mirror(data);
+        const bps = await ppFeeBps();
+        return { ok: true, bet: ppBetJson({ bet_id: betId, match_id: matchId, pick, amount: walletDecimal(units), status: 'pending', payout: 0, created_at: at, home_name: mr.home_name, away_name: mr.away_name }), balance: walletNumber(after), feeRate: bps / 10000 };
+      } catch (e) {
+        if (conn && !committed) { try { await conn.rollback(); } catch (_) {} }
+        if (commitAttempted && !committed) {
+          try {
+            const [rows] = await pool.query('SELECT * FROM prediction_pool_bets WHERE user_id=? AND request_key=? LIMIT 1', [uid, key]);
+            if (rows.length) {
+              const [s2] = await pool.query('SELECT v FROM kv_store WHERE k=? LIMIT 1', ['apex-data.json']);
+              if (s2.length) { walletFinancialService.mirror(JSON.parse(String(s2[0].v))); return { ok: true, replay: true, bet: ppBetJson(rows[0]) }; }
+            }
+          } catch (_) {}
+          throw Error('operation_uncertain');
+        }
+        throw e;
+      } finally { if (conn) conn.release(); }
+    });
+  }
+
+  /* ---------- التسوية ---------- */
+  /* حساب التوزيع (دالة نقيّة بلا قاعدة بيانات — قابلة للاختبار):
+     total_pool → fee = round(total × fee_rate) → payout_pool يوزّع على winning_pool بنسبة stake/winning_pool.
+     • لا فائز (winning_pool = 0 — كل المراهنين على نتيجة خسرت): كامل المجمّع total_pool يصير عمولة للمنصة
+       (fee_amount = total_pool, payout_pool = 0) وكل التوقعات status = lost بدون أي دفعة.
+     • إلغاء المباراة (void): إرجاع كامل بلا عمولة.
+     الباقي العشري (أقل من 1e-8) يذهب لصاحب أكبر حصة. */
+  function ppComputePayouts(bets, winner, isVoid, bps) {
+    let total = 0n; const pools = { home: 0n, draw: 0n, away: 0n };
+    bets.forEach((b) => { const amt = walletUnits(String(b.amount)); total += amt; pools[b.pick] = (pools[b.pick] || 0n) + amt; });
+    const B = BigInt(bps);
+    let fee = 0n, payoutPool = 0n, refundAll = false, allToPlatform = false;
+    if (isVoid) { refundAll = true; payoutPool = total; }
+    else {
+      const winPool = pools[winner] || 0n;
+      if (winPool <= 0n) { fee = total; payoutPool = 0n; allToPlatform = true; }          // ما في ولا فائز → المجمّع كامل للمنصة
+      else { fee = (total * B + 5000n) / 10000n; if (fee > total) fee = total; payoutPool = total - fee; }
+    }
+    const pay = new Map();
+    if (refundAll) {
+      bets.forEach((b) => pay.set(b.bet_id, { status: 'refunded', payout: walletUnits(String(b.amount)) }));
+    } else {
+      const winners = bets.filter((b) => b.pick === winner);
+      const winPool = pools[winner];
+      let given = 0n;
+      winners.forEach((b) => { const amt = walletUnits(String(b.amount)); const p = (amt * payoutPool) / winPool; pay.set(b.bet_id, { status: 'won', payout: p }); given += p; });
+      const rem = payoutPool - given;
+      if (rem > 0n && winners.length) {
+        let big = winners[0]; for (const w of winners) if (walletUnits(String(w.amount)) > walletUnits(String(big.amount))) big = w;
+        const cur = pay.get(big.bet_id); cur.payout += rem; pay.set(big.bet_id, cur);
+      }
+      bets.forEach((b) => { if (b.pick !== winner) pay.set(b.bet_id, { status: 'lost', payout: 0n }); });
+    }
+    return { total, fee, payoutPool, refundAll, allToPlatform, pay };
+  }
+  async function ppApplySettlement(matchId, outcome) {
+    const isVoid = !!outcome.void;
+    const sc = outcome.score || null;
+    return walletFinancialQueue(async () => {
+      let conn, committed = false, commitAttempted = false;
+      try {
+        conn = await pool.getConnection(); await conn.beginTransaction();
+        const [mr0] = await conn.query('SELECT * FROM prediction_pool_matches WHERE match_id=? FOR UPDATE', [matchId]);
+        if (!mr0.length) throw Error('match_not_found');
+        const mr = mr0[0];
+        if (mr.settled_at) { await conn.rollback(); return { ok: true, already: true, matchId, winner: mr.winner || null }; }
+        const [bets] = await conn.query('SELECT * FROM prediction_pool_bets WHERE match_id=? AND status=? FOR UPDATE', [matchId, 'pending']);
+        const at = Date.now();
+        const bpsN = await ppFeeBps();
+        const winner = isVoid ? 'void' : (outcome.winner || null);
+        const calc = ppComputePayouts(bets, winner, isVoid, bpsN);
+        const total = calc.total, fee = calc.fee, payoutPool = calc.payoutPool, refundAll = calc.refundAll, pay = calc.pay;
+        const credited = new Map();
+        bets.forEach((b) => {
+          const p = pay.get(b.bet_id); if (!p || p.payout <= 0n) return;
+          const uid = String(b.user_id); const e = credited.get(uid) || { units: 0n, items: [] };
+          e.units += p.payout; e.items.push({ bet_id: b.bet_id, payout: p.payout, status: p.status }); credited.set(uid, e);
+        });
+        if (credited.size) {
+          const [snap] = await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE', ['apex-data.json']);
+          if (!snap.length) throw Error('wallet_snapshot_missing');
+          const data = JSON.parse(String(snap[0].v));
+          if (ppFinancialSig(data) !== ppFinancialSig(store.db)) throw Error('wallet_reconciliation_required');
+          const title = (mr.home_name || '') + ' × ' + (mr.away_name || '');
+          for (const [uid, e] of credited) {
+            const u = (data.users || []).find((x) => String(x.id) === uid);
+            if (!u) throw Error('account_not_found');
+            const before = walletUnits(Number((u.balances || {}).USDT || 0));
+            const after = before + e.units;
+            u.balances = Object.assign({}, u.balances || {}, { USDT: walletNumber(after) });
+            u.transactions = Array.isArray(u.transactions) ? u.transactions : [];
+            e.items.forEach((x) => {
+              u.transactions.push({ id: x.bet_id + (x.status === 'refunded' ? '-r' : '-w'), type: x.status === 'refunded' ? 'predict_pool_refund' : 'predict_pool_win', amount: walletNumber(x.payout), currency: 'USDT', at, status: 'completed', matchId, note: (x.status === 'refunded' ? 'استرجاع توقّع: ' : 'ربح توقّع المجمع: ') + title });
+            });
+            await ppLedgerWrite(conn, uid, before, after, ppLockedUnits(uid), 'ppset_' + matchId.slice(0, 40), at);
+            await walletFinancialService.writeLedger(conn, uid, 'USDT', e.units, refundAll ? 'pred_pool_refund' : 'pred_pool_win', 'ppset:' + matchId.slice(0, 60), (refundAll ? 'استرجاع توقّع المجمع — ' : 'أرباح توقّع المجمع — ') + title, at);
+          }
+          await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)', ['apex-data.json', JSON.stringify(data), at]);
+        }
+        for (const b of bets) {
+          const p = pay.get(b.bet_id) || { status: 'lost', payout: 0n };
+          await conn.query('UPDATE prediction_pool_bets SET status=?, payout=?, settled_at=? WHERE bet_id=?', [p.status, walletDecimal(p.payout), at, b.bet_id]);
+        }
+        if (fee > 0n) {
+          await conn.query('INSERT INTO prediction_pool_admin_fees (match_id, league, title, total_pool, fee_rate, fee_amount, payout_pool, created_at) VALUES (?,?,?,?,?,?,?,?)',
+            [matchId, mr.league || '', (mr.home_name || '') + ' × ' + (mr.away_name || ''), walletDecimal(total), (bpsN / 10000).toFixed(4), walletDecimal(fee), walletDecimal(payoutPool), at]);
+        }
+        const finalStatus = isVoid ? 'void' : 'finished';
+        await conn.query('UPDATE prediction_pool_matches SET status=?, score_home=?, score_away=?, total_pool=?, fee_rate=?, fee_amount=?, payout_pool=?, winner=?, settled_at=?, settlement_key=?, updated_at=? WHERE match_id=?',
+          [finalStatus, sc ? sc[0] : mr.score_home, sc ? sc[1] : mr.score_away, walletDecimal(total), (bpsN / 10000).toFixed(4), walletDecimal(fee), walletDecimal(payoutPool), winner || 'none', at, 'pp:' + matchId, at, matchId]);
+        commitAttempted = true; await conn.commit(); committed = true;
+        if (credited.size) walletFinancialService.mirror(data);
+        return { ok: true, matchId, winner: winner || 'none', refunded: refundAll, noWinner: !!calc.allToPlatform, bets: bets.length, totalPool: walletNumber(total), feeAmount: walletNumber(fee), payoutPool: walletNumber(payoutPool), feeRate: bpsN / 10000 };
+      } catch (e) {
+        if (conn && !committed) { try { await conn.rollback(); } catch (_) {} }
+        if (commitAttempted && !committed) throw Error('operation_uncertain');
+        throw e;
+      } finally { if (conn) conn.release(); }
+    });
+  }
+
+  async function ppSettleMatch(matchId, opts) {
+    opts = opts || {};
+    await ppInit();
+    const [rows0] = await pool.query('SELECT * FROM prediction_pool_matches WHERE match_id=? LIMIT 1', [matchId]);
+    const row = rows0[0];
+    if (!row) return { ok: false, error: 'match_not_found' };
+    if (row.settled_at) return { ok: true, already: true, matchId, winner: row.winner || null };
+    if (opts.void) return ppApplySettlement(matchId, { void: true, reason: opts.reason || 'admin_void' });
+    const m = await ppFetchMatch(matchId);
+    if (m) {
+      try { await ppUpsert(m, ''); } catch (_) {}
+      if (m.status === 'void') return ppApplySettlement(matchId, { void: true, reason: 'source_void' });
+      if (m.status === 'finished' && m.score) {
+        const a = m.score[0], b = m.score[1];
+        const winner = a > b ? 'home' : a === b ? 'draw' : 'away';
+        return ppApplySettlement(matchId, { winner, score: [a, b] });
+      }
+      return { ok: false, error: 'not_finished' };
+    }
+    if (Number(row.kickoff_at) > 0 && Date.now() - Number(row.kickoff_at) > 48 * 3600000) {
+      return ppApplySettlement(matchId, { void: true, reason: 'source_missing' });   // المباراة اختفت بعد 48 ساعة → إرجاع كامل
+    }
+    return { ok: false, error: 'not_finished' };
+  }
+
+  let ppSettleBusy = false, ppSettleAt = 0;
+  const ppLastTry = new Map();
+  async function ppSettleDue(force) {
+    if (ppSettleBusy) return;
+    if (typeof PERSIST_RO !== 'undefined' && PERSIST_RO) return;
+    ppSettleBusy = true;
+    try {
+      await ppInit();
+      const now = Date.now();
+      const [rows] = await pool.query('SELECT match_id, kickoff_at FROM prediction_pool_matches WHERE settled_at IS NULL AND kickoff_at > 0 AND kickoff_at <= ? ORDER BY kickoff_at ASC LIMIT 25', [now - 95 * 60000]);
+      for (const r of rows) {
+        const last = ppLastTry.get(r.match_id) || 0;
+        if (!force && now - last < 180000) continue;
+        ppLastTry.set(r.match_id, now);
+        try { await ppSettleMatch(r.match_id, {}); } catch (e) { console.error('[predict-pool] settle', r.match_id, e && e.message); }
+      }
+      for (const k of ppLastTry.keys()) { if (now - ppLastTry.get(k) > 3600000) ppLastTry.delete(k); }
+    } catch (e) { console.error('[predict-pool] settle scan:', e && e.message); }
+    finally { ppSettleBusy = false; }
+  }
+  async function ppSettleThrottled() { if (Date.now() - ppSettleAt < 20000) return; ppSettleAt = Date.now(); try { await ppSettleDue(); } catch (_) {} }
+  try { const t = setInterval(function () { ppSettleDue().catch(function () {}); }, 60000); if (t && typeof t.unref === 'function') t.unref(); } catch (_) {}
+
+  /* ---------- مسارات المستخدم ---------- */
+  const ppSyncAt = new Map();
+  app.get('/api/predict-pool/matches', async (req, res) => {
+    try {
+      await ppInit();
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || '')) ? String(req.query.day) : ppToday();
+      const uid = ppOptionalUserId(req);
+      const lastSync = ppSyncAt.get(day) || 0;
+      if (Date.now() - lastSync > 8000) {
+        ppSyncAt.set(day, Date.now());
+        try { const src = await ppFetchDay(day); if (src && src.length) { for (const m of src) { try { await ppUpsert(m, day); } catch (_) {} } } } catch (_) {}
+      }
+      const [rows] = await pool.query('SELECT * FROM prediction_pool_matches WHERE day_key=? ORDER BY kickoff_at ASC LIMIT 200', [day]);
+      let mine = {};
+      if (uid && rows.length) {
+        try {
+          const ids = rows.map((r) => r.match_id);
+          const [bs] = await pool.query('SELECT match_id, pick, SUM(amount) AS amt, COUNT(*) AS n FROM prediction_pool_bets WHERE user_id=? AND status=? AND match_id IN (?) GROUP BY match_id, pick', [uid, 'pending', ids]);
+          bs.forEach((b) => { (mine[b.match_id] = mine[b.match_id] || []).push({ pick: b.pick, amount: Number(b.amt) || 0, n: Number(b.n) || 0 }); });
+        } catch (_) {}
+      }
+      const matches = rows.map((r) => ppMatchJson(r, mine[r.match_id] ? { picks: mine[r.match_id] } : null));
+      const groups = new Map();
+      matches.forEach((m) => { const g = groups.get(m.league) || { id: m.league, name: m.league, count: 0, matches: [] }; g.count++; g.matches.push(m); groups.set(m.league, g); });
+      const bps = await ppFeeBps();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, day, asOf: Date.now(), feeRate: bps / 10000, feePct: bps / 100, leagues: [...groups.values()], matches, total: matches.length });
+      ppSettleThrottled().catch(function () {});
+    } catch (e) { console.error('[predict-pool] matches:', e && e.message); res.status(503).json({ ok: false, error: 'predict_pool_unavailable' }); }
+  });
+
+  app.get('/api/predict-pool/match/:id', async (req, res) => {
+    try {
+      await ppInit();
+      const id = String(req.params.id || '').slice(0, 64);
+      const uid = ppOptionalUserId(req);
+      const [ex] = await pool.query('SELECT match_id FROM prediction_pool_matches WHERE match_id=? LIMIT 1', [id]);
+      if (!ex.length) { const m = await ppFetchMatch(id); if (m) await ppUpsert(m, ''); }
+      const [rows] = await pool.query('SELECT * FROM prediction_pool_matches WHERE match_id=? LIMIT 1', [id]);
+      if (!rows.length) return res.status(404).json({ ok: false, error: 'match_not_found' });
+      let my = [];
+      if (uid) { const [bs] = await pool.query('SELECT * FROM prediction_pool_bets WHERE user_id=? AND match_id=? ORDER BY created_at DESC LIMIT 30', [uid, id]); my = bs.map(ppBetJson); }
+      const [[cnt]] = await pool.query("SELECT COUNT(*) AS n FROM prediction_pool_bets WHERE match_id=? AND status='pending'", [id]);
+      const bps = await ppFeeBps();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, match: ppMatchJson(rows[0]), betCount: Number((cnt && cnt.n) || 0), feeRate: bps / 10000, feePct: bps / 100, my });
+    } catch (e) { console.error('[predict-pool] match:', e && e.message); res.status(503).json({ ok: false, error: 'predict_pool_unavailable' }); }
+  });
+
+  const ppBetLimiter = rateLimit({ windowMs: 60000, max: 30, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'too_many_requests' } });
+  app.post('/api/predict-pool/bet', ppBetLimiter, ppAuth, async (req, res) => {
+    try {
+      const uid = String(req.user.id);
+      const b = req.body || {};
+      const matchId = String(b.matchId || '').trim().slice(0, 64);
+      const pick = String(b.pick || '').toLowerCase();
+      const key = String(b.requestKey || '').trim();
+      if (!matchId) return res.status(400).json({ ok: false, error: 'match_not_found' });
+      if (!PP_PICK_COL[pick]) return res.status(400).json({ ok: false, error: 'bad_pick' });
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(key)) return res.status(400).json({ ok: false, error: 'idempotency_key_required' });
+      let units; try { units = walletUnits(typeof b.amount === 'string' ? b.amount.trim() : b.amount); } catch (_) { return res.status(400).json({ ok: false, error: 'invalid_amount' }); }
+      if (units < PP_MIN_UNITS) return res.status(400).json({ ok: false, error: 'amount_too_small' });
+      if (units > PP_MAX_UNITS) return res.status(400).json({ ok: false, error: 'invalid_amount' });
+      if (req.user.status !== 'approved') return res.status(403).json({ ok: false, error: 'account_not_approved' });
+      try { await walletFinancialService.initReady; } catch (_) { return res.status(503).json({ ok: false, error: 'wallet_storage_unavailable' }); }
+      await ppInit();
+      const [ex] = await pool.query('SELECT match_id FROM prediction_pool_matches WHERE match_id=? LIMIT 1', [matchId]);
+      if (!ex.length) { const m = await ppFetchMatch(matchId); if (m) await ppUpsert(m, ''); }
+      const out = await ppBetTx(uid, matchId, pick, units, key);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(out);
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/predict-pool/me', ppAuth, async (req, res) => {
+    try {
+      await ppInit();
+      const uid = String(req.user.id);
+      ppSettleThrottled().catch(function () {});
+      const [bets] = await pool.query('SELECT b.*, m.league, m.home_name, m.away_name FROM prediction_pool_bets b LEFT JOIN prediction_pool_matches m ON m.match_id=b.match_id WHERE b.user_id=? ORDER BY b.created_at DESC LIMIT 100', [uid]);
+      const [[agg]] = await pool.query("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS staked, COALESCE(SUM(CASE WHEN status='won' THEN payout ELSE 0 END),0) AS won, COALESCE(SUM(CASE WHEN status='refunded' THEN payout ELSE 0 END),0) AS refunded FROM prediction_pool_bets WHERE user_id=?", [uid]);
+      const [[pend]] = await pool.query("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS staked FROM prediction_pool_bets WHERE user_id=? AND status='pending'", [uid]);
+      const u = store.findUserById(uid);
+      const bal = Number((u && u.balances && u.balances.USDT) || 0);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true, guest: false, balance: Math.round(bal * 100) / 100, bets: bets.map(ppBetJson),
+        totals: { count: Number((agg && agg.n) || 0), staked: ppR8(agg && agg.staked), won: ppR8(agg && agg.won), refunded: ppR8(agg && agg.refunded), pendingCount: Number((pend && pend.n) || 0), pendingStaked: ppR8(pend && pend.staked) }
+      });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/predict-pool/report', ppAuth, async (req, res) => {
+    try {
+      await ppInit();
+      const uid = String(req.user.id);
+      const [bets] = await pool.query('SELECT b.*, m.league, m.home_name, m.away_name FROM prediction_pool_bets b LEFT JOIN prediction_pool_matches m ON m.match_id=b.match_id WHERE b.user_id=? ORDER BY b.created_at DESC LIMIT 200', [uid]);
+      let buys = 0, wins = 0, refunds = 0, won = 0, lost = 0, openN = 0, openCost = 0, settledN = 0;
+      const rows = bets.map((b) => {
+        const cost = Number(b.amount) || 0; buys += cost;
+        const settled = b.status !== 'pending';
+        let payout = 0;
+        if (b.status === 'won') { payout = Number(b.payout) || 0; wins += payout; won++; settledN++; }
+        else if (b.status === 'lost') { lost++; settledN++; }
+        else if (b.status === 'refunded') { payout = Number(b.payout) || 0; refunds += payout; settledN++; }
+        else { openN++; openCost += cost; }
+        return { title: ((b.home_name || '') + ' × ' + (b.away_name || '')), pickLabel: PP_PICK_AR[b.pick] || b.pick, side: 'pool', pick: b.pick, shares: 0, cost, settled, payout, pnl: Math.round((payout - cost) * 100) / 100, status: b.status };
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, totals: { buys: ppR8(buys), settlements: ppR8(wins), sells: ppR8(refunds), net: ppR8(wins + refunds - buys), won, lost, open: openN, openCost: ppR8(openCost), settled: settledN, positions: bets.length }, rows });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  /* ---------- مسارات الأدمن (requireAdmin نفسه) ---------- */
+  app.get('/api/admin/predict-pool/summary', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const [[f]] = await pool.query('SELECT COUNT(*) AS n, COALESCE(SUM(fee_amount),0) AS fees, COALESCE(SUM(total_pool),0) AS total_pool, COALESCE(SUM(payout_pool),0) AS payout_pool FROM prediction_pool_admin_fees');
+      const [[b]] = await pool.query('SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS staked FROM prediction_pool_bets');
+      const [[p]] = await pool.query("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS staked FROM prediction_pool_bets WHERE status='pending'");
+      const [[m]] = await pool.query('SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN settled_at IS NULL THEN 1 ELSE 0 END),0) AS open_n FROM prediction_pool_matches');
+      const bps = await ppFeeBps();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true, feeRate: bps / 10000, feePct: bps / 100,
+        fees: Number(f.fees) || 0, feeMatches: Number(f.n) || 0, totalPoolSettled: Number(f.total_pool) || 0, payoutPoolSettled: Number(f.payout_pool) || 0,
+        bets: Number(b.n) || 0, staked: Number(b.staked) || 0, pendingBets: Number(p.n) || 0, pendingStaked: Number(p.staked) || 0,
+        matches: Number(m.n) || 0, openMatches: Number(m.open_n) || 0, asOf: Date.now()
+      });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/admin/predict-pool/fees', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 100));
+      const [rows] = await pool.query('SELECT id, match_id, league, title, total_pool, fee_rate, fee_amount, payout_pool, created_at FROM prediction_pool_admin_fees ORDER BY created_at DESC LIMIT ?', [limit]);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, fees: rows.map((r) => ({ id: r.id, matchId: r.match_id, league: r.league, title: r.title, totalPool: Number(r.total_pool) || 0, feeRate: Number(r.fee_rate) || 0, feeAmount: Number(r.fee_amount) || 0, payoutPool: Number(r.payout_pool) || 0, createdAt: Number(r.created_at) || 0 })) });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/admin/predict-pool/matches', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const [rows] = await pool.query('SELECT * FROM prediction_pool_matches ORDER BY (settled_at IS NULL) DESC, kickoff_at DESC LIMIT 120');
+      const [agg] = await pool.query("SELECT match_id, COUNT(*) AS n, COALESCE(SUM(CASE WHEN status='pending' THEN amount ELSE 0 END),0) AS pending_amount FROM prediction_pool_bets GROUP BY match_id");
+      const map = new Map(); agg.forEach((a) => map.set(a.match_id, a));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true, matches: rows.map((r) => {
+          const a = map.get(r.match_id); const j = ppMatchJson(r);
+          j.bets = Number((a && a.n) || 0); j.pendingAmount = Number((a && a.pending_amount) || 0);
+          j.settledAt = r.settled_at ? Number(r.settled_at) : null;
+          j.feeAmount = r.fee_amount != null ? Number(r.fee_amount) : null;
+          j.feeRate = r.fee_rate != null ? Number(r.fee_rate) : null;
+          j.payoutPool = r.payout_pool != null ? Number(r.payout_pool) : null;
+          return j;
+        })
+      });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.post('/api/admin/predict-pool/settle', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const b = req.body || {};
+      if (b.matchId) { const r = await ppSettleMatch(String(b.matchId).slice(0, 64), {}); return res.status(r.ok ? 200 : 409).json(r); }
+      await ppSettleDue(true);
+      res.json({ ok: true, rescanned: true, at: Date.now() });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.post('/api/admin/predict-pool/void', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const b = req.body || {};
+      const id = String(b.matchId || '').trim().slice(0, 64);
+      if (!id) return res.status(400).json({ ok: false, error: 'match_not_found' });
+      const r = await ppSettleMatch(id, { void: true, reason: String(b.reason || 'admin_void').slice(0, 120) });
+      res.status(r.ok ? 200 : 409).json(r);
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.post('/api/admin/predict-pool/lock', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const b = req.body || {};
+      const id = String(b.matchId || '').trim().slice(0, 64);
+      if (!id) return res.status(400).json({ ok: false, error: 'match_not_found' });
+      const lock = b.locked !== false;
+      const [r] = await pool.query("UPDATE prediction_pool_matches SET status=?, updated_at=? WHERE match_id=? AND settled_at IS NULL AND status NOT IN ('finished','void')", [lock ? 'locked' : 'open', Date.now(), id]);
+      if (!r || !r.affectedRows) return res.status(409).json({ ok: false, error: 'not_changeable' });
+      res.json({ ok: true, matchId: id, locked: lock });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/admin/predict-pool/settings', requireAdmin, async (req, res) => {
+    try { await ppInit(); const bps = await ppFeeBps(); res.json({ ok: true, feeRate: bps / 10000, feePct: bps / 100 }); } catch (e) { ppFail(res, e); }
+  });
+
+  app.post('/api/admin/predict-pool/settings', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const b = req.body || {};
+      const v = b.feeRate != null ? Number(b.feeRate) : (b.feePct != null ? Number(b.feePct) / 100 : NaN);
+      if (!Number.isFinite(v) || v < 0 || v > 0.5) return res.status(400).json({ ok: false, error: 'bad_fee_rate' });
+      const bps = Math.round(v * 10000);
+      await pool.query("INSERT INTO prediction_pool_settings (k,v,updated_at) VALUES ('fee_bps',?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)", [String(bps), Date.now()]);
+      ppFeeCache = { at: 0, bps: null };
+      res.json({ ok: true, feeRate: bps / 10000, feePct: bps / 100 });
+    } catch (e) { ppFail(res, e); }
+  });
+}
+/* ===== PREDICT_POOL_END ===== */
+
+
 app.get('/api/convert/quote',requireUser,walletFinancialReady,async(req,res)=>{
  try{res.json(await walletFinancialService.preview(String(req.query.from||''),String(req.query.to||''),String(req.query.amount||'')));}catch(e){walletFinancialError(res,e);}
 });
@@ -5467,6 +6077,7 @@ app.post('/api/convert',walletFinancialLimiter,requireUser,requireApproved,walle
 const WX_KIND_TYPE = {
   dep: 'deposit', wd: 'withdraw', conv: 'convert', xfer: 'transfer',
   trade: 'trade', fut: 'futures', fee: 'fee', copy: 'copy',
+  pred_pool_bet: 'predict', pred_pool_win: 'predict', pred_pool_refund: 'predict',
   adm_c: 'admin', adm_d: 'admin', adj: 'adjust',
   addDeposit: 'deposit', debitBalance: 'withdraw',
   applyDeltas: 'adjust', setBalances: 'adjust',

@@ -5987,6 +5987,69 @@ app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportRe
     } catch (e) { ppFail(res, e); }
   });
 
+  /* ---------- جدول توزيع الأرباح والعمولات لكل مباراة (دالة نقيّة لتسهيل الاختبار) ---------- */
+  function ppBuildDistribution(ms, agg, usersMap) {
+    const byM = new Map();
+    (agg || []).forEach((a) => {
+      let g = byM.get(a.match_id);
+      if (!g) { g = { picks: {}, betCount: 0, staked: 0, paid: 0, winners: 0, losers: 0, refundedBets: 0, refundedAmount: 0 }; byM.set(a.match_id, g); }
+      const n = Number(a.n) || 0, amt = Number(a.amt) || 0, pay = Number(a.pay) || 0;
+      g.betCount += n; g.staked += amt; g.paid += pay;
+      const key = PP_PICKS.includes(a.pick) ? a.pick : String(a.pick || '');
+      const pk = g.picks[key] || (g.picks[key] = { amount: 0, payout: 0, bets: 0, winners: 0 });
+      pk.amount += amt; pk.payout += pay; pk.bets += n;
+      if (a.status === 'won') { g.winners += n; pk.winners += n; }
+      else if (a.status === 'lost') g.losers += n;
+      else if (a.status === 'refunded') { g.refundedBets += n; g.refundedAmount += amt; }
+    });
+    const r8 = (x) => Math.round((Number(x) || 0) * 1e8) / 1e8;
+    return (ms || []).map((m) => {
+      const g = byM.get(m.match_id) || { picks: {}, betCount: 0, staked: 0, paid: 0, winners: 0, losers: 0, refundedBets: 0, refundedAmount: 0 };
+      const totalPool = Number(m.total_pool) || 0;
+      const feeAmount = m.fee_amount != null ? Number(m.fee_amount) : 0;
+      const payoutPool = m.payout_pool != null ? Number(m.payout_pool) : Math.max(0, totalPool - feeAmount);
+      const noWinner = String(m.status) !== 'void' && totalPool > 0 && payoutPool <= 0;
+      const pk = (k) => { const x = g.picks[k] || {}; return { amount: r8(x.amount || 0), payout: r8(x.payout || 0), bets: x.bets || 0, winners: x.winners || 0 }; };
+      return {
+        matchId: m.match_id, title: (m.home_name || '') + ' × ' + (m.away_name || ''), league: m.league || '',
+        kickoff: Number(m.kickoff_at) || 0, settledAt: Number(m.settled_at) || 0,
+        status: m.status || 'finished', winner: m.winner || null, noWinner,
+        score: (m.score_home != null && m.score_away != null) ? [Number(m.score_home), Number(m.score_away)] : null,
+        totalPool: r8(totalPool), feeRate: m.fee_rate != null ? Number(m.fee_rate) : null,
+        feeAmount: r8(feeAmount), payoutPool: r8(payoutPool), platformNet: r8(feeAmount),
+        staked: r8(g.staked), paid: r8(g.paid), betCount: g.betCount,
+        winners: g.winners, losers: g.losers, refundedBets: g.refundedBets, refundedAmount: r8(g.refundedAmount),
+        users: Number((usersMap || {})[m.match_id] || 0),
+        picks: { home: pk('home'), draw: pk('draw'), away: pk('away') }
+      };
+    });
+  }
+
+  app.get('/api/admin/predict-pool/distribution', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 60));
+      const [ms] = await pool.query('SELECT match_id, league, home_name, away_name, kickoff_at, status, score_home, score_away, total_pool, fee_rate, fee_amount, payout_pool, winner, settled_at FROM prediction_pool_matches WHERE settled_at IS NOT NULL ORDER BY settled_at DESC LIMIT ?', [limit]);
+      let agg = [], usersMap = {};
+      if (ms.length) {
+        const ids = ms.map((m) => m.match_id);
+        const [a1] = await pool.query("SELECT match_id, pick, status, COUNT(*) AS n, COALESCE(SUM(amount),0) AS amt, COALESCE(SUM(payout),0) AS pay FROM prediction_pool_bets WHERE match_id IN (?) GROUP BY match_id, pick, status", [ids]);
+        agg = a1 || [];
+        const [a2] = await pool.query('SELECT match_id, COUNT(DISTINCT user_id) AS n FROM prediction_pool_bets WHERE match_id IN (?) GROUP BY match_id', [ids]);
+        (a2 || []).forEach((u) => { usersMap[u.match_id] = Number(u.n) || 0; });
+      }
+      const rows = ppBuildDistribution(ms, agg, usersMap);
+      const totals = rows.reduce((t, r) => {
+        t.totalPool += r.totalPool; t.feeAmount += r.feeAmount; t.payoutPool += r.payoutPool;
+        t.paid += r.paid; t.staked += r.staked; t.bets += r.betCount; t.winners += r.winners; t.losers += r.losers;
+        t.noWinnerMatches += r.noWinner ? 1 : 0; t.matches += 1; return t;
+      }, { totalPool: 0, feeAmount: 0, payoutPool: 0, paid: 0, staked: 0, bets: 0, winners: 0, losers: 0, noWinnerMatches: 0, matches: 0 });
+      Object.keys(totals).forEach((k) => { totals[k] = Math.round(totals[k] * 1e8) / 1e8; });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, rows, totals, asOf: Date.now() });
+    } catch (e) { ppFail(res, e); }
+  });
+
   app.get('/api/admin/predict-pool/matches', requireAdmin, async (req, res) => {
     try {
       await ppInit();
