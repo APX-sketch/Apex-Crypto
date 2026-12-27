@@ -8,8 +8,9 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = 'prd-10';
+  var VERSION = 'prd-11';
   var API = '/api/predict';
+  var POOL = '/api/predict-pool';
   var MAX_DAYS = 7;
 
   var state = {
@@ -18,7 +19,10 @@
     me: null, tab: 'pos', busy: false, booted: false,
     tbl: null, tblOpen: false, rep: null, repBusy: false, range: '1d',
     alerts: (function () { try { return localStorage.getItem('pd_alerts') !== '0'; } catch (e) { return true; } })(),
-    prev: {}, extra: {}, pending: {}
+    prev: {}, extra: {}, pending: {},
+    /* توقعات المجمّع (Pool) فوق نفس البطاقات */
+    pool: null, poolSig: '', poolBusy: false,
+    pm: null, pPick: 'home', pAmt: 5, pBusy: false, pMode: false, pKey: '', pBal: null
   };
 
   var root, scrollEl, chipsEl, daysEl, listEl, sheetEl, bodyEl, meEl, repEl;
@@ -128,7 +132,7 @@
         '<div class="pd-scroll" role="list">' +
           '<div class="pd-banner"><span class="pd-badge">جديد</span>' +
             '<b>توقّع نتيجة المباراة</b>' +
-            '<p>اختر النتيجة وتداول أسهمها بأسعار تتغيّر مع قوة الفريقين. التسوية تلقائية بعد نهاية المباراة.</p>' +
+            '<p>اختر النتيجة (١ / تعادل / ٢) وحدّد مبلغك. المبالغ تتجمّع في مجمّع لكل نتيجة، وبعد نهاية المباراة يُوزّع المجمّع ناقص العمولة على أصحاب النتيجة الصحيحة بنسبة مبلغ كل واحد. إذا ما في ولا واحد اختار النتيجة الصحيحة، المجمّع كامل بيروح للمنصة. تُقفل التوقعات بعد ١٠ دقائق من بداية المباراة.</p>' +
           '</div>' +
           '<div class="pd-days"></div>' +
           '<div data-list></div>' +
@@ -137,6 +141,7 @@
         '<div class="pd-rep" data-rep></div>' +
       '</div>';
     document.body.appendChild(root);
+    poolCss();
 
     scrollEl = root.querySelector('.pd-scroll');
     chipsEl = root.querySelector('.pd-chips');
@@ -153,9 +158,14 @@
       var a = b.dataset.a;
       if (a === 'close') hide(false);
       else if (a === 'refresh') refresh();
-      else if (a === 'day') { state.day = b.dataset.day; state.data = null; renderDays(); load(); }
+      else if (a === 'day') { state.day = b.dataset.day; state.data = null; state.pool = null; state.poolSig = ''; renderDays(); load(); }
       else if (a === 'chip') { state.league = b.dataset.id; renderChips(); renderList(); }
       else if (a === 'match') openMatch(b.dataset.id);
+      else if (a === 'pool') openPool(b.dataset.id, b.dataset.p);
+      else if (a === 'p-close') closePool();
+      else if (a === 'p-pick') { if (state.pPick !== b.dataset.p) { state.pPick = b.dataset.p; state.pKey = ''; renderPoolSheet(); } }
+      else if (a === 'p-amt') { state.pAmt = Number(b.dataset.v) || state.pAmt; state.pKey = ''; renderPoolSheet(); }
+      else if (a === 'p-go') poolGo();
       else if (a === 'sheet-close') closeSheet();
       else if (a === 'fav') toggleFav();
       else if (a === 'share') shareMatch();
@@ -177,7 +187,9 @@
     });
     root.addEventListener('input', function (e) {
       if (e.target && e.target.dataset && e.target.dataset.amtInput != null) {
-        state.amount = Number(String(e.target.value).replace(/[^0-9.]/g, '')) || 0;
+        var v = Number(String(e.target.value).replace(/[^0-9.]/g, '')) || 0;
+        if (state.pMode) { state.pAmt = v; state.pKey = ''; updatePoolEstimate(); return; }
+        state.amount = v;
         updateEstimate();
       }
     });
@@ -311,10 +323,12 @@
         '<div class="pd-c-tm">' + logoHtml(m.away) + nmHtml(m.away.name) + '</div>' +
       '</div>' +
       '<div class="pd-c-outs">' +
-        '<div class="o ' + cls(ph[0]) + '"><b>' + esc(m.home.short || 'الأول') + '</b><span>' + pctText(ph[0]) + '</span></div>' +
-        '<div class="o ' + cls(ph[1]) + '"><b>تعادل</b><span>' + pctText(ph[1]) + '</span></div>' +
-        '<div class="o ' + cls(ph[2]) + '"><b>' + esc(m.away.short || 'الثاني') + '</b><span>' + pctText(ph[2]) + '</span></div>' +
+        (poolOf(m.id) ? poolBtns(m, poolOf(m.id)) :
+          '<div class="o ' + cls(ph[0]) + '"><b>' + esc(m.home.short || 'الأول') + '</b><span>' + pctText(ph[0]) + '</span></div>' +
+          '<div class="o ' + cls(ph[1]) + '"><b>تعادل</b><span>' + pctText(ph[1]) + '</span></div>' +
+          '<div class="o ' + cls(ph[2]) + '"><b>' + esc(m.away.short || 'الثاني') + '</b><span>' + pctText(ph[2]) + '</span></div>') +
       '</div>' +
+      (poolOf(m.id) ? poolFoot(m, poolOf(m.id)) : '') +
     '</article>';
   }
 
@@ -402,7 +416,7 @@
 
   function refresh() {
     state.data = null; state.err = '';
-    renderList(); load(); loadMe();
+    renderList(); load(); loadMe(); loadPool();
   }
 
   function load() {
@@ -414,6 +428,7 @@
         state.data = b; state.loading = false;
         seedPrev(b.matches);
         renderChips(); renderList();
+        loadPool();
       })
       .catch(function (e) {
         state.loading = false;
@@ -466,7 +481,7 @@
     visibleMatches().forEach(function (x) { if (x.id === id) m = x; });
     if (!m) allMatches().forEach(function (x) { if (x.id === id) m = x; });
     if (!m) return;
-    state.m = m; state.market = 'money'; state.pick = 'home'; state.side = 'yes'; state.tblOpen = false; state.tbl = null;
+    state.m = m; state.pMode = false; state.pm = null; state.market = 'money'; state.pick = 'home'; state.side = 'yes'; state.tblOpen = false; state.tbl = null;
     sheetEl.innerHTML = '<div class="pd-empty" style="padding-top:60px"><div class="e">⏳</div>جارٍ فتح السوق…</div>';
     sheetEl.classList.add('on');
     http(API + '/match/' + encodeURIComponent(id)).then(function (b) {
@@ -499,7 +514,7 @@
       }).catch(function () { });
     }, 60000);
   }
-  function closeSheet() { stopLive(); sheetEl.classList.remove('on'); state.m = null; }
+  function closeSheet() { stopLive(); sheetEl.classList.remove('on'); state.m = null; state.pm = null; state.pMode = false; sheetEl.innerHTML = ''; }
 
   /* -------------------- شارت النسب ١X٢ (٣ خطوط) --------------------
      نفس فكرة المرجع: خط لكل نتيجة (فريق أول/تعادل/فريق ثاني)، محور نسب،
@@ -975,7 +990,7 @@
     document.body.classList.add('pd-rep-open');
     if (state.rep && Date.now() - state.rep.at < 60000) { renderReport(); return; }
     state.repErr = ''; state.repBusy = true; renderReport();
-    http(API + '/report').then(function (b) {
+    http(POOL + '/report').then(function (b) {
       b.at = Date.now(); state.rep = b; state.repBusy = false; renderReport();
     }).catch(function (e) {
       state.repBusy = false;
@@ -990,24 +1005,25 @@
     var wr = won + lost ? Math.round((won / (won + lost)) * 100) : 0;
     var net = Number(t.net) || 0;
     var cards =
-      '<div class="pd-rc big ' + (net >= 0 ? 'up' : 'dn') + '"><span>صافي الربح / الخسارة</span><b>' + (net >= 0 ? '+' : '-') + '$' + money(Math.abs(net)) + '</b><small>تسويات + مبيعات − مشتريات</small></div>' +
-      '<div class="pd-rc"><span>إجمالي المشتريات</span><b>$' + money(t.buys) + '</b></div>' +
-      '<div class="pd-rc"><span>تسويات مُستلمة</span><b>$' + money(t.settlements) + '</b></div>' +
-      '<div class="pd-rc"><span>مبيعات مبكرة</span><b>$' + money(t.sells) + '</b></div>' +
-      '<div class="pd-rc"><span>مراكز مفتوحة</span><b>' + (t.open || 0) + '</b><small>تكلفة $' + money(t.openCost) + '</small></div>' +
-      '<div class="pd-rc"><span>مراكز مُسوّاة</span><b>' + (t.settled || 0) + '</b><small>من ' + (t.positions || 0) + ' مركز</small></div>' +
+      '<div class="pd-rc big ' + (net >= 0 ? 'up' : 'dn') + '"><span>صافي الربح / الخسارة</span><b>' + (net >= 0 ? '+' : '-') + '$' + money(Math.abs(net)) + '</b><small>أرباح + استرجاع − إجمالي الرهانات</small></div>' +
+      '<div class="pd-rc"><span>إجمالي الرهانات</span><b>$' + money(t.buys) + '</b></div>' +
+      '<div class="pd-rc"><span>أرباح مستلمة</span><b>$' + money(t.settlements) + '</b></div>' +
+      '<div class="pd-rc"><span>مبالغ مستردة</span><b>$' + money(t.sells) + '</b></div>' +
+      '<div class="pd-rc"><span>رهانات مفتوحة</span><b>' + (t.open || 0) + '</b><small>مبلغ $' + money(t.openCost) + '</small></div>' +
+      '<div class="pd-rc"><span>رهانات مُسوّاة</span><b>' + (t.settled || 0) + '</b><small>من ' + (t.positions || 0) + ' رهان</small></div>' +
       '<div class="pd-rc"><span>نسبة الفوز</span><b>' + (won + lost ? wr + '%' : '—') + '</b><small>' + won + ' ربح · ' + lost + ' خسارة</small></div>';
 
     var rows = (r && r.rows) || [];
     var tbl = rows.length ? '<div class="pd-rlist">' +
       rows.map(function (x) {
-        var st = x.settled ? (x.payout > 0 ? '<span class="pd-st w">ربح</span>' : '<span class="pd-st l">خسارة</span>') : '<span class="pd-st o">مفتوح</span>';
+        var stMap = { won: '<span class="pd-st w">ربح</span>', lost: '<span class="pd-st l">خسارة</span>', refunded: '<span class="pd-st o">استرجاع</span>', pending: '<span class="pd-st o">مفتوح</span>' };
+        var st = stMap[x.status] || (x.settled ? (x.payout > 0 ? '<span class="pd-st w">ربح</span>' : '<span class="pd-st l">خسارة</span>') : '<span class="pd-st o">مفتوح</span>');
         var pnl = x.settled ? ((x.pnl >= 0 ? '+' : '-') + '$' + money(Math.abs(x.pnl))) : '—';
         return '<div class="pd-rrow"><div class="x"><b>' + esc(x.title) + '</b>' +
-          '<small>' + esc(x.pickLabel) + ' · ' + (x.side === 'yes' ? 'نعم' : 'لا') + ' · ' + Number(x.shares || 0).toFixed(1) + ' سهم · $' + money(x.cost) + '</small></div>' +
+          '<small>' + esc(x.pickLabel) + ' · رهان $' + money(x.cost) + (x.payout > 0 ? ' → استلمت $' + money(x.payout) : '') + '</small></div>' +
           '<div class="v"><b class="' + (x.settled ? (x.pnl >= 0 ? 'up' : 'dn') : '') + '">' + pnl + '</b><small>' + st + '</small></div></div>';
       }).join('') + '</div>'
-      : '<div class="pd-tbl-empty">ما في مراكز مسجّلة بعد — أول شراء بيظهر هون.</div>';
+      : '<div class="pd-tbl-empty">ما في توقعات مسجّلة بعد — أول توقع بيظهر هون.</div>';
 
     repEl.innerHTML =
       '<div class="pd-rep-body">' +
@@ -1020,8 +1036,8 @@
           (state.repBusy ? '<div class="pd-empty"><div class="e">⏳</div>جارٍ تجهيز التقرير…</div>' :
            state.repErr ? '<div class="pd-empty"><div class="e">⚠️</div>' + esc(state.repErr) + '</div>' :
            '<div class="pd-rcs">' + cards + '</div>' +
-           '<div class="pd-lbl">تفاصيل المراكز (آخر ' + rows.length + ')</div>' + tbl +
-           '<div class="pd-hint">التقرير يعتمد على عملياتك المسجّلة على المنصّة: كل شراء يخصم من USDT، وكل تسوية تدفع $١ لكل سهم صحيح. الأرقام لا تشمل مراكز مفتوحة لم تُسوَّ بعد.</div>') +
+           '<div class="pd-lbl">تفاصيل التوقعات (آخر ' + rows.length + ')</div>' + tbl +
+           '<div class="pd-hint">التقرير يعتمد على توقعاتك المسجّلة: كل توقع يخصم من رصيد USDT، وعند التسوية يُوزّع المجمّع ناقص العمولة على أصحاب النتيجة الصحيحة بنسبة المبلغ، وإذا ما في ولا واحد اختار النتيجة الصحيحة، المجمّع كامل بيروح للمنصة. وإذا أُلغيت المباراة يرجع المبلغ كامل. الأرقام لا تشمل توقعات مفتوحة لم تُسوَّ بعد.</div>') +
         '</div>' +
         '<div class="pd-rep-f">' +
           '<button class="pd-more" type="button" data-a="rep-csv">تنزيل CSV</button>' +
@@ -1035,12 +1051,13 @@
     var t = r.totals || {};
     var lines = [['المباراة', 'التوقع', 'الاتجاه', 'الأسهم', 'التكلفة', 'الحالة', 'الدفعة', 'ربح/خسارة']];
     (r.rows || []).forEach(function (x) {
-      lines.push([x.title, x.pickLabel, x.side === 'yes' ? 'نعم' : 'لا', Number(x.shares || 0).toFixed(2), Number(x.cost || 0).toFixed(2), x.settled ? 'مُسوّى' : 'مفتوح', Number(x.payout || 0).toFixed(2), x.settled ? Number(x.pnl || 0).toFixed(2) : '']);
+      var stL = ({ won: 'ربح', lost: 'خسارة', refunded: 'استرجاع', pending: 'مفتوح' })[x.status] || (x.settled ? 'مُسوّى' : 'مفتوح');
+      lines.push([x.title, x.pickLabel, 'رهان مجمّع', '1', Number(x.cost || 0).toFixed(2), stL, Number(x.payout || 0).toFixed(2), x.settled ? Number(x.pnl || 0).toFixed(2) : '']);
     });
     lines.push([]);
-    lines.push(['إجمالي المشتريات', Number(t.buys || 0).toFixed(2)]);
-    lines.push(['المبيعات', Number(t.sells || 0).toFixed(2)]);
-    lines.push(['التسويات', Number(t.settlements || 0).toFixed(2)]);
+    lines.push(['إجمالي الرهانات', Number(t.buys || 0).toFixed(2)]);
+    lines.push(['المبالغ المستردة', Number(t.sells || 0).toFixed(2)]);
+    lines.push(['الأرباح', Number(t.settlements || 0).toFixed(2)]);
     lines.push(['الصافي', Number(t.net || 0).toFixed(2)]);
     var csv = '\uFEFF' + lines.map(function (row) {
       return row.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(',');
@@ -1058,6 +1075,300 @@
 
   function clamp01(v) { return Math.max(0.01, Math.min(0.99, Number(v) || 0.01)); }
 
+
+  /* ============================================================
+     توقعات المجمّع (Pool 1X2) فوق بطاقات «توقّع» نفسها
+     • الخيارات: فوز الأول (home) / تعادل (draw) / فوز الثاني (away).
+     • العمولة تُخصم من المجمّع عند التسوية (افتراضي 5% — من PREDICTION_FEE_RATE أو لوحة الأدمن).
+     • الربح المتوقع = (مبلغك / (مجمّع خيارك + مبلغك)) × (إجمالي المجمّع + مبلغك) × (1 − العمولة).
+     • التوقعات تُقفل بعد 10 دقائق من بداية المباراة (القفل من السيرفر).
+     ============================================================ */
+  var poolTimer = null;
+
+  function poolCss() {
+    try {
+      if (document.getElementById('pdPoolCss')) return;
+      var st = document.createElement('style'); st.id = 'pdPoolCss';
+      st.textContent =
+        '.pd-c-outs .o.pd-po{font-family:inherit;cursor:pointer;-webkit-appearance:none;appearance:none;color:inherit}' +
+        '.pd-c-outs .o.pd-po em{display:block;font-style:normal;font-size:12.5px;font-weight:900;color:#dfe7f1;margin-top:2px;direction:ltr}' +
+        '.pd-c-outs .o.pd-po span{display:block;font-size:9px;font-weight:800;color:#8b95a5;margin-top:1px;direction:ltr}' +
+        '.pd-c-outs .o.pd-po:disabled{opacity:.55;cursor:not-allowed}' +
+        '.pd-c-outs .o.pd-po:active{transform:scale(.98)}' +
+        '.pd-po-f{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px 7px;font-size:9.5px;font-weight:800;color:#8b95a5}' +
+        '.pd-po-lock{color:#f6465d;border:1px solid rgba(246,70,93,.35);background:rgba(246,70,93,.10);border-radius:7px;padding:2px 6px;font-size:9px;font-weight:900;white-space:nowrap}' +
+        '.pd-po-open{color:#f8d979;white-space:nowrap}' +
+        '.pd-pb-picks{display:flex;gap:7px;margin:4px 0 2px}' +
+        '.pd-pb-pick{flex:1 1 0;min-width:0;border:1px solid var(--pd-line);background:var(--pd-panel);border-radius:13px;padding:10px 5px;text-align:center;font-family:inherit;color:var(--pd-txt);cursor:pointer}' +
+        '.pd-pb-pick b{display:block;font-size:11.5px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+        '.pd-pb-pick em{display:block;font-style:normal;font-size:15px;font-weight:900;color:var(--pd-gold2);margin-top:5px;direction:ltr}' +
+        '.pd-pb-pick small{display:block;font-size:9px;color:var(--pd-mut);font-weight:800;margin-top:3px;direction:ltr}' +
+        '.pd-pb-pick.on{border-color:rgba(224,166,21,.6);background:rgba(224,166,21,.09);box-shadow:0 0 0 1px rgba(224,166,21,.35) inset}' +
+        '.pd-pb-pick:disabled{opacity:.5;cursor:not-allowed}' +
+        '.pd-pb-pick:active{transform:scale(.985)}' +
+        '.pd-pb-sum{display:flex;justify-content:space-between;align-items:center;margin-top:10px;border:1px solid var(--pd-line);border-radius:12px;background:var(--pd-panel);padding:9px 12px;font-size:11px;font-weight:800;color:var(--pd-mut)}' +
+        '.pd-pb-sum b{color:var(--pd-txt);direction:ltr;font-size:13.5px;font-weight:900}' +
+        '.pd-pb-win{margin-top:10px;border:1px solid rgba(14,203,129,.28);background:rgba(14,203,129,.08);border-radius:13px;padding:10px 12px}' +
+        '.pd-pb-win > span{display:block;font-size:10.5px;font-weight:800;color:var(--pd-mut)}' +
+        '.pd-pb-win > b{display:block;font-size:19px;font-weight:900;direction:ltr;color:var(--pd-up);margin-top:3px}' +
+        '.pd-pb-win > small{display:block;font-size:10px;font-weight:800;color:var(--pd-mut);margin-top:3px;direction:ltr}' +
+        '.pd-pb-rows{display:flex;justify-content:space-between;font-size:10.5px;color:var(--pd-mut);font-weight:800;padding:8px 2px 0}' +
+        '.pd-pb-rows b{color:var(--pd-txt);direction:ltr}' +
+        '.pd-pb-my{margin-top:6px}' +
+        'html[data-theme=light] .pd-c-outs .o.pd-po em{color:#16233a}' +
+        'html[data-theme=light] .pd-c-outs .o.pd-po span{color:#5d6a7d}' +
+        'html[data-theme=light] .pd-po-f{color:#5d6a7d}' +
+        'html[data-theme=light] .pd-po-open{color:#a5770a}' +
+        'html[data-theme=light] .pd-pb-win > b{color:#0a9c64}';
+      (document.head || document.documentElement).appendChild(st);
+    } catch (e) { }
+  }
+
+  function poolFee() {
+    var r = state.pool && state.pool.feeRate;
+    return (typeof r === 'number' && r >= 0 && r <= 1) ? r : 0.05;
+  }
+  function feePct() { return Math.round(poolFee() * 10000) / 100; }
+  function poolOf(id) { return (state.pool && state.pool.byId && state.pool.byId[id]) || null; }
+  function poolLabel(m, p) {
+    if (p === 'home') return (m && m.home && (m.home.short || m.home.name)) || 'الأول';
+    if (p === 'away') return (m && m.away && (m.away.short || m.away.name)) || 'الثاني';
+    return 'تعادل';
+  }
+  function poolMult(pp, p) {
+    var tot = Number(pp.totalPool) || 0, sel = Number((pp.pools || {})[p]) || 0;
+    if (!(sel > 0) || !(tot > 0)) return 0;
+    return (tot * (1 - poolFee())) / sel;
+  }
+
+  function poolBtns(m, pp) {
+    var lock = !pp.open;
+    return ['home', 'draw', 'away'].map(function (p) {
+      var sel = Number((pp.pools || {})[p]) || 0;
+      var mult = poolMult(pp, p);
+      var share = pp.totalPool > 0 ? Math.round(sel / pp.totalPool * 100) : 0;
+      return '<button class="o pd-po ' + (sel > 0 ? 'hi' : 'md') + '" type="button" data-a="pool" data-id="' + esc(m.id) + '" data-p="' + p + '"' + (lock ? ' disabled' : '') + '>' +
+        '<b>' + esc(poolLabel(m, p)) + '</b>' +
+        '<em>' + (mult > 0 ? '×' + mult.toFixed(2) : '—') + '</em>' +
+        '<span>' + (sel > 0 ? '$' + money(sel) + ' · ' + share + '%' : 'ابدأ المجمّع') + '</span></button>';
+    }).join('');
+  }
+  function poolFoot(m, pp) {
+    if (pp.settled) {
+      var res = (pp.winner === 'void' || pp.winner === 'none') ? 'استرجاع كامل' : ('النتيجة: ' + poolLabel(m, pp.winner));
+      return '<div class="pd-po-f"><span>المجمّع $' + money(pp.totalPool) + '</span><span class="pd-po-lock">مغلقة · ' + esc(res) + '</span></div>';
+    }
+    if (!pp.open) {
+      return '<div class="pd-po-f"><span>المجمّع $' + money(pp.totalPool) + ' · عمولة ' + feePct() + '%</span>' +
+        '<span class="pd-po-lock">مغلق بعد 10 دقائق</span></div>';
+    }
+    return '<div class="pd-po-f"><span>المجمّع $' + money(pp.totalPool) + ' · عمولة ' + feePct() + '%</span>' +
+      '<span class="pd-po-open">' + (pp.closeAt ? ('يُقفل ' + hhmm(pp.closeAt)) : '') + '</span></div>';
+  }
+
+  function loadPool() {
+    if (state.poolBusy || !mounted) return;
+    state.poolBusy = true;
+    var day = state.day;
+    http(POOL + '/matches?day=' + encodeURIComponent(day)).then(function (b) {
+      state.poolBusy = false;
+      if (!b || b.day !== day || state.day !== day) return;
+      var byId = {};
+      (b.matches || []).forEach(function (x) { byId[x.id] = x; });
+      var sig = JSON.stringify([Number(b.feeRate) || 0, (b.matches || []).map(function (x) {
+        return [x.id, x.status, x.totalPool, (x.pools || {}).home, (x.pools || {}).draw, (x.pools || {}).away, x.settled, x.winner, x.closeAt];
+      })]);
+      var changed = sig !== state.poolSig;
+      state.pool = { feeRate: Number(b.feeRate) || 0, byId: byId };
+      state.poolSig = sig;
+      if (changed) {
+        if (state.data) renderList();
+        if (state.pm) {
+          var fresh = byId[state.pm.m.id];
+          if (fresh) { state.pm.pp = fresh; renderPoolSheet(); }
+        }
+      }
+    }).catch(function () { state.poolBusy = false; });
+  }
+
+  function loadPoolBal() {
+    http(POOL + '/me').then(function (b) {
+      state.pBal = { guest: false, balance: Number(b.balance) || 0, totals: b.totals || {} };
+      if (state.pm) renderPoolSheet();
+    }).catch(function (e) {
+      state.pBal = { guest: e.code === 401, balance: 0 };
+      if (state.pm) renderPoolSheet();
+    });
+  }
+
+  function findMatch(id) {
+    var m = null;
+    visibleMatches().forEach(function (x) { if (x.id === id) m = x; });
+    if (!m) allMatches().forEach(function (x) { if (x.id === id) m = x; });
+    return m;
+  }
+
+  /* ورقة توقّع المجمّع */
+  function openPool(id, pick) {
+    var m = findMatch(id), pp = poolOf(id);
+    if (!m && pp) m = { id: id, home: { name: (pp.home && pp.home.name) || '' }, away: { name: (pp.away && pp.away.name) || '' }, league: pp.league || '', kickoff: pp.kickoff || 0 };
+    if (!m) return;
+    stopLive();
+    state.m = null;
+    state.pm = { m: m, pp: pp, my: [] };
+    state.pMode = true; state.pKey = ''; state.pBusy = false;
+    state.pPick = (pick === 'draw' || pick === 'away') ? pick : 'home';
+    if (!(state.pAmt > 0)) state.pAmt = 5;
+    sheetEl.innerHTML = '<div class="pd-sh-body"><div class="pd-empty" style="padding-top:60px"><div class="e">⏳</div>جارٍ فتح المجمّع…</div></div>';
+    sheetEl.classList.add('on');
+    renderPoolSheet();
+    loadPoolBal();
+    http(POOL + '/match/' + encodeURIComponent(id)).then(function (b) {
+      if (!state.pm || !state.pm.m || state.pm.m.id !== id || !b || !b.match) return;
+      state.pm.pp = b.match; state.pm.my = b.my || [];
+      if (state.pool && state.pool.byId) state.pool.byId[id] = b.match;
+      if (typeof b.feeRate === 'number' && state.pool) state.pool.feeRate = b.feeRate;
+      renderPoolSheet();
+    }).catch(function () { });
+  }
+
+  function closePool() {
+    state.pm = null; state.pMode = false; state.pKey = ''; state.pBusy = false;
+    sheetEl.classList.remove('on'); sheetEl.innerHTML = '';
+  }
+
+  function poolSheetHtml() {
+    var pm = state.pm, m = pm.m;
+    var pp = pm.pp || { id: m.id, pools: { home: 0, draw: 0, away: 0 }, totalPool: 0, open: true, locked: false, closeAt: 0, settled: false, status: 'open', winner: null };
+    var lock = !pp.open;
+    var bal = state.pBal;
+    var balTxt = bal ? (bal.guest ? 'سجّل الدخول' : '$' + money(bal.balance)) : '…';
+    var statusTxt = pp.settled ? 'انتهت المباراة' : (lock ? 'التوقعات مقفلة' : 'تُقفل بعد 10 دقائق من البداية');
+    var picks = ['home', 'draw', 'away'].map(function (p) {
+      var sel = Number((pp.pools || {})[p]) || 0;
+      var mult = poolMult(pp, p);
+      var share = pp.totalPool > 0 ? Math.round(sel / pp.totalPool * 100) : 0;
+      return '<button class="pd-pb-pick' + (state.pPick === p ? ' on' : '') + '" type="button" data-a="p-pick" data-p="' + p + '"' + ((lock || state.pBusy) ? ' disabled' : '') + '>' +
+        '<b>' + esc(poolLabel(m, p)) + '</b>' +
+        '<em>' + (mult > 0 ? '×' + mult.toFixed(2) : '—') + '</em>' +
+        '<small>$' + money(sel) + ' · ' + share + '%</small></button>';
+    }).join('');
+    var my = pm.my || [];
+    var myHtml = my.length ? '<div class="pd-lbl">توقعاتك على هالمباراة</div><div class="pd-list">' + my.slice(0, 8).map(function (b) {
+      var st = b.status === 'won' ? '<span class="pd-st w">ربح</span>' : b.status === 'lost' ? '<span class="pd-st l">خسارة</span>'
+        : b.status === 'refunded' ? '<span class="pd-st o">استرجاع</span>' : '<span class="pd-st o">مفتوح</span>';
+      return '<div class="pd-item"><div class="x"><b>' + esc(b.pickLabel || b.pick) + '</b>' +
+        '<small>$' + money(b.amount) + (b.payout > 0 ? ' → $' + money(b.payout) : '') + ' · ' + esc(hhmm(b.createdAt)) + '</small></div>' +
+        '<div class="v">' + st + '</div></div>';
+    }).join('') + '</div>' : '';
+    return '<div class="pd-sh-h">' +
+        '<button class="pd-ico" type="button" data-a="p-close" aria-label="رجوع">' + ICON.back + '</button>' +
+        '<div class="pd-sh-ttl"><b' + (isLatin(codeOf(m.home) + codeOf(m.away)) ? ' dir="ltr"' : '') + '>' +
+          esc(codeOf(m.home)) + ' <i>vs</i> ' + esc(codeOf(m.away)) + '</b>' +
+          '<span>' + esc(m.league || '') + ' · ' + esc(statusTxt) + '</span></div>' +
+        (lock ? '<span class="pd-po-lock">مغلق بعد 10 دقائق</span>' : '') +
+      '</div>' +
+      '<div class="pd-sh-body">' +
+        '<div class="pd-lbl" style="margin-top:2px">اختر النتيجة</div>' +
+        '<div class="pd-pb-picks">' + picks + '</div>' +
+        '<div class="pd-lbl">المبلغ (USDT)</div>' +
+        '<div class="pd-amt"><span>المبلغ</span><input type="text" inputmode="decimal" value="' + (state.pAmt || '') + '" data-amt-input placeholder="0.00"' + (lock ? ' disabled' : '') + '><span>USDT</span></div>' +
+        '<div class="pd-presets">' + [5, 10, 25, 100].map(function (v) {
+          return '<button type="button" class="' + (state.pAmt === v ? 'on' : '') + '" data-a="p-amt" data-v="' + v + '"' + (lock ? ' disabled' : '') + '>' + v + '</button>';
+        }).join('') + '</div>' +
+        '<div class="pd-pb-sum"><span>الرصيد المتاح</span><b data-pb-bal>' + esc(balTxt) + '</b></div>' +
+        '<div class="pd-pb-win"><span>الربح المتوقع بعد العمولة (' + feePct() + '%)</span><b data-pb-profit>—</b><small data-pb-payout></small></div>' +
+        '<div class="pd-pb-rows"><span>مجمّع خيارك</span><b data-pb-pool>—</b></div>' +
+        '<div class="pd-pb-rows"><span>إجمالي المجمّع بعد توقعك</span><b data-pb-total>—</b></div>' +
+        '<div class="pd-pb-rows"><span>عمولة المنصّة على المجمّع</span><b data-pb-fee>—</b></div>' +
+        '<div style="height:10px"></div>' +
+        '<button class="pd-cta" type="button" data-a="p-go"' + ((lock || state.pBusy) ? ' disabled' : '') + '>' +
+          (lock ? 'مغلق بعد 10 دقائق' : (state.pBusy ? 'جارٍ تثبيت التوقع…' : 'أكّد التوقع')) + '</button>' +
+        '<div class="pd-hint">كيف بيشتغل: مبلغك يدخل مجمّع النتيجة اللي اخترتها. بعد نهاية المباراة يُخصم من إجمالي المجمّع عمولة ' + feePct() + '%، والباقي يوزّع على أصحاب النتيجة الصحيحة بنسبة مبلغ كل واحد. إذا ما في ولا واحد اختار النتيجة الصحيحة، المجمّع كامل بيروح للمنصة (بلا استرجاع). وإذا أُلغيت المباراة، يرجع المبلغ كامل بلا عمولة. التوقعات تُقفل بعد 10 دقائق من بداية المباراة.</div>' +
+        myHtml +
+      '</div>';
+  }
+
+  function renderPoolSheet() {
+    if (!state.pm) return;
+    var ae = document.activeElement;
+    var wasInput = !!(ae && ae.dataset && ae.dataset.amtInput != null && sheetEl.contains(ae));
+    var ss = wasInput ? ae.selectionStart : 0, se = wasInput ? ae.selectionEnd : 0;
+    sheetEl.innerHTML = poolSheetHtml();
+    if (wasInput) {
+      var inp = sheetEl.querySelector('[data-amt-input]');
+      if (inp && !inp.disabled) { inp.focus(); try { inp.setSelectionRange(ss, se); } catch (e) { } }
+    }
+    updatePoolEstimate();
+  }
+
+  function updatePoolEstimate() {
+    if (!state.pm) return;
+    var pp = state.pm.pp;
+    if (!pp) return;
+    var amt = Math.round((Number(state.pAmt) || 0) * 100) / 100;
+    var p = state.pPick;
+    var total = Number(pp.totalPool) || 0;
+    var sel = Number((pp.pools || {})[p]) || 0;
+    var fee = Number(poolFee()) || 0;
+    var q = function (k, v) { var el = sheetEl.querySelector(k); if (el) el.textContent = v; };
+    var btn = sheetEl.querySelector('[data-a="p-go"]');
+    if (!(amt > 0)) {
+      q('[data-pb-profit]', '—'); q('[data-pb-payout]', ''); q('[data-pb-pool]', '—'); q('[data-pb-total]', '—'); q('[data-pb-fee]', '—');
+    } else {
+      var after = total + amt, selAfter = sel + amt;
+      var feeAmt = Math.round(after * fee * 1e8) / 1e8;
+      var payoutPool = after - feeAmt;
+      var payout = selAfter > 0 ? (amt / selAfter) * payoutPool : amt;
+      var profit = Math.max(0, payout - amt);
+      q('[data-pb-profit]', '$' + money(profit));
+      q('[data-pb-payout]', 'إجمالي الاستلام المتوقع $' + money(payout) + ' · ×' + (amt > 0 ? (payout / amt).toFixed(2) : '—'));
+      q('[data-pb-pool]', '$' + money(selAfter));
+      q('[data-pb-total]', '$' + money(after));
+      q('[data-pb-fee]', '$' + money(feeAmt));
+    }
+    if (btn) {
+      var locked = !pp.open;
+      var ok = amt >= 1 && !locked && !state.pBusy;
+      btn.disabled = !ok;
+      btn.textContent = locked ? 'مغلق بعد 10 دقائق' : (state.pBusy ? 'جارٍ تثبيت التوقع…' : (amt >= 1 ? 'أكّد التوقع · $' + money(amt) : 'أكّد التوقع'));
+    }
+  }
+
+  function poolGo() {
+    if (!state.pm || state.pBusy) return;
+    var pp = state.pm.pp;
+    if (!pp || !pp.open) { toast('التوقعات مقفلة بعد 10 دقائق من بداية المباراة', 'err'); return; }
+    var amt = Math.round((Number(state.pAmt) || 0) * 100) / 100;
+    if (!(amt >= 1)) { toast('أدخل مبلغاً من ١ USDT وأكثر', 'err'); return; }
+    if (state.pBal && state.pBal.guest) { toast('سجّل الدخول أولاً للتوقع', 'err'); return; }
+    if (state.pBal && typeof state.pBal.balance === 'number' && amt > state.pBal.balance + 1e-8) { toast('الرصيد المتاح غير كافٍ', 'err'); return; }
+    if (!state.pKey) state.pKey = 'pp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    state.pBusy = true;
+    renderPoolSheet();
+    var id = state.pm.m.id;
+    http(POOL + '/bet', { method: 'POST', body: JSON.stringify({ matchId: id, pick: state.pPick, amount: amt, requestKey: state.pKey }) })
+      .then(function (b) {
+        state.pBusy = false; state.pKey = '';
+        toast('تم تثبيت توقعك: $' + money(b.bet.amount) + ' على ' + (b.bet.pickLabel || ''), 'ok');
+        if (state.pBal) state.pBal.balance = Number(b.balance);
+        if (state.pm && state.pm.m.id === id) state.pm.my = [b.bet].concat(state.pm.my || []);
+        renderPoolSheet();
+        loadPool(); loadPoolBal();
+      }).catch(function (e) {
+        state.pBusy = false;
+        var er = e.body && e.body.error;
+        if (er === 'predictions_locked') toast('التوقعات مقفلة بعد 10 دقائق من بداية المباراة', 'err');
+        else if (er === 'insufficient_balance') toast('الرصيد المتاح غير كافٍ — اشحن USDT وحاول مرة تانية', 'err');
+        else if (er === 'account_not_approved') toast('حسابك لسا بانتظار الموافقة', 'err');
+        else if (er === 'amount_too_small') toast('أدخل مبلغاً من ١ USDT وأكثر', 'err');
+        else if (er === 'banned' || e.code === 401) toast('سجّل الدخول أولاً للتوقع', 'err');
+        else toast('تعذّر تثبيت التوقع — حاول مرة تانية', 'err');
+        renderPoolSheet();
+        if (state.pm) loadPool();
+      });
+  }
+
   /* ------------------------------ الإظهار ------------------------------ */
   function show() {
     if (!root) build();
@@ -1068,15 +1379,17 @@
       root.classList.add('on');
       document.documentElement.style.overflow = 'hidden';
       try { history.pushState({ pd: 1 }, ''); pushed = true; } catch (e) { }
-      if (state.data && Date.now() - (state.data.asOf || 0) < 60000) { renderChips(); renderList(); loadMe(); }
+      if (state.data && Date.now() - (state.data.asOf || 0) < 60000) { renderChips(); renderList(); loadMe(); loadPool(); }
       else refresh();
       if (state.alerts) { ensureAlerts(); setTimeout(pollMoves, 4000); }
+      if (!poolTimer) poolTimer = setInterval(function () { if (!document.hidden && mounted) loadPool(); }, 20000);
     }
   }
   function hide(fromPop) {
     if (!mounted) return;
     mounted = false;
     stopAlerts(); closeSheet(); stopLive(); closeReport();
+    if (poolTimer) { clearInterval(poolTimer); poolTimer = null; }
     root.classList.remove('on');
     document.documentElement.style.overflow = '';
     if (pushed && !fromPop) { pushed = false; try { history.back(); } catch (e) { } }

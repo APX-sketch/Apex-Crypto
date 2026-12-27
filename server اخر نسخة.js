@@ -2839,10 +2839,12 @@ installStocksMarket({
 const _hkLogoCache=new Map();
 app.get('/api/stock-logo/:sym', async (req,res)=>{
   try{
-    const raw=String(req.params.sym||'').toUpperCase();
+    const raw=String(req.params.sym||'').toUpperCase().slice(0,16);
+    let sym='';
     const m=/^(\d{3,5})(?:\.HK)?$/.exec(raw);
-    if(!m)return res.status(400).json({ok:false,error:'bad_symbol'});
-    const code=m[1].padStart(4,'0'), sym=code+'.HK';
+    if(m){sym=m[1].padStart(4,'0')+'.HK';}
+    else if(/^[A-Z][A-Z0-9.\-]{0,9}$/.test(raw)){sym=raw.replace(/-/g,'.');} // أسهم أمريكا: NVDA / GOOG / BRK.B
+    if(!sym)return res.status(400).json({ok:false,error:'bad_symbol'});
     const hit=_hkLogoCache.get(sym);
     if(hit&&Date.now()-hit.at<24*3600*1000&&hit.buf){res.setHeader('Content-Type',hit.type);res.setHeader('Cache-Control','public,max-age=86400');return res.send(hit.buf);}
     const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),9000);
@@ -5025,20 +5027,67 @@ async function pnlTouch(uid) {
     await pool.query('INSERT IGNORE INTO pnl_snapshots (user_id, ts, value) VALUES (?, ?, ?)', [uid, ts, equityNow(uid)]);
   } catch (e) { /* الجدول قد لا يكون جاهزاً بعد */ }
 }
-function pnlFlowsSince(uid, since) {
+// صافي الإيداع/السحب خلال الفترة: إيداع/شحن داخلة، سحب/تحويل خارجي خارجة.
+// المصدر الأول سجلات المخزن، ثم دفتر الأستاذ (كل فرق رصيد يُكتب فيه) لتغطية أي
+// حركة لم تظهر في السجلات، مع منع العدّ المزدوج بمطابقة (العملة + المبلغ + الوقت).
+function pnlFlowVal(cur, amt) { return valueUsd({ [String(cur || 'USDT').toUpperCase()]: Math.abs(Number(amt) || 0) }); }
+function pnlRecTs(o) {
+  if (!o) return 0;
+  const v = o.at != null ? o.at : (o.ts != null ? o.ts : (o.time != null ? o.time : (o.createdAt != null ? o.createdAt : o.created_at)));
+  let t = Number(v); if (!isFinite(t) || t <= 0) return 0;
+  if (t < 1e11) t *= 1000; // طابع زمني بالثواني → مللي ثانية
+  return t;
+}
+async function pnlFlowsSince(uid, since) {
   let inflow = 0, outflow = 0;
+  const counted = [];
+  const mark = (cur, amt, ts) => counted.push({ cur: cur, amt: amt, ts: ts || 0 });
+  const already = (cur, amt, ts) => {
+    for (let i = 0; i < counted.length; i++) {
+      const c = counted[i];
+      if (!c || c.cur !== cur) continue;
+      if (Math.abs(c.amt - amt) > 1e-6) continue;
+      if (Math.abs(c.ts - ts) > 120000) continue;
+      counted[i] = null; return true;
+    }
+    return false;
+  };
+  // 1) ودائع المخزن (إيداع/شحن إدارة) → داخلة
   try {
     for (const d of (store.getDeposits(String(uid)) || [])) {
-      if (Number(d.at) < since) continue;
-      inflow += valueUsd({ [String(d.currency || 'USDT').toUpperCase()]: Number(d.amount) || 0 });
+      const ts = pnlRecTs(d); if (!ts || ts < since) continue;
+      const cur = String(d.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(d.amount) || 0);
+      if (!(amt > 0)) continue;
+      inflow += pnlFlowVal(cur, amt); mark(cur, amt, ts);
     }
   } catch (e) {}
+  // 2) معاملات المخزن: سحب / تحويل خارجي / خصم إدارة → خارجة
   try {
     for (const t of (store.getTransactions(String(uid)) || [])) {
-      if (Number(t.at) < since) continue;
+      const ts = pnlRecTs(t); if (!ts || ts < since) continue;
       const ty = String(t.type || '').toLowerCase();
-      if (ty !== 'transfer_out' && ty !== 'withdraw') continue;
-      outflow += valueUsd({ [String(t.currency || 'USDT').toUpperCase()]: Math.abs(Number(t.amount) || 0) });
+      if (!/^(withdraw|withdrawal|withdraw_ok|withdraw_request|transfer_out|transfer_external|admin_debit|debit|debit_balance)$/.test(ty)) continue;
+      const cur = String(t.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(t.amount) || 0);
+      if (!(amt > 0)) continue;
+      outflow += pnlFlowVal(cur, amt); mark(cur, amt, ts);
+    }
+  } catch (e) {}
+  // 3) دفتر الأستاذ: أي إيداع/سحب/شحن إدارة لم يُحسب أعلاه
+  try {
+    await ledger.ensure();
+    const rows = (await ledger.historyOf(String(uid), 800)) || [];
+    for (const l of rows) {
+      const ts = Number(l.created_at || l.createdAt || l.at || 0);
+      if (!(ts >= since)) continue;
+      const kind = String(l.kind || '');
+      const isIn = (kind === 'dep' || kind === 'adm_c');
+      const isOut = (kind === 'wd' || kind === 'adm_d');
+      if (!isIn && !isOut) continue;
+      const cur = String(l.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(l.amount) || 0);
+      if (!(amt > 0)) continue;
+      if (already(cur, amt, ts)) continue;
+      if (isIn) inflow += pnlFlowVal(cur, amt); else outflow += pnlFlowVal(cur, amt);
+      mark(cur, amt, ts);
     }
   } catch (e) {}
   return { inflow, outflow };

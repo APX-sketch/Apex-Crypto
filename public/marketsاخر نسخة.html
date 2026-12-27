@@ -263,5 +263,29 @@ html[data-theme=light] .bnav{background:#ffffff}
 <link rel="stylesheet" href="market-change-badges.css?v=auth-brand-20261214-4">
 <link href="markets-clarity.css?v=clarity-2" rel="stylesheet"/>
 <script src="hk-stock-logos.js?v=hk-2"></script>
+<script id="market-predict-cat">
+/* فتح تبويب «توقّع» تلقائياً عند الوصول من الرئيسية: markets.html?cat=predict */
+(function () {
+  var cat = '';
+  try { cat = new URLSearchParams(location.search).get('cat') || ''; } catch (e) {}
+  if (cat !== 'predict') return;
+  var tries = 0;
+  (function tick() {
+    tries++;
+    var b = document.querySelector('.cat[data-c="predict"]');
+    if (b) {
+      setTimeout(function () {
+        try { b.click(); } catch (e) {}
+        setTimeout(function () {
+          try { if (window.ApexPredict && typeof window.ApexPredict.isMounted === 'function' && !window.ApexPredict.isMounted()) window.ApexPredict.mount(); } catch (e) {}
+        }, 450);
+        try { if (history && history.replaceState) { var u = new URL(location.href); u.searchParams.delete('cat'); history.replaceState(null, '', u.pathname + (u.search || '') + (u.hash || '')); } } catch (e) {}
+      }, 350);
+      return;
+    }
+    if (tries < 60) setTimeout(tick, 120);
+  })();
+})();
+</script>
 </body>
 </html>
