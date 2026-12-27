@@ -8,7 +8,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  var VERSION = 'prd-11';
+  var VERSION = 'prd-12';
   var API = '/api/predict';
   var POOL = '/api/predict-pool';
   var MAX_DAYS = 7;
@@ -160,7 +160,7 @@
       else if (a === 'refresh') refresh();
       else if (a === 'day') { state.day = b.dataset.day; state.data = null; state.pool = null; state.poolSig = ''; renderDays(); load(); }
       else if (a === 'chip') { state.league = b.dataset.id; renderChips(); renderList(); }
-      else if (a === 'match') openMatch(b.dataset.id);
+      else if (a === 'match') openPool(b.dataset.id, 'home');
       else if (a === 'pool') openPool(b.dataset.id, b.dataset.p);
       else if (a === 'p-close') closePool();
       else if (a === 'p-pick') { if (state.pPick !== b.dataset.p) { state.pPick = b.dataset.p; state.pKey = ''; renderPoolSheet(); } }
@@ -1442,7 +1442,7 @@
       state.booted = true;
       var id = decodeURIComponent(h.slice(4));
       show();
-      if (id) setTimeout(function () { openMatch(id); }, 260);
+      if (id) setTimeout(function () { openPool(id, 'home'); }, 260);
     }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

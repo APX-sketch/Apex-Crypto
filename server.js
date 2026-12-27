@@ -3048,6 +3048,9 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
 
   app.post('/api/predict/order', pdwAuth, async function (req, res) {
     try {
+      /* النظام القديم (أسهم توقع تدفع $1 للسهم) كان يخلق أرباحاً من المنصة بلا تمويل من اللاعبين — متوقّف.
+         التوقّع صار عبر «مجمّع التوقعات» /api/predict-pool/bet حيث الأرباح من مجاميع اللاعبين فقط. */
+      return res.status(410).json({ ok: false, error: 'legacy_predict_disabled', message: 'صار التوقّع عبر المجمّع — اختار النتيجة من البطاقة، والأرباح تُدفع من مجاميع اللاعبين فقط.' });
       const uid = String(req.user.id);
       const b = req.body || {};
       const matchId = String(b.id || '').trim();
@@ -3080,6 +3083,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
 
   app.post('/api/predict/sell', pdwAuth, async function (req, res) {
     try {
+      return res.status(410).json({ ok: false, error: 'legacy_predict_disabled', message: 'بيع أسهم التوقع القديمة متوقّف — التوقعات الجديدة عبر المجمّع.' });
       const uid = String(req.user.id);
       const b = req.body || {};
       const st = pdwLoad();
