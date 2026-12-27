@@ -1027,28 +1027,7 @@ setInterval(function(){if(!document.hidden)window.refreshTodayPnl();},60000);
 
 ;
 
-/* السحب للأعلى من حافة الأسفل يفتح «الساحة» كصفحة كاملة (مثل بينانس) */
-(function(){
-  var armed=false,sy=0;
-  function open(){
-    try{sessionStorage.setItem('sq_from','app');}catch(e){}
-    document.documentElement.classList.add('sq-leaving');
-    setTimeout(function(){location.href='square.html';},140);
-  }
-  document.addEventListener('touchstart',function(e){
-    armed=false;
-    if(e.touches.length!==1)return;
-    if(e.touches[0].clientY<window.innerHeight-110)return;
-    if(e.target.closest('input,textarea,select,canvas,[contenteditable="true"],[data-noswipe]'))return;
-    armed=true;sy=e.touches[0].clientY;
-  },{passive:true});
-  document.addEventListener('touchmove',function(e){
-    if(!armed||e.touches.length!==1)return;
-    if(sy-e.touches[0].clientY>64){armed=false;open();}
-  },{passive:true});
-  document.addEventListener('touchend',function(){armed=false;},{passive:true});
-})();
-
+/* أُلغي فتح «الساحة» بالسحب للأعلى من صفحة المحفظة (بناءً على الطلب). */
 
 ;(function(){"use strict";const actions={"a1":function(n){location.href='index.html';},"a2":function(n){openRecords();},"a3":function(n){askPerm();},"a4":function(n){switchAccView('overview');},"a5":function(n){switchAccView('spot');},"a6":function(n){switchAccView('futures');},"a7":function(n){switchAccView('funding');},"a8":function(n){toggleEye();},"a9":function(n){location.href='deposit.html';},"a10":function(n){location.href='withdraw.html';},"a11":function(n){actMsg('aEarn');},"a12":function(n){location.href='convert.html';},"a13":function(n){actMsg('aMore');},"a14":function(n){pickTab(n);},"a15":function(n){renderBalances();},"a16":function(n){location.href='futures.html';},"a17":function(n){xferSwap();},"a18":function(n){updateXferAvail();},"a19":function(n){xferMax();},"a20":function(n){doTransfer();},"a21":function(n){closeRecords();},"a22":function(n){exportRecords();},"a23":function(n){loadRecords();},"a24":function(n){recFilter('all');},"a25":function(n){recFilter('deposit');},"a26":function(n){recFilter('withdraw');},"a27":function(n){recFilter('transfer');},"a28":function(n){recFilter('trade');},"a29":function(n){recFilter('futures');},"a30":function(n){recFilter('fee');},"a31":function(n){recFilter('admin');},"a32":function(n){closeRecDetail();},"a33":function(n){closeNotif();},"a34":function(n){markAllNotif();},"a35":function(n){notifFilter('all');},"a36":function(n){notifFilter('money');},"a37":function(n){notifFilter('admin');},"a38":function(n){notifFilter('unread');}};
 const dynamic={segPick:n=>segPick(n),rearm:n=>rearm(n.dataset.wValue),clearAlert:n=>clearAlert(n.dataset.wValue),setAlert:n=>setAlert(n.dataset.wValue),toggleFav:n=>toggleFav(n.dataset.wValue),showRecDetail:n=>showRecDetail(n.dataset.wValue),trade:n=>{if(/^[a-z0-9]{4,24}$/.test(n.dataset.wValue||''))location.assign('trading.html?symbol='+encodeURIComponent(n.dataset.wValue));}};

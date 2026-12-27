@@ -53,6 +53,26 @@
     if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
     return code.slice(0, 2) || 'ST';
   }
+  /* شعار السهم الحقيقي من وسيط الخادم (/api/stock-logo) — ولو تعذّر نرجع للحروف */
+  function logo(h) {
+    var box = el('div', 'stk-logo');
+    var ini = initials(h);
+    var raw = String((h && h.code) || '').toUpperCase().replace(/^HK\s*/, '').replace(/\.HK$/, '').trim();
+    var src = '';
+    if (/^\d{3,5}$/.test(raw) || /^[A-Z][A-Z0-9.\-]{0,9}$/.test(raw)) src = '/api/stock-logo/' + encodeURIComponent(raw);
+    if (!src) { box.textContent = ini; return box; }
+    box.appendChild(el('span', 'stk-ini', ini));
+    var img = new Image();
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.addEventListener('error', function () { if (img.parentNode) img.parentNode.removeChild(img); });
+    img.src = src;
+    box.appendChild(img);
+    return box;
+  }
+
   function go(code) {
     if (!code) return;
     location.href = 'markets.html?symbol=' + encodeURIComponent(String(code));
@@ -123,7 +143,7 @@
     r.tabIndex = 0;
     r.dataset.code = code;
 
-    r.appendChild(el('div', 'stk-logo', initials(h)));
+    r.appendChild(logo(h));
 
     var mid = el('div', 'stk-mid');
     var l1 = el('div', 'stk-l1');
@@ -231,13 +251,6 @@
         hs.forEach(function (h) { list.appendChild(row(h)); });
         var mk = el('span'); mk.setAttribute('data-stk-own', '1'); mk.hidden = true; list.appendChild(mk);
       }
-    }
-
-    /* الملاحظة */
-    var note = byId('stkNote');
-    if (note) {
-      note.classList.remove('warn');
-      note.textContent = 'قيمة الأسهم معروضة من محفظة التمويل التقليدي. الربح/الخسارة غير المحققة تُحسب على متوسط تكلفة الشراء (بدون العمولة).';
     }
 
     painted = {

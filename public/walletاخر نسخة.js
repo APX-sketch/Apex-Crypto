@@ -827,6 +827,7 @@ function normType(t){t=String(t||'').toLowerCase().trim();
   if(/admin|adjust|settle|correct|تصحيح|تسوية|إداري/.test(t))return 'admin';
   if(/withdraw|سحب|debit|payout/.test(t))return 'withdraw';
   if(/dep|إيداع|شحن|credit|recharge/.test(t))return 'deposit';
+  if(/predict|توقّع|توقع/.test(t))return 'predict';
   if(/trade|order|spot|تداول|buy|sell/.test(t))return 'trade';
   return t||'other';}
 /* المبلغ موقّع دائماً: ما خرج من المحفظة سالب، وما دخل موجب */
@@ -902,6 +903,7 @@ var REC_META={
   futures:{label:'عقود آجلة',svg:'<path d="M3 3v18h18M8 14l3-3 3 3 4-5"/>'},
   fee:{label:'عمولة',svg:'<path d="M6 18L18 6M8.5 8.5h.01M15.5 15.5h.01"/>'},
   copy:{label:'نسخ التداول',svg:'<path d="M8 8h11v11H8zM5 16V5h11"/>'},
+  predict:{label:'توقّع',svg:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2"/>'},
   admin:{label:'تعديل إداري',svg:'<path d="M12 3l8 4v6c0 5-4 7-8 8-4-1-8-3-8-8V7z"/>'},
   adjust:{label:'تسوية رصيد',svg:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'}
 };
@@ -914,7 +916,7 @@ function recMatch(r){
   if(REC_FILTER==='all')return true;
   if(REC_FILTER==='transfer')return r.type==='transfer'||r.type==='convert';
   if(REC_FILTER==='admin')return r.type==='admin'||r.type==='adjust';
-  if(REC_FILTER==='trade')return r.type==='trade'||r.type==='copy';
+  if(REC_FILTER==='trade')return r.type==='trade'||r.type==='copy'||r.type==='predict';
   return r.type===REC_FILTER;
 }
 function recCls(r){if(Math.abs(r.amt)<1e-12)return 'xf';return r.amt>0?'dep':'wd';}
