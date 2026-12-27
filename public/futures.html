@@ -34,12 +34,11 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 
 /* search */
 .searchwrap{margin:12px 14px 0;position:relative}
-.searchwrap input{width:100%;box-sizing:border-box;padding:11px 40px 11px 14px;border-radius:12px;
+.searchwrap input{width:100%;box-sizing:border-box;padding:11px 14px;border-radius:12px;
   background:var(--panel);border:1px solid var(--border);color:var(--txt);font-size:14px;font-weight:700;outline:none;direction:ltr;text-align:right}
 .searchwrap input:focus{border-color:var(--gold2)}
-.searchwrap .ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:15px;pointer-events:none}
 .searchwrap .hint{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--gold2);font-weight:800;display:none}
-.searchwrap.busy .ico{display:none}.searchwrap.busy .hint{display:block}
+.searchwrap.busy .hint{display:block}
 .sresults{position:absolute;top:100%;left:0;right:0;margin-top:6px;background:#0e1621;border:1px solid var(--border);border-radius:12px;max-height:280px;overflow-y:auto;z-index:60;display:none;box-shadow:0 10px 30px rgba(0,0,0,.5)}
 .sresults.on{display:block}
 .sres-item{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid #17212e;cursor:pointer}
@@ -275,7 +274,6 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 <!-- SEARCH -->
 <div class="searchwrap" id="searchWrap">
 <input autocomplete="off" data-display-ar-placeholder="ابحث عن أي عملة (مثال: DOGE, ADA, LINK)" id="coinSearch" inputmode="text" placeholder="ابحث عن أي عملة (مثال: DOGE, ADA, LINK)" spellcheck="false" type="text"/>
-<span class="ico">🔍</span>
 <span class="hint">جارٍ البحث…</span>
 <div class="sresults" id="sresults"></div>
 </div>
@@ -410,9 +408,9 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 </div>
 <script src="/lib/lightweight-charts.js"></script>
 <script src="futures-polish.js?v=finish-1"></script>
-<script src="apx-coin.js"></script>
+<script src="apx-coin.js?v=apx-16"></script>
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-<script src="futures-fix-2.js?v=active-500-20261215"></script><script src="futures-fix-3.js?v=quiet-20261212-6"></script><script src="futures-fix-events.js?v=quiet-20261212-5"></script><script src="futures-fix-4.js?v=fx4-3"></script>
+<script src="futures-fix-2.js?v=apx-16"></script><script src="futures-fix-3.js?v=quiet-20261212-6"></script><script src="futures-fix-events.js?v=quiet-20261212-5"></script><script src="futures-fix-4.js?v=fx4-3"></script>
 <style id="apxFuturesPolish">html[data-theme=light] .chartmax{background:rgba(255,255,255,.94);border-color:#dfe5ee;color:#0d1421;box-shadow:0 2px 8px rgba(13,20,33,.12)}html[data-theme=light] .chartmax:active{background:#e0a615;border-color:#e0a615;color:#0b0e11}.ptab-ic{width:40px;height:40px;border-radius:12px}.ptab-ic svg{width:20px;height:20px;stroke-width:1.9}</style>
 </body>
 </html>

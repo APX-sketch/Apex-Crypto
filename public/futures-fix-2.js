@@ -253,7 +253,7 @@ async function loadKlines(){
   var _apxPending=!!(window.APX&&APX.is(cur.s)&&typeof APX.klinesReady==='function'&&!APX.klinesReady(iv));
   try{
     let raw;
-    if(window.APX&&APX.is(cur.s)){raw=APX.klines(interval,HISTORY_BARS);}
+    if(window.APX&&APX.is(cur.s)){raw=(typeof APX.klinesAsync==='function')?await APX.klinesAsync(interval,HISTORY_BARS):APX.klines(interval,HISTORY_BARS);}
     else{const r=await fetch(API_BASE+'/api/futures-market/klines?symbol='+symbol+'&interval='+interval+'&limit='+HISTORY_BARS,{headers:{'Accept':'application/json'},signal:controller.signal});
     if(!r.ok)throw Error('chart_http');raw=await r.json();}
     if(request!==chartRequest||cur.s!==symbol||iv!==interval)return;
@@ -274,7 +274,7 @@ async function loadKlines(){
     /* ثبّت التكبير: اضبط العرض مرة واحدة فقط، وبعدها حافظ على تكبير المستخدم */
     if(chartFit){const count=Math.max(25,Math.min(100,Math.floor((($('chart').clientWidth||390)-65)/7)));lwChart.timeScale().setVisibleLogicalRange({from:data.length-count,to:data.length+2});chartFit=false;}
     else if(_savedRange){try{lwChart.timeScale().setVisibleLogicalRange(_savedRange);}catch(e){}}
-    $('chartLd').style.display='none';chartLoadedKey=wanted;chartFailures=0;
+    $('chartLd').textContent='';$('chartLd').style.display='none';chartLoadedKey=wanted;chartFailures=0;
     /* أول فتح لـAPX: شموع السيرفر تصل غير متزامنة — أعد التحميل لحين وصولها */
     if(_apxPending){chartRetry=setTimeout(()=>{if(!document.hidden&&request===chartRequest&&symbol===cur.s&&interval===iv)loadKlines();},3000);}
   }catch(e){if(request!==chartRequest||symbol!==cur.s||interval!==iv)return;$('chartLd').textContent='تعذّر جلب الشموع — جارٍ إعادة المحاولة';chartFailures++;chartRetry=setTimeout(()=>{if(!document.hidden&&request===chartRequest&&symbol===cur.s&&interval===iv)loadKlines();},Math.min(30000,3000*2**Math.min(chartFailures-1,4)));}
