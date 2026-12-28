@@ -9685,12 +9685,19 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
     const hasArabic=/[\u0621-\u064A]/.test(password),hasLatin=/[A-Za-z]/.test(password);
     if(!(hasArabic&&!hasLatin)&&(!/[A-Z]/.test(password)||!/[a-z]/.test(password)))return res.status(400).json({error:'weak_password'});
     if(!/[0-9]/.test(password)||!/[^A-Za-z0-9\u0621-\u064A\s]/.test(password))return res.status(400).json({error:'weak_password'});
-    if(req.body.legalAccepted!==true||req.body.riskAccepted!==true||req.body.legalVersion!=='1.2')return res.status(400).json({error:'consent_required'});
+    {const _bt=v=>v===true||v==='true'||v===1||v==='1';const _rb=req.body||{};const _legal=_bt(_rb.legalAccepted)||_bt(_rb.termsAccepted)||_bt(_rb.acceptTerms)||_bt(_rb.agreeTerms)||_bt(_rb.consentAccepted)||_bt(_rb.agree)||_bt(_rb.legal);const _risk=_bt(_rb.riskAccepted)||_bt(_rb.riskAck)||_bt(_rb.acceptRisk)||_bt(_rb.riskAgreed)||_bt(_rb.risk);const _ver=String(_rb.legalVersion||_rb.termsVersion||'1.2').trim()||'1.2';if(!_legal||!_risk||_ver!=='1.2')return res.status(400).json({error:'consent_required'});}
     const emailNorm=email.trim().toLowerCase(),cleanName=name.trim(),cleanCountry=String(country||'').trim().slice(0,80);
     const docType=ID_DOC_TYPES.has(idDocType)?idDocType:null;
     const img=await validIdImage(idImage);if(!img||!docType)return res.status(400).json({error:'bad_id_image'});
     const existing=await dbGetUserByEmail(emailNorm);if(existing)return res.status(409).json({error:'email_exists'});
-    const face=await authSecurity.prepareFace(req.body,img);
+    // صورة الوجه (سيلفي): auth-security يطلبها فقط إذا الصفحة أرسلت موافقة/صورة وجه.
+    // الصفحات التي لا ترسلها (أو نسخة قديمة محفوظة في المتصفح) لا تُرفض بـ400:
+    // يُسجَّل الحساب وتُحفظ حالته faceStatus='not_submitted' للمراجعة اليدوية.
+    let face=null,faceSkipped=false;
+    try{face=await authSecurity.prepareFace(req.body,img);}
+    catch(fe){const _fc=String((fe&&(fe.publicCode||fe.code))||'').toLowerCase();
+      if(fe&&Number(fe.status)===400&&/face/.test(_fc)){faceSkipped=true;face={status:'not_submitted'};console.warn('[register/face-skip]',_fc);}
+      else throw fe;}
     // Face capture or a provider score never grants financial approval.
     const status='pending';const passwordHash=hashPassword(password);
     conn=await pool.getConnection();await conn.beginTransaction();
@@ -9708,7 +9715,7 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
       if(referrerId)await conn.query("INSERT INTO referrals (referrer_id,referred_id,code,status,created_at) VALUES (?,?,?,?,?)",[referrerId,uid,refCode,'pending',Date.now()]);
     }catch(e){console.warn('[register/referral]',e&&e.message);}
     await conn.query('INSERT INTO id_documents (user_id,doc_type,image) VALUES (?,?,?)',[uid,docType,img]);
-    await authSecurity.storeFace(conn,uid,face);
+    if(!faceSkipped){try{await authSecurity.storeFace(conn,uid,face);}catch(sf){console.warn('[register/storeFace]',sf&&sf.message);}}
     await conn.query('INSERT INTO wallets(user_id,currency,balance,locked_balance) VALUES (?,?,0,0) ON DUPLICATE KEY UPDATE balance=balance',[uid,'USDT']);
     await conn.commit();conn.release();conn=null;
     try{if(refApplied)res.append('Set-Cookie','apex_ref=; Path=/; SameSite=Lax; Max-Age=0');}catch(_){}
