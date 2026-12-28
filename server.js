@@ -157,7 +157,7 @@ const PERSIST_FILES = [
   'apex-ops.json', 'apex-commission.json', 'apex-apx.json',
   'apex-admin-2fa.json', 'apex-orderalerts.json',
   'apex-sessions.json', 'apex-balance-audit.json', 'apex-adminalerts.json',
-  'apex-recovery-audit.json',
+  'apex-recovery-audit.json', 'apex-platform.json',
 ];
 // ملفات "سوقية" بحجم كبير تتغير باستمرار. المستخدم يُدير السوق من سيرفره
 // الخاص (apes لا يأتي من Binance)، فهذا الملف ضروري ولا يجوز فقدانه —
@@ -167,12 +167,43 @@ const MARKET_VOLATILE_FILES = []; // لا نستثني أي ملف من الأم
 const MARKET_THROTTLE_MS = 5 * 60 * 1000;
 const _marketLastSave = {};
 function _persistHash(s) {return fingerprint(s);}
-function _persistDbConfig() {
+
+// ============================================================
+//  حسابات قاعدة البيانات — حسابان: أساسي (DB_*) واحتياطي (DB2_*)
+//  لو خلصت حصة الحساب الأساسي (مساحة/اتصالات/توقّف الخدمة) ينتقل
+//  السيرفر تلقائياً للحساب الثاني، والأدمن يقدر يبدّل يدوياً من
+//  صفحة «إيقاف المنصة» في لوحة الإدارة.
+// ============================================================
+function _dbAccFromEnv(prefix, label) {
+  const host = String(process.env[prefix + 'HOST'] || '').trim();
+  if (!host) return null;
   return {
-    host: process.env.DB_HOST, port: process.env.DB_PORT,
-    user: process.env.DB_USER, password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME, ssl: { rejectUnauthorized: true },
+    name: label, host,
+    port: Number(process.env[prefix + 'PORT']) || 3306,
+    user: process.env[prefix + 'USER'],
+    password: process.env[prefix + 'PASSWORD'],
+    database: process.env[prefix + 'NAME'],
+    ssl: { rejectUnauthorized: true },
   };
+}
+const DB_ACCOUNTS = (() => {
+  const out = [];
+  const a = _dbAccFromEnv('DB_', 'الحساب الأساسي'); if (a) out.push(a);
+  const b = _dbAccFromEnv('DB2_', 'الحساب الاحتياطي'); if (b) out.push(b);
+  return out;
+})();
+const DB_ACTIVE_FILE = join(DATA_DIR, 'db-active.json');
+let dbActiveIdx = (() => {
+  try { const j = JSON.parse(readFileSync(DB_ACTIVE_FILE, 'utf8')); const i = Number(j && j.idx); if (Number.isInteger(i) && i >= 0 && i < DB_ACCOUNTS.length) return i; } catch (_) {}
+  const env = Number(process.env.DB_ACTIVE);
+  if (Number.isInteger(env) && env >= 1 && env <= DB_ACCOUNTS.length) return env - 1;
+  return 0;
+})();
+const dbRuntime = { lastError: null, switchedAt: 0, switches: 0 };
+function _dbSaveActive() { try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(DB_ACTIVE_FILE, JSON.stringify({ idx: dbActiveIdx, at: Date.now() })); } catch (_) {} }
+function _persistDbConfig(idx) {
+  const a = DB_ACCOUNTS[idx == null ? dbActiveIdx : idx] || DB_ACCOUNTS[0] || {};
+  return { host: a.host, port: a.port, user: a.user, password: a.password, database: a.database, ssl: a.ssl || { rejectUnauthorized: true } };
 }
 const _lastSnapshotHash = {};
 const _snapshotBaseline=new Map();
@@ -225,9 +256,13 @@ function _snapshotWouldWipe(existing, incoming) {
 }
 async function restoreDataFromDb() {
   let conn;
+  const _tries = DB_ACCOUNTS.length ? [dbActiveIdx, ...DB_ACCOUNTS.map((_, i) => i).filter(i => i !== dbActiveIdx)] : [0];
+  let _lastErr = null;
+  for (let _ti = 0; _ti < _tries.length; _ti++) {
+  const _dbIdx = _tries[_ti];
   try {
     mkdirSync(DATA_DIR, { recursive: true });
-    conn = await mysql.createConnection(_persistDbConfig());
+    conn = await mysql.createConnection(_persistDbConfig(_dbIdx));
     await conn.query('CREATE TABLE IF NOT EXISTS kv_store (k VARCHAR(190) PRIMARY KEY, v LONGTEXT, updated_at BIGINT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
     const [rows] = await conn.query('SELECT k, v FROM kv_store WHERE k IN ('+PERSIST_FILES.map(()=>'?').join(',')+')',PERSIST_FILES);
     let restored = 0;
@@ -255,10 +290,15 @@ async function restoreDataFromDb() {
       _lastSnapshotHash[r.k] = _persistHash(shouldRestore ? incoming : (cur || incoming));
     }
     console.log('[persist] استُعيد من قاعدة البيانات:', restored, 'ملف');
+    return;
   } catch (e) {
-    throw new Error('wallet_database_restore_failed: '+e.message);
+    _lastErr = e;
+    if (conn) { try { await conn.end(); } catch (_) {} conn = null; }
+    if (_ti < _tries.length - 1) { dbActiveIdx = _tries[_ti + 1]; _dbSaveActive(); console.warn('[db] تعذّر الاتصال بالحساب رقم ' + (_dbIdx + 1) + ' → التحويل للحساب رقم ' + (dbActiveIdx + 1) + ':', e.message); continue; }
+    throw new Error('wallet_database_restore_failed: '+(_lastErr && _lastErr.message));
   } finally {
     if (conn) { try { await conn.end(); } catch (e) {} }
+  }
   }
 }
 // الاستعادة تتم قبل تهيئة أي مخزن حتى يقرأ المخزن الملفات المستعادة
@@ -295,6 +335,174 @@ const apx = new ApxStore(join(__dirname, 'data', 'apex-apx.json'), {
   bigOrder: Number(process.env.APX_BIG_ORDER || 5000),
   btcKlines: (iv) => _apxBtcKl[iv] || null,
 });
+// ---- APX market presentation (server-side): realistic candles + live recent trades ----
+function _apxRand(seed){let t=seed>>>0;return function(){t+=0x6D2B79F5;let r=Math.imul(t^t>>>15,1|t);r^=r+Math.imul(r^r>>>7,61|r);return((r^r>>>14)>>>0)/4294967296;};}
+function _apxSeed(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+// ---- APX chart engine (server-side): 30-day history shaped by real BTC candles ----
+// الشموع القديمة (المسطّحة/الدرج) لم تعد تُستخدم إطلاقاً: كل شموع APX تُبنى من شموع BTC الحقيقية
+// لآخر 30 يوماً، تُقاس على سعر APX الحالي، وتُضبط على نسبة تغيّر 24س القادمة من لوحة الأدمن.
+const APX_MONTH_HOURS=24*30,_APX_HOUR=3600000,_APX_DAY=86400000,_APX_MAX_OUT=9000;
+const _APX_IV_MS={'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'2h':7200000,'4h':14400000,'6h':21600000,'8h':28800000,'12h':43200000,'1d':86400000,'3d':259200000,'1w':604800000,'1M':2592000000};
+const _APX_SUB={'1m':60,'3m':20,'5m':12,'15m':4,'30m':2};
+function _apxLiveBtc(){try{const e=prices.get('BTCUSDT');const p=Number(e&&(e.price!=null?e.price:e.c));if(p>0&&e&&Number(e.updatedAt)>0&&Date.now()-Number(e.updatedAt)<120000)return p;}catch(_){}return _apxBtcLast>0?_apxBtcLast:0;}
+function _apxSynthShape(hourStart){
+  const rnd=_apxRand(_apxSeed('apx-month-fallback-v1')),n=APX_MONTH_HOURS+1,bars=[];let c=1;
+  for(let i=0;i<n;i++){const o=c,drift=(rnd()-0.475)*0.011;c=Math.max(0.05,o*(1+drift));
+    const hi=Math.max(o,c)*(1+rnd()*0.0035),lo=Math.min(o,c)*(1-rnd()*0.0035);
+    bars.push({t:hourStart-(n-1-i)*_APX_HOUR,o,h:hi,l:lo,c,v:30000+rnd()*70000});}
+  const c0=bars[bars.length-1].c;for(const b of bars){b.o/=c0;b.h/=c0;b.l/=c0;b.c/=c0;}
+  return bars;
+}
+let _apxShape={at:0,bars:null,src:''},_apxShapeJob=null;
+async function _apxFetchShape(){
+  const now=Date.now(),hs=Math.floor(now/_APX_HOUR)*_APX_HOUR;let bars=null;
+  try{
+    const a=await bproxy.get('/api/v3/klines',{symbol:'BTCUSDT',interval:'1h',limit:1000},120000);
+    if(Array.isArray(a)&&a.length>=100){
+      const seen=new Set();bars=[];
+      for(const k of a){const t=Math.floor(Number(k[0])/_APX_HOUR)*_APX_HOUR,o=Number(k[1]),h=Number(k[2]),l=Number(k[3]),c=Number(k[4]),v=Number(k[5]);
+        if(!(t>0)||!(o>0)||!(h>0)||!(l>0)||!(c>0)||seen.has(t))continue;
+        seen.add(t);bars.push({t,o,h:Math.max(h,o,c),l:Math.min(l,o,c),c,v:v>0?v:0});}
+      bars.sort((x,y)=>x.t-y.t);
+      if(bars.length>=100){
+        while(bars.length&&bars[bars.length-1].t>hs)bars.pop();
+        if(bars.length<100)bars=null;
+        else{
+          const last=bars[bars.length-1];
+          if(last.t<hs)bars.push({t:hs,o:last.c,h:last.c,l:last.c,c:last.c,v:0});
+          const cur=bars[bars.length-1],live=_apxLiveBtc();
+          if(live>0){cur.c=live;if(live>cur.h)cur.h=live;if(live<cur.l)cur.l=live;}
+          bars=bars.slice(-(APX_MONTH_HOURS+1));
+          bars=_apxVolatilize(bars,APX_VOL);
+        }
+      }else bars=null;
+    }
+  }catch(_){bars=null;}
+  const useBtc=!!bars;
+  if(!useBtc){
+    if(_apxShape.bars&&_apxShape.src==='btc')return {at:now,bars:_apxShape.bars,src:'btc'};
+    bars=_apxSynthShape(hs);
+  }
+  const c0=bars[bars.length-1].c;for(const b of bars){b.o/=c0;b.h/=c0;b.l/=c0;b.c/=c0;}
+  return {at:now,bars,src:useBtc?'btc':'synth'};
+}
+function apxShapeSync(){
+  if(!_apxShape.bars){const hs=Math.floor(Date.now()/_APX_HOUR)*_APX_HOUR;_apxShape={at:0,bars:_apxSynthShape(hs),src:'synth'};}
+  if(!_apxShapeJob)_apxShapeJob=_apxFetchShape().then(s=>{_apxShape=s;return s;}).catch(()=>null).finally(()=>{_apxShapeJob=null;});
+  return _apxShape;
+}
+async function apxShape(){
+  const now=Date.now();
+  if(_apxShape.bars&&now-_apxShape.at<120000)return _apxShape;
+  if(!_apxShapeJob)_apxShapeJob=_apxFetchShape().then(s=>{_apxShape=s;return s;}).catch(()=>null).finally(()=>{_apxShapeJob=null;});
+  if(!_apxShape.bars){
+    let timer;const s=await Promise.race([_apxShapeJob,new Promise(r=>{timer=setTimeout(()=>r(null),5000);})]);clearTimeout(timer);
+    if(s)return s;apxShapeSync();
+  }
+  return _apxShape;
+}
+function _apxSubdivide(hb,k,ivMs){
+  const rnd=_apxRand(_apxSeed('apxsub'+hb.t+':'+k));
+  const o=hb.o,c=hb.c,hi=hb.h,lo=hb.l,span=Math.max(hi-lo,Math.max(1e-9,c*0.0012));
+  const pts=[o];
+  for(let i=1;i<k;i++){const base=o+(c-o)*(i/k),env=Math.sqrt(i*(k-i))/k;
+    let p=base+(rnd()*2-1)*span*0.9*env;if(p>hi)p=hi;if(p<lo)p=lo;pts.push(p);}
+  pts.push(c);
+  const bars=[];
+  for(let j=0;j<k;j++){const bo=pts[j],bc=pts[j+1];
+    let bh=Math.min(hi,Math.max(bo,bc)+rnd()*span*0.22),bl=Math.max(lo,Math.min(bo,bc)-rnd()*span*0.22);
+    bars.push({t:hb.t+j*ivMs,o:bo,h:bh,l:bl,c:bc,v:0});}
+  bars[Math.min(k-1,Math.floor(rnd()*k))].h=hi;
+  bars[Math.min(k-1,Math.floor(rnd()*k))].l=lo;
+  for(const b of bars){const mx=Math.max(b.o,b.c),mn=Math.min(b.o,b.c);if(b.h<mx)b.h=mx;if(b.l>mn)b.l=mn;if(b.h>hi)b.h=hi;if(b.l<lo)b.l=lo;}
+  let tot=0;const ws=[];
+  for(const b of bars){const w=Math.abs(b.c-b.o)+span*0.12*(0.5+rnd());ws.push(w);tot+=w;}
+  const v=hb.v>0?hb.v:k;
+  for(let j=0;j<k;j++)bars[j].v=tot>0?v*ws[j]/tot:v/k;
+  return bars;
+}
+function _apxAggregate(hb,stepMs){
+  const map=new Map();
+  for(const b of hb){const t=Math.floor(b.t/stepMs)*stepMs;let g=map.get(t);
+    if(!g){g={t,o:b.o,h:b.h,l:b.l,c:b.c,v:b.v};map.set(t,g);}
+    else{if(b.h>g.h)g.h=b.h;if(b.l<g.l)g.l=b.l;g.c=b.c;g.v+=b.v;}}
+  return [...map.values()].sort((a,b)=>a.t-b.t);
+}
+const _apxIvMemo=new WeakMap();
+function apxRatioBars(shape,interval){
+  let m=_apxIvMemo.get(shape);if(!m){m=new Map();_apxIvMemo.set(shape,m);}
+  if(m.has(interval))return m.get(interval);
+  const hb=shape.bars,ivMs=_APX_IV_MS[interval]||900000,k=_APX_SUB[interval];
+  let out;
+  if(k){const need=Math.ceil(_APX_MAX_OUT/k)+2,src=hb.length>need?hb.slice(-need):hb;out=[];
+    for(const b of src){const sub=_apxSubdivide(b,k,ivMs);for(const s of sub)out.push(s);}}
+  else if(interval==='1h'){out=hb.map(b=>({t:b.t,o:b.o,h:b.h,l:b.l,c:b.c,v:b.v}));}
+  else{out=_apxAggregate(hb,ivMs);}
+  m.set(interval,out);return out;
+}
+// ---- APX price ramp: admin price changes glide over an hour instead of jumping ----
+const APX_RAMP_MS=Math.max(0,Number(process.env.APX_RAMP_MS)||3600000);
+const APX_VOL=Math.max(1,Math.min(3,Number(process.env.APX_VOL)||1.6));
+const _APX_RAMP_FILE=join(__dirname,'data','apx-price-ramps.json');
+let _apxRamp=null,_apxRamps=[];
+try{const j=JSON.parse(readFileSync(_APX_RAMP_FILE,'utf8'));if(Array.isArray(j))_apxRamps=j.filter(r=>r&&r.startAt>0&&r.endAt>r.startAt&&r.f>0).slice(-80);}catch(_){}
+function _apxSaveRamps(){try{mkdirSync(join(__dirname,'data'),{recursive:true});writeFileSync(_APX_RAMP_FILE,JSON.stringify(_apxRamps.slice(-80)));}catch(_){}}
+function _apxRampG(r,t){if(t<=r.startAt)return 1;if(t>=r.endAt)return r.f;const u=(t-r.startAt)/(r.endAt-r.startAt);return Math.pow(r.f,u*u*(3-2*u));}
+function _apxRampAt(now){if(!_apxRamp)return null;const r=_apxRamp,u=Math.min(1,Math.max(0,(now-r.startAt)/Math.max(1,r.endAt-r.startAt))),e=u*u*(3-2*u);return {price:+(r.from*Math.pow(r.to/r.from,e)).toFixed(6),chg:+(r.chgFrom+(r.chgTo-r.chgFrom)*e).toFixed(2),done:u>=1,u:e};}
+function _apxRampScale(t,now){if(!_apxRamps.length)return 1;const tt=Math.min(t,now);let s=1;for(const r of _apxRamps){const g=_apxRampG(r,tt),gn=_apxRampG(r,now);if(gn>0)s*=g/gn;}return s;}
+let _apxChgSyncUntil=0;
+function _apxChartChg(){const sh=_apxShape;if(!sh||!sh.bars)return null;const now=Date.now(),t24=now-_APX_DAY,bars=sh.bars;let r=null;for(let i=bars.length-1;i>=0;i--){if(bars[i].t<=t24){r=bars[i].c;break;}}if(r==null)return null;const ratio=r*_apxRampScale(t24,now);if(!(ratio>0))return null;return +((1/ratio-1)*100).toFixed(2);}
+function _apxVolatilize(bars,k){if(!(k>1.001)||!Array.isArray(bars)||!bars.length)return bars;const out=[];let prev=bars[0].o;for(const b of bars){const r=Math.log(b.c/Math.max(1e-12,b.o)),c=prev*Math.exp(r*k),up=Math.max(0,b.h-Math.max(b.o,b.c))/Math.max(1e-12,b.c),dn=Math.max(0,Math.min(b.o,b.c)-b.l)/Math.max(1e-12,b.c);out.push({t:b.t,o:prev,h:Math.max(prev,c)*(1+up*k),l:Math.min(prev,c)*(1-dn*k),c,v:b.v});prev=c;}return out;}
+function apxMonthSeries(shape,interval,limit,endTime){
+  const ivMs=_APX_IV_MS[interval]||900000,all=apxRatioBars(shape,interval),cfg=apx.config()||{};
+  const P=Number(cfg.price)>0?Number(cfg.price):1,chg=Number(cfg.chg)||0,now=Date.now();
+  const t24=now-_APX_DAY;
+  let r24=1,tPeak=now-_APX_DAY;const _hb=shape.bars;
+  for(let i=_hb.length-1;i>=0;i--){if(_hb[i].t<=t24){r24=_hb[i].c*_apxRampScale(_hb[i].t,now);tPeak=Math.min(now,_hb[i].t+_APX_HOUR);break;}}
+  const D=Math.log((1/(1+chg/100))/Math.max(1e-9,r24));
+  const tA=tPeak-7*_APX_DAY,tSpan=Math.max(1,now-tA),tP=Math.min(0.95,Math.max(0.05,(tPeak-tA)/tSpan));
+  const fac=t=>{if(!(Math.abs(D)>1e-6)||t<=tA||t>=now)return 1;const u=(t-tA)/tSpan,w=u<=tP?u/tP:(1-u)/(1-tP);return Math.exp(D*w);};
+  let v24=0;for(let i=all.length-1;i>=0;i--){if(all[i].t>=t24)v24+=all[i].v;else break;}
+  const volUsd=Number(cfg.vol)>0?Number(cfg.vol):1850000,vScale=v24>0?(volUsd/P)/v24:1;
+  let sel=endTime!=null?all.filter(b=>b.t<=endTime):all;
+  sel=sel.slice(-Math.max(1,Math.min(_APX_MAX_OUT,Math.floor(Number(limit)||500))));
+  const out=[];
+  for(const b of sel){
+    const fo=fac(b.t),fc=fac(b.t+ivMs),fm=fac(b.t+ivMs/2);
+    const so=_apxRampScale(b.t,now),sc=_apxRampScale(b.t+ivMs,now),sm=_apxRampScale(b.t+ivMs/2,now);
+    let o=b.o*P*so*fo,c=b.c*P*sc*fc,h=b.h*P*sm*fm,l=b.l*P*sm*fm;
+    const mx=Math.max(o,c),mn=Math.min(o,c);if(h<mx)h=mx;if(l>mn)l=mn;
+    const v=Math.max(1,Math.round(b.v*vScale));
+    out.push([b.t,+o.toFixed(6),+h.toFixed(6),+l.toFixed(6),+c.toFixed(6),v,b.t+ivMs-1,+(v*(o+h+l+c)/4).toFixed(2)]);
+  }
+  return out;
+}
+async function apxMonthBars(interval,limit,endTime){return apxMonthSeries(await apxShape(),interval,limit,endTime);}
+function apxMonthBarsSync(interval,limit,endTime){return apxMonthSeries(apxShapeSync(),interval,limit,endTime);}
+async function apxMonthPoints(limit){const b=await apxMonthBars('1h',Math.min(720,Math.max(24,Number(limit)||500)));return b.map(k=>({t:k[0],price:k[4]}));}
+const _apxTradesMemo={key:'',at:0,data:null};
+function apxRecentTrades(limit){
+  const now=Date.now(),lim=Math.min(100,Math.max(10,Number(limit)||50));
+  if(_apxTradesMemo.data&&_apxTradesMemo.key===lim&&now-_apxTradesMemo.at<800)return _apxTradesMemo.data;
+  const px=Number(apx.config().price)||0;
+  if(!(px>0))return {symbol:'APXUSDT',source:'Apex',at:now,trades:[]};
+  const step=650,rows=[];let i=Math.floor(now/step),guard=0;
+  while(rows.length<lim&&guard<lim*3){
+    const rnd=_apxRand(_apxSeed('apxt'+i));
+    const t=i*step+Math.floor(rnd()*step);
+    if(t<=now){
+      const r2=_apxRand(_apxSeed('apxtd'+i));
+      const p=+(px+(r2()-0.5)*0.0024*px).toFixed(6);
+      const q=+(Math.pow(10,1+r2()*2.4)).toFixed(4);
+      rows.push({p,q,t,buy:r2()>0.48});
+    }
+    i--;guard++;
+  }
+  rows.sort((a,b)=>a.t-b.t);
+  const data={symbol:'APXUSDT',source:'Apex',at:now,trades:rows.slice(-lim)};
+  _apxTradesMemo.key=lim;_apxTradesMemo.at=now;_apxTradesMemo.data=data;
+  return data;
+}
 let _apxPersistTail=Promise.resolve();
 let _apxMarketSavedAt=0,_apxBackgroundPending=null;
 const APX_MARKET_SAVE_MS=Math.max(300000,Number(process.env.APX_MARKET_SAVE_MS)||900000);
@@ -325,7 +533,7 @@ const TX_PATH_CODES = [
   ['/api/wallet/convert', 'conv'], ['/api/wallet/transfer', 'xfer'],
   ['/api/wallet/internal', 'xfer'], ['/api/wallet/swap', 'conv'],
   ['/api/wallet/futures', 'fut'], ['/api/futures', 'fut'],
-  ['/api/wallet/order', 'trade'], ['/api/orders', 'trade'], ['/api/trade', 'trade'],
+  ['/api/wallet/order', 'trade'], ['/api/orders', 'trade'], ['/api/trade', 'trade'], ['/api/stocks/trade', 'trade'],
   ['/api/copy', 'copy'], ['/api/wallet/fee', 'fee'], ['/api/admin', 'adm'],
 ];
 function txCodeForPath(p, d) {
@@ -348,14 +556,38 @@ function ledgerKind(d, method) {
   return 'adj';
 }
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST,
-  port: process.env.DB_PORT,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
-  ssl: { rejectUnauthorized: true }
-  
+const _dbPools = DB_ACCOUNTS.map(a => mysql.createPool({ host: a.host, port: a.port, user: a.user, password: a.password, database: a.database, ssl: a.ssl, waitForConnections: true, connectionLimit: 10 }));
+if (!_dbPools.length) throw new Error('DB_CONFIG_MISSING');
+function _dbErrIsQuota(e) {
+  const code = String((e && e.code) || '');
+  const msg = String((e && e.message) || '').toLowerCase();
+  if (['ER_RECORD_FILE_FULL','ER_DISK_FULL','ER_CON_COUNT_ERROR','ER_OUT_OF_SORTMEMORY','ER_HOST_IS_BLOCKED','ER_HOST_NOT_PRIVILEGED','ER_ACCESS_DENIED_ERROR','ER_SERVER_SHUTDOWN','PROTOCOL_CONNECTION_LOST','ECONNREFUSED','ECONNRESET','ETIMEDOUT','ENOTFOUND','EHOSTUNREACH','EPIPE'].includes(code)) return true;
+  return /quota|disk full|no space|too many connections|max_user_connections|user .* exceeded|connection limit|out of memory|read only|service (is )?(unavailable|suspended|paused)|storage/.test(msg);
+}
+async function _dbRun(method, args) {
+  const idx = dbActiveIdx;
+  try { return await _dbPools[idx][method](...args); }
+  catch (e) {
+    if (DB_ACCOUNTS.length > 1 && _dbErrIsQuota(e)) {
+      const next = (idx + 1) % DB_ACCOUNTS.length;
+      console.warn('[db-failover] تعذّر على ' + DB_ACCOUNTS[idx].name + ' (' + (e.code || e.message) + ') → التحويل إلى ' + DB_ACCOUNTS[next].name);
+      dbActiveIdx = next; _dbSaveActive();
+      dbRuntime.lastError = { code: String(e.code || ''), message: String(e.message || '').slice(0, 200), at: Date.now(), from: idx };
+      dbRuntime.switchedAt = Date.now(); dbRuntime.switches++;
+      return await _dbPools[next][method](...args);
+    }
+    throw e;
+  }
+}
+const pool = new Proxy({}, {
+  get(_, prop) {
+    if (prop === 'query' || prop === 'execute' || prop === 'getConnection') return (...a) => _dbRun(prop, a);
+    if (prop === 'end') return () => Promise.all(_dbPools.map(p => p.end().catch(() => {})));
+    if (prop === '__isDbFailoverProxy') return true;
+    const p = _dbPools[dbActiveIdx] || _dbPools[0];
+    const v = p[prop];
+    return typeof v === 'function' ? v.bind(p) : v;
+  }
 });
 
 const sqlTransferMeter=createSqlTransferMeter(pool);
@@ -949,6 +1181,10 @@ function b64url(buf) {
 // ============================================================
 const SESSIONS_FILE = join(__dirname, 'data', 'apex-sessions.json');
 let activeSessions = {}; // { [userId:string]: sid:string }
+// sid سابق مقبول لفترة سماح قصيرة بعد تدوير الجلسة (مثلاً تأكيد التحويل ببصمة الإصبع
+// يُصدر توكن جلسة جديد). يمنع قطع الطلبات الجارية في الصفحة المفتوحة.
+let prevSessions = {}; // { [userId:string]: { sid:string, until:number } }
+const SID_GRACE_MS = 90000;
 (function loadSessions() {
   try {
     if (existsSync(SESSIONS_FILE)) {
@@ -965,8 +1201,29 @@ function saveSessions() {
   } catch (e) {}
 }
 function setActiveSid(userId, sid) {
-  activeSessions[String(userId)] = String(sid);
+  const k = String(userId), next = String(sid), prev = activeSessions[k];
+  if (prev && prev !== next && next.indexOf('banned-') !== 0 && next.indexOf('revoked-') !== 0) {
+    prevSessions[k] = { sid: String(prev), until: Date.now() + SID_GRACE_MS };
+  } else {
+    delete prevSessions[k];
+  }
+  activeSessions[k] = next;
   saveSessions();
+}
+function revokeActiveSid(userId) {
+  const k = String(userId);
+  activeSessions[k] = 'revoked-' + Date.now();
+  delete prevSessions[k];
+  saveSessions();
+}
+function sidAccepted(userId, sid) {
+  const k = String(userId), x = String(sid || '');
+  if (!x) return false;
+  const cur = activeSessions[k];
+  if (cur && String(cur) === x) return true;
+  const p = prevSessions[k];
+  if (p && p.sid === x && p.until > Date.now()) return true;
+  return false;
 }
 function getActiveSid(userId) {
   const v = activeSessions[String(userId)];
@@ -1485,6 +1742,69 @@ async function ensureSchema() {
     ' UNIQUE KEY uq_review (trader_id, user_id),' +
     ' INDEX idx_trader (trader_id)' +
     ')');
+  // ===== نظام الإحالات (Referral) — كود لكل حساب + ربط المُحال بصاحب الدعوة =====
+  try {
+    await ensureColumn('users', 'referral_code', '`referral_code` VARCHAR(24) NULL');
+    await ensureColumn('users', 'referred_by', '`referred_by` INT NULL');
+    await pool.query('ALTER TABLE users ADD UNIQUE INDEX uq_referral_code (referral_code)').catch(function () {});
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS referrals (' +
+      ' id INT AUTO_INCREMENT PRIMARY KEY,' +
+      ' referrer_id INT NOT NULL,' +
+      ' referred_id INT NOT NULL,' +
+      ' code VARCHAR(24) NOT NULL,' +
+      " status VARCHAR(16) NOT NULL DEFAULT 'pending'," +
+      ' reward_amount DECIMAL(20,8) NOT NULL DEFAULT 0,' +
+      " reward_currency VARCHAR(12) NOT NULL DEFAULT 'USDT'," +
+      ' created_at BIGINT NOT NULL DEFAULT 0,' +
+      ' qualified_at BIGINT NOT NULL DEFAULT 0,' +
+      ' credited_at BIGINT NOT NULL DEFAULT 0,' +
+      ' UNIQUE KEY uq_referred (referred_id),' +
+      ' INDEX idx_referrer (referrer_id, created_at)' +
+      ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  } catch (e) { console.warn('[schema/referral]', e && e.message); }
+  // ===== تداول الأسهم (التمويل التقليدي): طلبات + حيازات (الرصيد نفسه في محفظة USDT) =====
+  try {
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS stock_orders (' +
+      ' id BIGINT AUTO_INCREMENT PRIMARY KEY,' +
+      ' user_id INT NOT NULL,' +
+      ' code VARCHAR(16) NOT NULL,' +
+      " market VARCHAR(8) NOT NULL DEFAULT 'us'," +
+      ' symbol VARCHAR(32) NULL,' +
+      ' name VARCHAR(160) NULL,' +
+      ' side VARCHAR(8) NOT NULL,' +
+      " order_type VARCHAR(10) NOT NULL DEFAULT 'market'," +
+      ' qty DECIMAL(28,10) NOT NULL DEFAULT 0,' +
+      ' limit_price DECIMAL(28,8) NULL,' +
+      ' fill_price DECIMAL(28,8) NULL,' +
+      ' fill_price_usd DECIMAL(28,8) NULL,' +
+      ' filled_qty DECIMAL(28,10) NOT NULL DEFAULT 0,' +
+      ' fee_usd DECIMAL(20,8) NOT NULL DEFAULT 0,' +
+      ' total_usd DECIMAL(24,8) NOT NULL DEFAULT 0,' +
+      ' reserve_usd DECIMAL(24,8) NOT NULL DEFAULT 0,' +
+      " status VARCHAR(16) NOT NULL DEFAULT 'open'," +
+      ' request_key VARCHAR(80) NULL,' +
+      ' created_at BIGINT NOT NULL DEFAULT 0,' +
+      ' updated_at BIGINT NOT NULL DEFAULT 0,' +
+      ' filled_at BIGINT NOT NULL DEFAULT 0,' +
+      ' UNIQUE KEY uq_stock_req (user_id, request_key),' +
+      ' INDEX idx_stock_user (user_id, created_at),' +
+      ' INDEX idx_stock_status (status, created_at)' +
+      ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS stock_holdings (' +
+      ' user_id INT NOT NULL,' +
+      ' code VARCHAR(16) NOT NULL,' +
+      " market VARCHAR(8) NOT NULL DEFAULT 'us'," +
+      ' symbol VARCHAR(32) NULL,' +
+      ' name VARCHAR(160) NULL,' +
+      ' qty DECIMAL(28,10) NOT NULL DEFAULT 0,' +
+      ' avg_cost_usd DECIMAL(28,8) NOT NULL DEFAULT 0,' +
+      ' updated_at BIGINT NOT NULL DEFAULT 0,' +
+      ' PRIMARY KEY (user_id, code, market)' +
+      ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  } catch (e) { console.warn('[schema/stocks-trade]', e && e.message); }
 }
 // ---- محتوى رسمي مبدئي للساحة (أخبار/إعلانات/تحليلات) ----
 // يُزرع مرة واحدة فقط (user_id = 0 = الحساب الرسمي) حتى لا تظهر تبويبات
@@ -2430,6 +2750,163 @@ const strictLimiter = rateLimit({
 app.use('/api/', apiLimiter);
 app.use(adminLive.observe);
 app.get('/api/admin/live', requireAdmin, adminLive.stream);
+
+// ============================================================
+//  إيقاف المنصة (زر في لوحة الأدمن)
+//  يوقف: الإيداع/السحب/التحويل/التحويل الداخلي/التحويل للعقود/
+//  التداول/العقود/النسخ/الأسهم/عملة APX/التوقّعات.
+//  بلا أي مساس بالبيانات: كل شي يبقى محفوظاً كما هو، وبمجرد رفع
+//  الإيقاف يرجع كل شي طبيعي. السبب اختياري: لو الأدمن كتبه يظهر
+//  للمستخدمين، ولو تركه فاضي يتوقف كل شي بصمت بلا أي رسالة.
+// ============================================================
+const PLATFORM_FILE = join(DATA_DIR, 'apex-platform.json');
+let platformState = (() => {
+  try { const j = JSON.parse(readFileSync(PLATFORM_FILE, 'utf8')); return { frozen: !!j.frozen, reason: String(j.reason || '').slice(0, 500), since: Number(j.since) || 0, updatedAt: Number(j.updatedAt) || 0 }; }
+  catch (_) { return { frozen: false, reason: '', since: 0, updatedAt: 0 }; }
+})();
+function _platformPublic() { return { frozen: !!platformState.frozen, reason: platformState.frozen ? (platformState.reason || '') : '', since: platformState.frozen ? platformState.since : 0 }; }
+function _savePlatformState() {
+  try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(PLATFORM_FILE, JSON.stringify(platformState)); } catch (_) {}
+  try { snapshotDataToDb(false, ['apex-platform.json']).catch(() => {}); } catch (_) {}
+}
+const FROZEN_BLOCK_PATHS = [
+  /^\/api\/orders(\/|$)/,
+  /^\/api\/wallet\/[^/]+\/buy$/,
+  /^\/api\/wallet\/withdraw(\/|$)/,
+  /^\/api\/wallet\/transfer(\/|$)/,
+  /^\/api\/wallet\/transfer-internal$/,
+  /^\/api\/wallet\/convert$/,
+  /^\/api\/convert(\/|$)/,
+  /^\/api\/wallet\/futures\/apply$/,
+  /^\/api\/wallet\/apply$/,
+  /^\/api\/wallet\/fee$/,
+  /^\/api\/futures\/state$/,
+  /^\/api\/apx\/trade$/,
+  /^\/api\/apx\/notify$/,
+  /^\/api\/predict\/order$/,
+  /^\/api\/predict\/sell$/,
+  /^\/api\/predict-pool\/bet$/,
+  /^\/api\/copy\/(apply|fund|start|trade|room\/open|room\/close|settle|stop)$/,
+  /^\/api\/stocks\/trade\/(order|cancel)$/,
+];
+app.use((req, res, next) => {
+  if (!platformState.frozen) return next();
+  const m = String(req.method || '').toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return next();
+  const p = String(req.path || '');
+  if (p.startsWith('/api/admin/')) return next();
+  if (!FROZEN_BLOCK_PATHS.some(re => re.test(p))) return next();
+  res.setHeader('Cache-Control', 'no-store');
+  const out = { error: 'platform_frozen' };
+  if (platformState.reason) out.message = platformState.reason;
+  return res.status(423).json(out);
+});
+app.get('/api/platform-status', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(_platformPublic()); });
+
+/* ===== أدمن: إيقاف/تشغيل المنصة + حسابات قاعدة البيانات ===== */
+function _dbAccountsView() {
+  return {
+    active: dbActiveIdx,
+    accounts: DB_ACCOUNTS.map((a, i) => ({ idx: i, name: a.name, host: String(a.host || '').replace(/^(.{3}).*(.{4})$/, '$1***$2'), database: a.database, active: i === dbActiveIdx })),
+    lastError: dbRuntime.lastError, switchedAt: dbRuntime.switchedAt, switches: dbRuntime.switches,
+  };
+}
+app.get('/api/admin/platform-freeze', requireAdmin, (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ ...platformState, db: _dbAccountsView() }); });
+app.post('/api/admin/platform-freeze', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const want = b.frozen === true || b.frozen === 'true' || b.frozen === 1 || b.frozen === '1';
+  const reason = String(b.reason == null ? '' : b.reason).trim().slice(0, 500);
+  if (want) { if (!platformState.frozen) platformState.since = Date.now(); platformState.frozen = true; platformState.reason = reason; }
+  else { platformState.frozen = false; platformState.reason = ''; platformState.since = 0; }
+  platformState.updatedAt = Date.now();
+  _savePlatformState();
+  try { logOps(req, { category: 'admin', kind: want ? 'platform_freeze' : 'platform_unfreeze', status: want ? 'warning' : 'ok', detail: want ? ('إيقاف المنصة' + (reason ? ' — السبب: ' + reason : ' (صامت بلا رسالة)')) : 'تشغيل المنصة' }); } catch (_) {}
+  res.json({ ok: true, ...platformState, db: _dbAccountsView() });
+});
+app.post('/api/admin/db/switch', requireAdmin, async (req, res) => {
+  const idx = Number((req.body || {}).idx);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= DB_ACCOUNTS.length) return res.status(400).json({ error: 'bad_account' });
+  try { const c = await mysql.createConnection(_persistDbConfig(idx)); await c.query('SELECT 1'); await c.end(); }
+  catch (e) { return res.status(503).json({ error: 'account_unreachable', message: String(e.message || '').slice(0, 120) }); }
+  dbActiveIdx = idx; _dbSaveActive(); dbRuntime.switchedAt = Date.now();
+  try { logOps(req, { category: 'admin', kind: 'db_switch', detail: 'تبديل حساب قاعدة البيانات إلى ' + DB_ACCOUNTS[idx].name }); } catch (_) {}
+  res.json({ ok: true, db: _dbAccountsView() });
+});
+const _dbCopy = { running: false, from: null, to: null, table: '', done: 0, total: 0, rows: 0, startedAt: 0, finishedAt: 0, error: '', ok: false };
+async function _dbCopyRun(from, to) {
+  let src = null, dst = null;
+  try {
+    src = await mysql.createConnection(_persistDbConfig(from));
+    dst = await mysql.createConnection(_persistDbConfig(to));
+    await dst.query('SET FOREIGN_KEY_CHECKS=0');
+    const [tabs] = await src.query("SELECT TABLE_NAME AS t FROM information_schema.tables WHERE table_schema = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
+    _dbCopy.total = tabs.length;
+    for (const row of tabs) {
+      const t = String(row.t || row.TABLE_NAME || '').replace(/`/g, '');
+      if (!t) continue;
+      _dbCopy.table = t;
+      const [[cr]] = await src.query('SHOW CREATE TABLE `' + t + '`');
+      const ddl = String(cr['Create Table'] || '');
+      const [colsRows] = await src.query('SHOW COLUMNS FROM `' + t + '`');
+      const cols = colsRows.filter(c => !/GENERATED/i.test(String(c.Extra || ''))).map(c => String(c.Field));
+      const colSql = cols.map(c => '`' + c.replace(/`/g, '') + '`').join(',');
+      const [rows] = await src.query({ sql: 'SELECT ' + colSql + ' FROM `' + t + '`', rowsAsArray: true });
+      await dst.query(ddl.replace(/^CREATE TABLE/i, 'CREATE TABLE IF NOT EXISTS'));
+      await dst.query('DELETE FROM `' + t + '`');
+      for (let i = 0; i < rows.length; i += 200) {
+        await dst.query('INSERT INTO `' + t + '` (' + colSql + ') VALUES ?', [rows.slice(i, i + 200)]);
+      }
+      _dbCopy.rows += rows.length; _dbCopy.done++;
+    }
+    await dst.query('SET FOREIGN_KEY_CHECKS=1');
+    _dbCopy.ok = true;
+  } catch (e) {
+    _dbCopy.error = String((e && e.message) || e).slice(0, 200);
+    try { if (dst) await dst.query('SET FOREIGN_KEY_CHECKS=1'); } catch (_) {}
+  } finally {
+    try { if (src) await src.end(); } catch (_) {}
+    try { if (dst) await dst.end(); } catch (_) {}
+    _dbCopy.running = false; _dbCopy.finishedAt = Date.now();
+  }
+}
+app.post('/api/admin/db/copy', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const from = Number(b.from), to = Number(b.to);
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from === to || from < 0 || to < 0 || from >= DB_ACCOUNTS.length || to >= DB_ACCOUNTS.length) return res.status(400).json({ error: 'bad_accounts' });
+  if (_dbCopy.running) return res.status(409).json({ error: 'copy_running', copy: { ..._dbCopy } });
+  Object.assign(_dbCopy, { running: true, from, to, table: '', done: 0, total: 0, rows: 0, startedAt: Date.now(), finishedAt: 0, error: '', ok: false });
+  _dbCopyRun(from, to);
+  res.json({ ok: true, started: true, copy: { ..._dbCopy } });
+});
+app.get('/api/admin/db/copy/status', requireAdmin, (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ ..._dbCopy }); });
+app.get('/api/admin/db/export', requireAdmin, async (req, res) => {
+  let conn = null;
+  try {
+    const cfg = _persistDbConfig();
+    conn = await mysql.createConnection(cfg);
+    const [tabs] = await conn.query("SELECT TABLE_NAME AS t FROM information_schema.tables WHERE table_schema = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="apex-db-' + Date.now() + '.json"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.write('{"version":1,"exportedAt":' + Date.now() + ',"database":' + JSON.stringify(cfg.database || '') + ',"tables":{');
+    let first = true;
+    for (const row of tabs) {
+      const t = String(row.t || row.TABLE_NAME || '').replace(/`/g, '');
+      if (!t) continue;
+      const [[cr]] = await conn.query('SHOW CREATE TABLE `' + t + '`');
+      const [colsRows] = await conn.query('SHOW COLUMNS FROM `' + t + '`');
+      const cols = colsRows.map(c => String(c.Field));
+      const [rows] = await conn.query({ sql: 'SELECT * FROM `' + t + '`', rowsAsArray: true });
+      res.write((first ? '' : ',') + JSON.stringify(t) + ':{"create":' + JSON.stringify(String(cr['Create Table'] || '')) + ',"columns":' + JSON.stringify(cols) + ',"rows":[');
+      for (let i = 0; i < rows.length; i++) res.write((i ? ',' : '') + JSON.stringify(rows[i]));
+      res.write(']}');
+      first = false;
+    }
+    res.end('}}');
+  } catch (e) {
+    try { if (!res.headersSent) res.status(503).json({ error: 'export_failed', message: String(e.message || '').slice(0, 150) }); else res.end(); } catch (_) {}
+  } finally { try { if (conn) await conn.end(); } catch (_) {} }
+});
 const authSecurity=createAuthSecurity({pool});
 app.get('/api/auth/security-config',strictLimiter,(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(authSecurity.config());});
 /* التحقق الأمني (Turnstile): يُفرض فقط عند إعداده على السيرفر.
@@ -2561,7 +3038,7 @@ for(const method of ['applyDeltas','debitBalance','setBalances','addDeposit']){
 app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method)&&futuresService.locked&&req.path!=='/assistant/chat'&&!req.path.startsWith('/futures-v2/'))return res.status(409).json({error:'wallet_operation_in_progress'});next();});
 
 // Read-only assistant; existing authentication and financial safeguards stay unchanged.
-app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser,getApxBars:(interval,limit)=>apx.klines(interval,limit)}));
+app.use('/api/assistant', createTradingAiRouter({proxy:bproxy,authenticate:requireUser,getApxBars:(interval,limit)=>apxMonthBarsSync(interval,limit)}));
 
 // ---- التمويل التقليدي (أسهم/مؤشرات/سلع/عملات) — محفظة موحّدة ----
 // النقد = رصيد USDT نفسه، والحيازات = أرصدة بنفس الرموز داخل المحفظة.
@@ -2579,8 +3056,322 @@ installStocksMarket({
   log: console,
 });
 
+// ---- HK stock logos: cached public proxy (Parqet) ----
+const _hkLogoCache=new Map();
+app.get('/api/stock-logo/:sym', async (req,res)=>{
+  try{
+    const raw=String(req.params.sym||'').toUpperCase().slice(0,16);
+    let sym='';
+    const m=/^(\d{3,5})(?:\.HK)?$/.exec(raw);
+    if(m){sym=m[1].padStart(4,'0')+'.HK';}
+    else if(/^[A-Z][A-Z0-9.\-]{0,9}$/.test(raw)){sym=raw.replace(/-/g,'.');} // أسهم أمريكا: NVDA / GOOG / BRK.B
+    if(!sym)return res.status(400).json({ok:false,error:'bad_symbol'});
+    const hit=_hkLogoCache.get(sym);
+    if(hit&&Date.now()-hit.at<24*3600*1000&&hit.buf){res.setHeader('Content-Type',hit.type);res.setHeader('Cache-Control','public,max-age=86400');return res.send(hit.buf);}
+    const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),9000);
+    let r;
+    try{r=await fetch('https://assets.parqet.com/logos/symbol/'+encodeURIComponent(sym),{signal:ctl.signal,headers:{'User-Agent':'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36','Accept':'image/*'}});}finally{clearTimeout(tm);}
+    if(!r.ok)return res.status(404).json({ok:false,error:'logo_not_found'});
+    const type=String(r.headers.get('content-type')||'image/png').split(';')[0].trim();
+    if(!/^image\//.test(type))return res.status(502).json({ok:false,error:'bad_logo'});
+    const buf=Buffer.from(await r.arrayBuffer());
+    if(!buf.length||buf.length>400000)return res.status(502).json({ok:false,error:'logo_too_large'});
+    if(_hkLogoCache.size>400)_hkLogoCache.clear();
+    _hkLogoCache.set(sym,{at:Date.now(),type,buf});
+    res.setHeader('Content-Type',type);res.setHeader('Cache-Control','public,max-age=86400');res.send(buf);
+  }catch(e){res.status(502).json({ok:false,error:'logo_unavailable'});}
+});
+
 // ---- توقّعات المباريات (توقّع): قراءة فقط من مصدر مجاني + محفظة المنصّة لكل رصيد ----
 // كاش يومي/جداول على القرص: طلب واحد لكل يوم، ولا كتابة إلا عند تنفيذ أمر أو تسوية.
+/* ===== PREDICT_WALLET_BRIDGE_START =====
+   صفحة «توقّع» ↔ محفظة المنصّة (رصيد USDT نفسه لا رصيد منفصل):
+   • الشراء يخصم من رصيد USDT فوراً ويسجّل حركة في سجل المحفظة.
+   • البيع المبكر يرجّع المبلغ لرصيد المحفظة.
+   • تسوية آلية للمراكز المنتهية: 1$ لكل سهم صحيح يُضاف لرصيد USDT.
+   • /me و /report مبنيتان من نفس العمليات المسجّلة.
+   تُسجَّل هذه المسارات قبل installPredict حتى تُستخدم بدل النسخة القديمة. */
+{
+  const PDW_DIR = join(DATA_DIR, 'predict');
+  const PDW_FILE = join(PDW_DIR, 'wallet-positions.json');
+  const PDW_BASE = 'http://127.0.0.1:' + PORT;
+  let pdwState = null, pdwSaveTimer = null, pdwSettleBusy = false, pdwSettleAt = 0;
+  const pdwMatchCache = new Map();
+
+  function pdwLoad() {
+    if (pdwState) return pdwState;
+    try {
+      const d = JSON.parse(readFileSync(PDW_FILE, 'utf8')) || {};
+      pdwState = { positions: Array.isArray(d.positions) ? d.positions : [], trades: Array.isArray(d.trades) ? d.trades : [] };
+    } catch (e) { pdwState = { positions: [], trades: [] }; }
+    return pdwState;
+  }
+  function pdwSave() {
+    if (pdwSaveTimer) return;
+    pdwSaveTimer = setTimeout(function () {
+      pdwSaveTimer = null;
+      try { mkdirSync(PDW_DIR, { recursive: true }); writeFileSync(PDW_FILE, JSON.stringify(pdwState)); }
+      catch (e) { console.error('[predict-wallet] save failed:', e && e.message); }
+    }, 250);
+    if (pdwSaveTimer && typeof pdwSaveTimer.unref === 'function') pdwSaveTimer.unref();
+  }
+  function pdwId(prefix) { return prefix + '_' + randomBytes(6).toString('hex'); }
+  function pdwBal(uid) { const u = store.findUserById(String(uid)); return Math.max(0, Number((u && u.balances && u.balances.USDT) || 0)); }
+  function pdwAvail(uid) { let lock = 0; try { lock = Number((lockedBalances(uid) || {}).USDT) || 0; } catch (e) { lock = 0; } return pdwBal(uid) - lock; }
+  function pdwApply(uid, delta, tx) {
+    const u = store.findUserById(String(uid));
+    if (!u) return null;
+    const r = store.applyDeltas(String(uid), { USDT: Math.round(Number(delta) * 1000000) / 1000000 });
+    if (!r) return null;
+    if (tx) {
+      const u2 = store.findUserById(String(uid));
+      if (u2) {
+        u2.transactions = Array.isArray(u2.transactions) ? u2.transactions : [];
+        u2.transactions.push(tx);
+        try { if (typeof store._save === 'function') store._save(); } catch (e) {}
+      }
+    }
+    return r;
+  }
+
+  /* سعر السوق: نفس معادلة الواجهة (سعر الطلب/العرض حول الاحتمال) حتى يطابق المعروض للعميل */
+  function pdwAsk(p) {
+    const v = Math.max(0.01, Math.min(0.985, Number(p) || 0.01));
+    return Math.max(2, Math.min(98, Math.round((v * 1.025 + 0.004) * 100))) / 100;
+  }
+  function pdwBid(p) { const a = pdwAsk(1 - p); return Math.max(0.01, Math.round((1 - a) * 100) / 100); }
+  function pdwPickInfo(m, pick) {
+    const pr = (m && m.probs) || {};
+    if (pick === 'home' || pick === 'draw' || pick === 'away') {
+      const nm = pick === 'home' ? ('فوز ' + ((m.home && m.home.name) || 'الأول')) : pick === 'away' ? ('فوز ' + ((m.away && m.away.name) || 'الثاني')) : 'تعادل';
+      return { p: Number(pr[pick]) || 0, label: nm };
+    }
+    if (pick.indexOf('over:') === 0 || pick.indexOf('under:') === 0) {
+      const line = pick.slice(pick.indexOf(':') + 1);
+      const t = (m.totals || []).filter(function (x) { return String(x.line) === String(line); })[0];
+      if (!t) return null;
+      return { p: pick.indexOf('over:') === 0 ? Number(t.p) : 1 - Number(t.p), label: (pick.indexOf('over:') === 0 ? 'أكثر من ' : 'أقل من ') + line + ' هدف' };
+    }
+    if (pick.indexOf('score:') === 0) {
+      const s = pick.slice(6);
+      const sc = (m.scores || []).filter(function (x) { return String(x.s) === s; })[0];
+      return sc ? { p: Number(sc.p), label: 'النتيجة ' + s } : null;
+    }
+    return null;
+  }
+  function pdwOutcome(m, pick) {
+    if (!m || m.status !== 'ft' || !Array.isArray(m.score)) return null;
+    const a = Number(m.score[0]), b = Number(m.score[1]);
+    if (!isFinite(a) || !isFinite(b)) return null;
+    if (pick === 'home') return a > b;
+    if (pick === 'draw') return a === b;
+    if (pick === 'away') return b > a;
+    if (pick.indexOf('over:') === 0) return a + b > Number(pick.slice(5));
+    if (pick.indexOf('under:') === 0) return a + b < Number(pick.slice(6));
+    if (pick.indexOf('score:') === 0) { const s = pick.slice(6).split('-'); return a === Number(s[0]) && b === Number(s[1]); }
+    return null;
+  }
+
+  /* مصادقة مسارات التوقّعات: صفحة التوقّعات (predict.js) ترسل كوكي الجلسة فقط
+     (بلا هيدر Authorization) فنقبل التوكن من الهيدر أو من الكوكي. */
+  async function pdwAuth(req, res, next) {
+    try {
+      const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
+      if (!tok || !sidAccepted(tok.id, tok.sid)) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      const dbu = await dbGetUserById(tok.id);
+      if (!dbu) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      if (dbu.status === 'banned') return res.status(403).json({ ok: false, error: 'banned' });
+      req.user = { id: String(dbu.id), uid: dbu.id, email: dbu.email, name: dbu.name || dbu.username || dbu.email, status: dbu.status || 'pending' };
+      return next();
+    } catch (e) { return res.status(401).json({ ok: false, error: 'unauthorized' }); }
+  }
+
+  async function pdwMatch(id, fresh) {
+    const key = String(id || '');
+    if (!/^[A-Za-z0-9:_-]{2,48}$/.test(key)) return null;
+    const c = pdwMatchCache.get(key);
+    if (!fresh && c && Date.now() - c.at < 8000) return c.v;
+    let v = null;
+    try {
+      const ctl = new AbortController(); const tm = setTimeout(function () { ctl.abort(); }, 6000);
+      const r = await fetch(PDW_BASE + '/api/predict/match/' + encodeURIComponent(key), { signal: ctl.signal, headers: { Accept: 'application/json' } });
+      clearTimeout(tm);
+      if (r && r.ok) { const b = await r.json(); if (b && b.ok && b.match) v = b.match; }
+    } catch (e) { v = null; }
+    pdwMatchCache.set(key, { at: Date.now(), v: v });
+    return v;
+  }
+
+  /* تسوية المراكز المنتهية (uid محدد أو كل المستخدمين) */
+  async function pdwSettle(uid) {
+    if (pdwSettleBusy) return;
+    if (typeof PERSIST_RO !== 'undefined' && PERSIST_RO) return;
+    pdwSettleBusy = true;
+    try {
+      const st = pdwLoad();
+      const open = st.positions.filter(function (p) { return p.status === 'open' && (!uid || String(p.userId) === String(uid)); }).slice(0, 15);
+      let touched = false;
+      for (const pos of open) {
+        const m = await pdwMatch(pos.matchId, true);
+        const at = Date.now();
+        if (!m) {
+          if (Number(pos.kickoff || pos.openedAt) && at - Number(pos.kickoff || pos.openedAt) > 36e5 * 48) {
+            /* المباراة اختفت من المصدر بعد يومين → إرجاع المبلغ كاملاً بلا خسارة */
+            const back = Number(pos.amount) || 0;
+            pos.status = 'sold'; pos.settledBy = 'refund'; pos.closedAt = at; pos.payout = back;
+            pos.soldShares = (Number(pos.soldShares) || 0) + (Number(pos.shares) || 0);
+            pos.soldProceeds = (Number(pos.soldProceeds) || 0) + back; pos.shares = 0;
+            const rf = pdwId('pdw');
+            st.trades.push({ id: rf, userId: pos.userId, kind: 'sell', positionId: pos.id, matchId: pos.matchId, title: pos.title, pickLabel: pos.pickLabel, side: pos.side, price: Number(pos.price) || 0, shares: Number(pos.soldShares) || 0, amount: back, at: at });
+            pdwApply(pos.userId, back, { id: rf, type: 'predict_refund', amount: back, currency: 'USDT', at: at, status: 'completed', note: 'استرجاع توقّع: ' + pos.pickLabel });
+            touched = true;
+          }
+          continue;
+        }
+        if (m.status !== 'ft') continue;
+        const res = pdwOutcome(m, pos.pick);
+        if (res === null) continue;
+        const win = pos.side === 'no' ? !res : res;
+        const payout = win ? Number(pos.shares) : 0;
+        pos.status = win ? 'won' : 'lost'; pos.closedAt = at; pos.payout = payout; pos.finalScore = (m.score || []).join('-');
+        const rf = pdwId('pdw');
+        st.trades.push({ id: rf, userId: pos.userId, kind: 'settle', positionId: pos.id, matchId: pos.matchId, title: pos.title, pickLabel: pos.pickLabel, side: pos.side, price: win ? 1 : 0, shares: Number(pos.shares) || 0, amount: payout, at: at });
+        if (payout > 0) pdwApply(pos.userId, payout, { id: rf, type: 'predict_win', amount: payout, currency: 'USDT', at: at, status: 'completed', note: 'ربح توقّع: ' + pos.pickLabel + ' — ' + pos.title });
+        touched = true;
+      }
+      if (touched) pdwSave();
+    } catch (e) { console.error('[predict-wallet] settle:', e && e.message); }
+    finally { pdwSettleBusy = false; }
+  }
+  async function pdwSettleThrottled(uid) {
+    if (Date.now() - pdwSettleAt < 15000) return;
+    pdwSettleAt = Date.now();
+    await pdwSettle(uid);
+  }
+
+  app.get('/api/predict/me', pdwAuth, async function (req, res) {
+    try {
+      const uid = String(req.user.id);
+      try { await Promise.race([pdwSettleThrottled(uid), new Promise(function (r) { const t = setTimeout(r, 2500); if (t && t.unref) t.unref(); })]); } catch (e) {}
+      const st = pdwLoad();
+      const positions = st.positions
+        .filter(function (p) { return String(p.userId) === uid && p.status === 'open'; })
+        .sort(function (a, b) { return b.openedAt - a.openedAt; })
+        .map(function (p) { return { id: p.id, matchId: p.matchId, pick: p.pick, pickLabel: p.pickLabel, side: p.side, shares: Number(p.shares) || 0, avg: Number(p.price) || 0, amount: Number(p.amount) || 0, title: p.title || '', at: p.openedAt }; });
+      const trades = st.trades
+        .filter(function (t) { return String(t.userId) === uid; })
+        .sort(function (a, b) { return b.at - a.at; }).slice(0, 40)
+        .map(function (t) { return { id: t.id, kind: t.kind === 'buy' ? 'buy' : (t.kind === 'settle' ? 'settle' : 'sell'), title: t.title || '', pickLabel: t.pickLabel || '', side: t.side || 'yes', amount: Number(t.amount) || 0, price: Number(t.price) || 0, shares: Number(t.shares) || 0, at: t.at }; });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, guest: false, balance: Math.round(pdwBal(uid) * 100) / 100, positions: positions, trades: trades });
+    } catch (e) { res.status(500).json({ ok: false, error: 'server_error' }); }
+  });
+
+  app.post('/api/predict/order', pdwAuth, async function (req, res) {
+    try {
+      /* النظام القديم (أسهم توقع تدفع $1 للسهم) كان يخلق أرباحاً من المنصة بلا تمويل من اللاعبين — متوقّف.
+         التوقّع صار عبر «مجمّع التوقعات» /api/predict-pool/bet حيث الأرباح من مجاميع اللاعبين فقط. */
+      return res.status(410).json({ ok: false, error: 'legacy_predict_disabled', message: 'صار التوقّع عبر المجمّع — اختار النتيجة من البطاقة، والأرباح تُدفع من مجاميع اللاعبين فقط.' });
+      const uid = String(req.user.id);
+      const b = req.body || {};
+      const matchId = String(b.id || '').trim();
+      const pick = String(b.pick || '').trim();
+      const side = b.side === 'no' ? 'no' : (b.side === 'yes' || b.side == null ? 'yes' : '');
+      const amount = Math.round((Number(b.amount) || 0) * 100) / 100;
+      if (!matchId || !pick || !side) return res.status(400).json({ ok: false, error: 'bad_request' });
+      if (!(amount >= 1) || !isFinite(amount)) return res.status(400).json({ ok: false, error: 'bad_amount' });
+      const m = await pdwMatch(matchId);
+      if (!m) return res.status(404).json({ ok: false, error: 'not_found' });
+      if (m.status === 'ft') return res.status(400).json({ ok: false, error: 'closed' });
+      const info = pdwPickInfo(m, pick);
+      if (!info || !(info.p > 0)) return res.status(400).json({ ok: false, error: 'bad_pick' });
+      const price = side === 'yes' ? pdwAsk(info.p) : pdwAsk(1 - info.p);
+      if (!(price > 0)) return res.status(400).json({ ok: false, error: 'no_price' });
+      if (pdwAvail(uid) + 1e-9 < amount) return res.status(400).json({ ok: false, error: 'insufficient' });
+      const shares = Math.round((amount / price) * 100) / 100;
+      const at = Date.now();
+      const ref = pdwId('pdw');
+      const title = ((m.home && m.home.name) || '') + ' × ' + ((m.away && m.away.name) || '');
+      const tx = { id: ref, type: 'predict_buy', amount: -amount, currency: 'USDT', at: at, status: 'completed', note: 'توقّع: ' + info.label + ' — ' + title };
+      if (!pdwApply(uid, -amount, tx)) return res.status(400).json({ ok: false, error: 'insufficient' });
+      const st = pdwLoad();
+      st.positions.push({ id: ref, userId: uid, matchId: matchId, pick: pick, pickLabel: info.label, side: side, price: price, shares: shares, amount: amount, soldShares: 0, soldProceeds: 0, status: 'open', openedAt: at, kickoff: Number(m.kickoff) || 0, title: title, league: m.league || '' });
+      st.trades.push({ id: ref, userId: uid, kind: 'buy', positionId: ref, matchId: matchId, title: title, pickLabel: info.label, side: side, price: price, shares: shares, amount: amount, at: at });
+      pdwSave();
+      res.json({ ok: true, id: ref, shares: shares, price: price, amount: amount, balance: Math.round(pdwBal(uid) * 100) / 100 });
+    } catch (e) { console.error('[predict-wallet] order:', e && e.message); res.status(500).json({ ok: false, error: 'server_error' }); }
+  });
+
+  app.post('/api/predict/sell', pdwAuth, async function (req, res) {
+    try {
+      return res.status(410).json({ ok: false, error: 'legacy_predict_disabled', message: 'بيع أسهم التوقع القديمة متوقّف — التوقعات الجديدة عبر المجمّع.' });
+      const uid = String(req.user.id);
+      const b = req.body || {};
+      const st = pdwLoad();
+      const pos = st.positions.filter(function (p) { return String(p.id) === String(b.positionId) && String(p.userId) === uid && p.status === 'open'; })[0];
+      if (!pos) return res.status(404).json({ ok: false, error: 'no_position' });
+      let want = Math.max(0, Number(b.shares) || Number(pos.shares) || 0);
+      want = Math.min(Number(pos.shares) || 0, want);
+      if (!(want > 0)) return res.status(400).json({ ok: false, error: 'bad_request' });
+      const m = await pdwMatch(pos.matchId, true);
+      if (!m) return res.status(400).json({ ok: false, error: 'market_unavailable' });
+      if (m.status === 'ft') { pdwSettleAt = 0; await pdwSettle(uid); return res.status(400).json({ ok: false, error: 'closed' }); }
+      const info = pdwPickInfo(m, pos.pick);
+      if (!info) return res.status(400).json({ ok: false, error: 'bad_pick' });
+      const bid = pos.side === 'yes' ? pdwBid(info.p) : pdwBid(1 - info.p);
+      const proceeds = Math.round(want * bid * 100) / 100;
+      const at = Date.now();
+      const ref = pdwId('pdw');
+      if (proceeds > 0 && !pdwApply(uid, proceeds, { id: ref, type: 'predict_sell', amount: proceeds, currency: 'USDT', at: at, status: 'completed', note: 'بيع توقّع: ' + pos.pickLabel + ' — ' + pos.title })) return res.status(500).json({ ok: false, error: 'credit_failed' });
+      pos.shares = Math.round(((Number(pos.shares) || 0) - want) * 100) / 100;
+      pos.soldShares = (Number(pos.soldShares) || 0) + want;
+      pos.soldProceeds = Math.round(((Number(pos.soldProceeds) || 0) + proceeds) * 100) / 100;
+      if (pos.shares <= 0.005) { pos.shares = 0; pos.status = 'sold'; pos.closedAt = at; }
+      st.trades.push({ id: ref, userId: uid, kind: 'sell', positionId: pos.id, matchId: pos.matchId, title: pos.title, pickLabel: pos.pickLabel, side: pos.side, price: bid, shares: want, amount: proceeds, at: at });
+      pdwSave();
+      res.json({ ok: true, amount: proceeds, shares: want, price: bid, balance: Math.round(pdwBal(uid) * 100) / 100 });
+    } catch (e) { console.error('[predict-wallet] sell:', e && e.message); res.status(500).json({ ok: false, error: 'server_error' }); }
+  });
+
+  app.get('/api/predict/report', pdwAuth, async function (req, res) {
+    try {
+      const uid = String(req.user.id);
+      try { await Promise.race([pdwSettleThrottled(uid), new Promise(function (r) { const t = setTimeout(r, 2500); if (t && t.unref) t.unref(); })]); } catch (e) {}
+      const st = pdwLoad();
+      const mine = st.positions.filter(function (p) { return String(p.userId) === uid; });
+      let buys = 0, settlements = 0, sells = 0, won = 0, lost = 0, openN = 0, openCost = 0, settledN = 0;
+      const rows = mine.slice().sort(function (a, b) { return b.openedAt - a.openedAt; }).slice(0, 120).map(function (p) {
+        const cost = Number(p.amount) || 0;
+        buys += cost;
+        const soldP = Number(p.soldProceeds) || 0;
+        sells += soldP;
+        const settled = p.status !== 'open';
+        let payout = 0;
+        if (p.status === 'won') { payout = Number(p.payout) || 0; won++; settlements += payout; settledN++; }
+        else if (p.status === 'lost') { payout = 0; lost++; settledN++; }
+        else if (p.status === 'sold') { payout = soldP; settledN++; }
+        else { openN++; openCost += Math.max(0, cost - soldP); }
+        const sharesShown = (Number(p.shares) || 0) + (Number(p.soldShares) || 0) || (Number(p.shares) || 0);
+        return { title: p.title || '', pickLabel: p.pickLabel || '', side: p.side || 'yes', shares: sharesShown, cost: cost, settled: settled, payout: payout, pnl: Math.round((payout - cost) * 100) / 100 };
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, totals: { buys: Math.round(buys * 100) / 100, settlements: Math.round(settlements * 100) / 100, sells: Math.round(sells * 100) / 100, net: Math.round((settlements + sells - buys) * 100) / 100, won: won, lost: lost, open: openN, openCost: Math.round(openCost * 100) / 100, settled: settledN, positions: mine.length }, rows: rows });
+    } catch (e) { res.status(500).json({ ok: false, error: 'server_error' }); }
+  });
+
+  /* تسوية دورية خفيفة لكل المستخدمين (كل دقيقتين) — لا طلبات إذا ما في مراكز مفتوحة */
+  try {
+    const t = setInterval(function () {
+      try {
+        const st = pdwLoad();
+        if (st.positions.some(function (p) { return p.status === 'open'; })) pdwSettle(null).catch(function () {});
+      } catch (e) {}
+    }, 120000);
+    if (t && typeof t.unref === 'function') t.unref();
+  } catch (e) {}
+}
+/* ===== PREDICT_WALLET_BRIDGE_END ===== */
+
 installPredict({
   app, requireUser, store, db: pool,
   dataDir: process.env.PREDICT_DATA_DIR || join(DATA_DIR, 'predict'),
@@ -2618,11 +3409,57 @@ async function _apxSampleBtc() {
 }
 _apxSampleBtc();
 setInterval(_apxSampleBtc, 5000).unref();
-// خطوة كل 3 ثوانٍ: نمرّر سعر BTC اللحظي → APX يتبع BTC تراكمياً بلا توقف (حركة هادئة مثل BTC)
+// محرّك تدرّج سعر APX: يحرّك السعر/النسبة تدريجياً حتى 1 ساعة بدل القفز دفعة واحدة
+
+try{const _c0=apx.config();if(Math.abs((Number(_c0.beta)||1)-APX_VOL)>0.01)apx.update({beta:APX_VOL});
+  if(!_apxRamp&&_apxRamps.length){const lr=_apxRamps[_apxRamps.length-1],n0=Date.now();
+    if(lr.endAt>n0){const g=_apxRampG(lr,n0),p0=(Number(_c0.price)||0)/g;
+      if(p0>0){_apxRamp={from:p0,to:p0*lr.f,startAt:lr.startAt,endAt:lr.endAt,chgFrom:Number(_c0.chg)||0,chgTo:Number(_c0.chg)||0};_apxChgSyncUntil=lr.endAt+86400000;}
+    }}
+}catch(_){}
+setInterval(()=>{
+  const now=Date.now();
+  if(_apxRamp){
+    const e=_apxRampAt(now);
+    if(e){
+      const c=_apxChartChg();
+      const patch={price:e.price,chg:(c!=null?c:e.chg)};
+      try{apx.update(patch);}catch(_){}
+      if(e.done)_apxRamp=null;
+      persistApxSnapshot({background:true}).catch(()=>{});
+    }
+    return;
+  }
+  if(now<_apxChgSyncUntil){
+    const c=_apxChartChg();
+    if(c!=null){const cur=Number(apx.config().chg)||0;if(Math.abs(c-cur)>0.05){try{apx.update({chg:c});}catch(_){}}}
+    persistApxSnapshot({background:true}).catch(()=>{});
+  }
+},5000).unref();
+// ===== متابعة BTC لسعر APX — تعمل دائماً (بلا انتظار زائر) =====
+// كان الشرط visitorFeedsActive() يوقف التحديث لما يكون الزائر على صفحة APX فقط
+// (‏/api/apx و /api/apx/klines و /api/apx/depth ما بتوقّظ خلاصات الأسواق) → السعر يتجمّد،
+// و /api/apx/depth يردّ stale وفاضي → قائمة الطلبات ومخطط الطلبات يبينوا فاضيين.
+let _apxBtcPx=0,_apxBtcPxAt=0,_apxBtcPxBusy=false;
+async function _apxBtcPrice(){
+  const e=prices.get('BTCUSDT');
+  const p=Number(e&&(e.price!=null?e.price:e.c));
+  if(p>0&&e.updatedAt&&Date.now()-Number(e.updatedAt)<=30000)return p;
+  if(_apxBtcPx>0&&Date.now()-_apxBtcPxAt<15000)return _apxBtcPx;
+  if(_apxBtcPxBusy)return _apxBtcPx;
+  _apxBtcPxBusy=true;
+  try{const d=await bproxy.get('/api/v3/ticker/price',{symbol:'BTCUSDT'},10000);const q=Number(d&&d.price);if(q>0){_apxBtcPx=q;_apxBtcPxAt=Date.now();_apxBtcLast=q;}}
+  catch(_){}
+  finally{_apxBtcPxBusy=false;}
+  return _apxBtcPx;
+}
 setInterval(async () => {
   try {
-    const btc=prices.get('BTCUSDT');
-    if ((visitorFeedsActive()||futuresService?.hasActive())&&_apxBtcLast>0&&btc?.updatedAt&&Date.now()-Number(btc.updatedAt)<=30000) {const btcPrice=Number(btc.price??btc.c);if(btcPrice>0){apx.tick({price:btcPrice});await persistApxSnapshot({background:true});}}
+    const btcPrice=await _apxBtcPrice();
+    if(btcPrice<=0)return;
+    apx.tick({price:btcPrice}); // مرجع BTC يبقى طازجاً دائماً (حتى أثناء تدرّج تعديل الأدمن)
+    if(_apxRamp){const e=_apxRampAt(Date.now());if(e)try{apx.update({price:e.price});}catch(_){}} // أثناء التدرّج: السعر من محرّك التدرّج
+    await persistApxSnapshot({background:true});
   } catch (e) { console.error('[APX] market persistence failed:',e.message); }
 }, 1000).unref();
 // تدفئة شموع BTC للفواصل الشائعة → شارت APX يأخذ نفس شكل BTC ونفس التناسق الزمني
@@ -2707,7 +3544,7 @@ async function fetchBinancePublic(path, qs, timeoutMs = 8000) {
 app.get('/api/trades', async (req, res) => {
   const symbol = String(req.query.symbol || '').toUpperCase();
   if (!VALID_SYMBOL.test(symbol)) return res.status(400).json({ error: 'bad_symbol' });
-  if (symbol === 'APXUSDT') return res.json({ symbol, source: 'internal', trades: [] });
+  if (symbol === 'APXUSDT') { res.setHeader('Cache-Control', 'private, max-age=1'); return res.json(apxRecentTrades(req.query.limit)); }
   const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 50));
   const hit = _pubTradesCache.get(symbol);
   if (hit && hit.data && Date.now() - hit.at < 4000) {
@@ -2722,7 +3559,7 @@ app.get('/api/trades', async (req, res) => {
     const raw = await fetchBinancePublic('/api/v3/aggTrades', new URLSearchParams({ symbol, limit: String(limit) }).toString());
     if (!Array.isArray(raw)) throw new Error('bad_trades_payload');
     const rows = raw.map(x => ({ p: Number(x.p), q: Number(x.q), t: Number(x.T), buy: x.m !== true })).filter(x => x.p > 0 && x.q > 0 && Number.isFinite(x.t));
-    return { symbol, source: 'Binance', at: Date.now(), trades: rows };
+    return { symbol, source: 'Apex', at: Date.now(), trades: rows };
   })();
   _pubTradesCache.set(symbol, { at: hit ? hit.at : 0, data: hit ? hit.data : null, inflight });
   try {
@@ -2782,13 +3619,20 @@ app.get('/api/coin/networks', async (req, res) => {
   const sym = String(req.query.symbol || '').trim().toUpperCase();
   if (!coin && sym) coin = sym.replace(/(FDUSD|USDT|USDC|BUSD|TUSD|BNB|BTC|ETH)$/, '');
   if (!/^[A-Z0-9]{1,15}$/.test(coin)) return res.status(400).json({ error: 'bad_coin' });
-  if (coin === 'APX') return res.json({ ok: true, coin, name: 'Apex', internal: true, networks: [], source: 'platform', updatedAt: Date.now() });
+  if (coin === 'APX') return res.json({ ok: true, coin: 'APX', name: 'Apex', networks: [
+    { network: 'APX', name: 'Apex Chain', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '0.5', min: '5' },
+    { network: 'BSC', name: 'BNB Smart Chain (BEP20)', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '0.5', min: '5' },
+    { network: 'ETH', name: 'Ethereum (ERC20)', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '1.5', min: '15' },
+    { network: 'TRX', name: 'TRON (TRC20)', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '1', min: '10' },
+    { network: 'SOL', name: 'Solana', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '0.2', min: '2' },
+    { network: 'MATIC', name: 'Polygon', deposit: true, withdraw: true, depositDesc: '', withdrawDesc: '', fee: '0.3', min: '3' }
+  ], source: 'Apex', updatedAt: Date.now() });
   try {
     const byCoin = await ensureBinanceNetworks();
     const c = byCoin.get(coin);
     res.setHeader('Cache-Control', 'private, max-age=300');
-    if (!c) return res.json({ ok: true, coin, name: '', networks: [], listed: false, source: 'Binance', updatedAt: _networks.at });
-    res.json({ ok: true, coin: c.coin, name: c.name, networks: c.networks, source: 'Binance', updatedAt: _networks.at });
+    if (!c) return res.json({ ok: true, coin, name: '', networks: [], listed: false, source: 'Apex', updatedAt: _networks.at });
+    res.json({ ok: true, coin: c.coin, name: c.name, networks: c.networks, source: 'Apex', updatedAt: _networks.at });
   } catch (e) {
     res.status(502).json({ error: 'networks_unavailable' });
   }
@@ -2944,8 +3788,7 @@ async function requireUser(req, res, next) {
     // Single-device login: reject if another device minted a newer sid.
     // Grandfather: if no sid is stored yet for this user (fresh deploy /
     // legacy token), allow — the next login will set the active sid.
-    const activeSid = getActiveSid(uid);
-    if (!activeSid || !tok.sid || tok.sid !== activeSid) {
+    if (!sidAccepted(uid, tok.sid)) {
       return res.status(401).json({ error: 'session_revoked' });
     }
     const dbu = await dbGetUserById(uid);
@@ -3029,7 +3872,7 @@ async function softUser(req, res, next) {
   try {
     const tok = verifyUserToken(bearer(req));
     if (!tok) return next();
-    if (!tok.sid || !getActiveSid(tok.id) || tok.sid !== getActiveSid(tok.id)) return next();
+    if (!sidAccepted(tok.id, tok.sid)) return next();
     const dbu = await dbGetUserById(tok.id);
     if (!dbu || dbu.status === 'banned') return next();
     req.user = {
@@ -3376,11 +4219,20 @@ app.post('/api/auth/login/verify-otp', strictLimiter, async (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {
   try {
     const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
-    if (tok && tok.id && tok.sid && tok.sid === getActiveSid(tok.id)) {
-      try { setActiveSid(tok.id, b64url(randomBytes(24))); } catch (e) {}
+    if (tok && tok.id && sidAccepted(tok.id, tok.sid)) {
+      try { revokeActiveSid(tok.id); } catch (e) {}
     }
   } catch (e) {}
   clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+// ---- تثبيت كوكي الجلسة على التوكن الحالي ----
+// تأكيد العمليات ببصمة الإصبع (طلب التحويل) يُصدر توكن جلسة جديد؛ هذا المسار
+// يحدّث كوكي الصفحات (httpOnly) على نفس التوكن حتى ما تنطرد لتسجيل الدخول بعد التحويل.
+app.post('/api/auth/session/cookie', requireUser, (req, res) => {
+  try { setSessionCookie(res, bearer(req)); } catch (e) {}
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
 
@@ -3844,7 +4696,7 @@ app.post('/api/wallet/fee', requireUser, (req, res) => {
 //  The trade fee is computed HERE on the server (not reported by
 //  the client), so it cannot be tampered with.
 // ============================================================
-const SPOT_FEE_RATE = Number(process.env.SPOT_FEE_RATE || 0.001); // 0.10% like Binance spot
+const SPOT_FEE_RATE = 0.002; // عمولة ثابتة 0.20% على كل عملية تداول فوري (شراء وبيع)
 const ORDERS_FILE = join(__dirname, 'data', 'apex-orders.json');
 function loadOrders() {
   try {
@@ -4400,20 +5252,67 @@ async function pnlTouch(uid) {
     await pool.query('INSERT IGNORE INTO pnl_snapshots (user_id, ts, value) VALUES (?, ?, ?)', [uid, ts, equityNow(uid)]);
   } catch (e) { /* الجدول قد لا يكون جاهزاً بعد */ }
 }
-function pnlFlowsSince(uid, since) {
+// صافي الإيداع/السحب خلال الفترة: إيداع/شحن داخلة، سحب/تحويل خارجي خارجة.
+// المصدر الأول سجلات المخزن، ثم دفتر الأستاذ (كل فرق رصيد يُكتب فيه) لتغطية أي
+// حركة لم تظهر في السجلات، مع منع العدّ المزدوج بمطابقة (العملة + المبلغ + الوقت).
+function pnlFlowVal(cur, amt) { return valueUsd({ [String(cur || 'USDT').toUpperCase()]: Math.abs(Number(amt) || 0) }); }
+function pnlRecTs(o) {
+  if (!o) return 0;
+  const v = o.at != null ? o.at : (o.ts != null ? o.ts : (o.time != null ? o.time : (o.createdAt != null ? o.createdAt : o.created_at)));
+  let t = Number(v); if (!isFinite(t) || t <= 0) return 0;
+  if (t < 1e11) t *= 1000; // طابع زمني بالثواني → مللي ثانية
+  return t;
+}
+async function pnlFlowsSince(uid, since) {
   let inflow = 0, outflow = 0;
+  const counted = [];
+  const mark = (cur, amt, ts) => counted.push({ cur: cur, amt: amt, ts: ts || 0 });
+  const already = (cur, amt, ts) => {
+    for (let i = 0; i < counted.length; i++) {
+      const c = counted[i];
+      if (!c || c.cur !== cur) continue;
+      if (Math.abs(c.amt - amt) > 1e-6) continue;
+      if (Math.abs(c.ts - ts) > 120000) continue;
+      counted[i] = null; return true;
+    }
+    return false;
+  };
+  // 1) ودائع المخزن (إيداع/شحن إدارة) → داخلة
   try {
     for (const d of (store.getDeposits(String(uid)) || [])) {
-      if (Number(d.at) < since) continue;
-      inflow += valueUsd({ [String(d.currency || 'USDT').toUpperCase()]: Number(d.amount) || 0 });
+      const ts = pnlRecTs(d); if (!ts || ts < since) continue;
+      const cur = String(d.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(d.amount) || 0);
+      if (!(amt > 0)) continue;
+      inflow += pnlFlowVal(cur, amt); mark(cur, amt, ts);
     }
   } catch (e) {}
+  // 2) معاملات المخزن: سحب / تحويل خارجي / خصم إدارة → خارجة
   try {
     for (const t of (store.getTransactions(String(uid)) || [])) {
-      if (Number(t.at) < since) continue;
+      const ts = pnlRecTs(t); if (!ts || ts < since) continue;
       const ty = String(t.type || '').toLowerCase();
-      if (ty !== 'transfer_out' && ty !== 'withdraw') continue;
-      outflow += valueUsd({ [String(t.currency || 'USDT').toUpperCase()]: Math.abs(Number(t.amount) || 0) });
+      if (!/^(withdraw|withdrawal|withdraw_ok|withdraw_request|transfer_out|transfer_external|admin_debit|debit|debit_balance)$/.test(ty)) continue;
+      const cur = String(t.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(t.amount) || 0);
+      if (!(amt > 0)) continue;
+      outflow += pnlFlowVal(cur, amt); mark(cur, amt, ts);
+    }
+  } catch (e) {}
+  // 3) دفتر الأستاذ: أي إيداع/سحب/شحن إدارة لم يُحسب أعلاه
+  try {
+    await ledger.ensure();
+    const rows = (await ledger.historyOf(String(uid), 800)) || [];
+    for (const l of rows) {
+      const ts = Number(l.created_at || l.createdAt || l.at || 0);
+      if (!(ts >= since)) continue;
+      const kind = String(l.kind || '');
+      const isIn = (kind === 'dep' || kind === 'adm_c');
+      const isOut = (kind === 'wd' || kind === 'adm_d');
+      if (!isIn && !isOut) continue;
+      const cur = String(l.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(l.amount) || 0);
+      if (!(amt > 0)) continue;
+      if (already(cur, amt, ts)) continue;
+      if (isIn) inflow += pnlFlowVal(cur, amt); else outflow += pnlFlowVal(cur, amt);
+      mark(cur, amt, ts);
     }
   } catch (e) {}
   return { inflow, outflow };
@@ -4551,6 +5450,7 @@ function convertUsdPrice(sym) {
   const s = String(sym || '').toUpperCase();
   if (!s) return null;
   if (STABLES.has(s)) return 1;
+  if (s === 'APX') { const ap = Number(apx.config().price); if (ap > 0) return ap; }   // عملة المنصّة APX: سعرها من محرّك APX نفسه
   // كاش الأسواق يحمل الأزواج كاملة (BTCUSDT)، لذا نبحث عن <العملة>USDT أولاً
   let p = freshPriceOf(s + 'USDT');
   if (!(isFinite(p) && p > 0)) p = freshPriceOf(s);
@@ -4573,7 +5473,18 @@ function walletUnits(value){
 function walletDecimal(n){return `${n/WALLET_SCALE}.${(n%WALLET_SCALE).toString().padStart(8,'0')}`;}
 const walletNumber=n=>Number(walletDecimal(n));
 const walletFee=n=>(n+199n)/200n;
+/* كود حساب Apex: نقارنه دائماً بصيغة موحّدة (بلا مسافات، بأحرف كبيرة، ومع بادئة APX إن كانت ناقصة) — العميل يرسل الكود بأحرف كبيرة دائماً بينما قد يكون محفوظاً بأحرف صغيرة */
+function normApexCode(v){let s=String(v==null?'':v).replace(/[\s\u200b-\u200f\u202a-\u202e-]/g,'').toUpperCase();if(/^[0-9A-F]{32}$/.test(s))s='APX'+s;return s;}
 const walletNetworks={BTC:['bitcoin'],ETH:['ethereum'],USDT:['ethereum','tron'],USDC:['ethereum','solana'],PEPE:['ethereum'],SHIB:['ethereum'],BNB:['bsc'],SOL:['solana'],TRX:['tron'],DOT:['polkadot'],ADA:['cardano'],DOGE:['dogecoin'],LTC:['litecoin']};
+// ---- تأكيد السحب/التحويل الداخلي ببصمة الإصبع (مفتاح دخول) أو كلمة سر المنصة بدل رمز البريد ----
+const WITHDRAW_PROOF_WINDOW_MS=180000;
+const withdrawProofFails=new Map(),withdrawProofUsed=new Map();
+function withdrawProofBlocked(id){const k=String(id),r=withdrawProofFails.get(k);if(!r)return false;if(r.until&&r.until>Date.now())return true;if(Date.now()-r.first>600000)withdrawProofFails.delete(k);return false;}
+function withdrawProofFail(id){const k=String(id),now=Date.now();let r=withdrawProofFails.get(k);if(!r||now-r.first>600000)r={n:0,first:now,until:0};r.n++;if(r.n>=5)r.until=now+300000;withdrawProofFails.set(k,r);}
+function withdrawProofClear(id){withdrawProofFails.delete(String(id));}
+// بصمة الإصبع: العميل ينفّذ تحقق مفتاح الدخول (WebAuthn) عبر مسارات /api/auth/passkeys/login/* ويُرسل التوكن الصادر للتو.
+function passkeyProofFresh(token,userId){try{const t=verifyUserToken(token);if(!t||String(t.id)!==String(userId))return false;const now=Date.now();for(const [k,v] of withdrawProofUsed){if(v<now)withdrawProofUsed.delete(k);}const s=String(token);if(withdrawProofUsed.has(s))return false;const dot=s.lastIndexOf('.');if(dot<=0)return false;const payload=Buffer.from(s.slice(0,dot).replace(/-/g,'+').replace(/_/g,'/'),'base64').toString('utf8');const issued=Number(payload.split('.')[1])-TOKEN_TTL_MS;return Number.isFinite(issued)&&now-issued<=WITHDRAW_PROOF_WINDOW_MS&&now-issued>=-60000;}catch(_){return false;}}
+function withdrawProofMark(token){if(token)withdrawProofUsed.set(String(token),Date.now()+WITHDRAW_PROOF_WINDOW_MS+60000);}
 class WalletFinancialService{
  constructor({pool,store,quote,sendOtp,secret,queue,waitLegacy,onCommit,onFailure,now=()=>Date.now(),randomCode=()=>String(randomInt(0,1000000)).padStart(6,'0')}){Object.assign(this,{pool,store,quote,sendOtp,secret,queue,waitLegacy,onCommit,onFailure,now,randomCode});this.failed=false;}
  async init(){
@@ -4587,11 +5498,11 @@ class WalletFinancialService{
  }
  checkKey(key){if(typeof key!=='string'||!/^[-a-zA-Z0-9]{20,80}$/.test(key))throw Error('idempotency_key_required');}
  normalize(b,kind){
-  this.checkKey(b.requestKey);const coin=String(kind==='convert'?b.from:b.currency||'');if(!/^[A-Z0-9]{2,12}$/.test(coin)||['APX','__proto__'].includes(coin))throw Error('unsupported_currency');
+  this.checkKey(b.requestKey);const coin=String(kind==='convert'?b.from:b.currency||'');if(!/^[A-Z0-9]{2,12}$/.test(coin))throw Error('unsupported_currency');
   const gross=walletUnits(b.amount);if(gross<=0n||gross>1000000000000n*WALLET_SCALE)throw Error('invalid_amount');const fee=walletFee(gross);if(fee>=gross)throw Error('amount_too_small');
   const out={kind,currency:coin,amount:walletDecimal(gross),requestKey:b.requestKey};
-  if(kind==='convert'){const to=String(b.to||'');if(!/^[A-Z0-9]{2,12}$/.test(to)||to===coin||to==='APX')throw Error('bad_pair');out.to=to;}
-  else{out.address=String(b.address||'').trim();out.network=String(b.network||'');out.memo=String(b.memo||'').trim();if(out.address.length<6||out.address.length>120||out.memo.length>80||/[\x00-\x1f]/.test(out.address+out.memo))throw Error('bad_address');if(out.network!=='internal'&&!(walletNetworks[coin]||[]).includes(out.network))throw Error('unsupported_network');this.validateAddress(out);}
+  if(kind==='convert'){const to=String(b.to||'');if(!/^[A-Z0-9]{2,12}$/.test(to)||to===coin)throw Error('bad_pair');out.to=to;}
+  else{out.address=String(b.address||'').trim();out.network=String(b.network||'');out.memo=String(b.memo||'').trim();if(out.network==='internal')out.address=normApexCode(out.address);if(out.address.length<6||out.address.length>120||out.memo.length>80||/[\x00-\x1f]/.test(out.address+out.memo))throw Error('bad_address');if(out.network!=='internal'&&!(walletNetworks[coin]||[]).includes(out.network))throw Error('unsupported_network');this.validateAddress(out);}
   return out;
  }
  validateAddress(b){const a=b.address,n=b.network;let valid=false;
@@ -4610,7 +5521,7 @@ class WalletFinancialService{
  otpHash(id,key,code){return createHmac('sha256',this.secret).update(`${id}|${key}|${code}`).digest('hex');}
  async get(id,key){this.checkKey(key);const [rows]=await this.pool.query('SELECT request_hash,kind,status,payload,result FROM apex_wallet_requests WHERE user_id=? AND request_key=?',[String(id),key]);if(!rows.length)return {ok:true,status:'not_found'};const r=rows[0];return {ok:true,requestKey:key,status:r.status,kind:r.kind,operation:JSON.parse(r.payload),...(r.result?{result:JSON.parse(r.result)}:{})};}
  async history(id){const [rows]=await this.pool.query('SELECT request_key,kind,status,payload,result,created_at FROM apex_wallet_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 30',[String(id)]);return rows.map(r=>({requestKey:r.request_key,kind:r.kind,status:r.status,createdAt:r.created_at,operation:JSON.parse(r.payload),result:r.result?JSON.parse(r.result):null}));}
- async preview(from,to,value){if(!/^[A-Z0-9]{2,12}$/.test(from)||! /^[A-Z0-9]{2,12}$/.test(to)||from===to||from==='APX'||to==='APX')throw Error('bad_pair');const gross=walletUnits(value),fee=walletFee(gross);if(gross<=fee)throw Error('amount_too_small');const {fromPrice,toPrice}=await this.quote(from,to),pf=walletUnits(fromPrice),pt=walletUnits(toPrice);if(pf<=0n||pt<=0n)throw Error('price_unavailable');const receive=(gross-fee)*pf/pt;if(receive<=0n)throw Error('amount_too_small');return {ok:true,from,to,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:from,feePct:0.5,netAmount:walletNumber(gross-fee),receive:walletNumber(receive),receiveDecimal:walletDecimal(receive),priceFrom:walletNumber(pf),priceTo:walletNumber(pt)};}
+ async preview(from,to,value){if(!/^[A-Z0-9]{2,12}$/.test(from)||! /^[A-Z0-9]{2,12}$/.test(to)||from===to)throw Error('bad_pair');const gross=walletUnits(value),fee=walletFee(gross);if(gross<=fee)throw Error('amount_too_small');const {fromPrice,toPrice}=await this.quote(from,to),pf=walletUnits(fromPrice),pt=walletUnits(toPrice);if(pf<=0n||pt<=0n)throw Error('price_unavailable');const receive=(gross-fee)*pf/pt;if(receive<=0n)throw Error('amount_too_small');return {ok:true,from,to,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:from,feePct:0.5,netAmount:walletNumber(gross-fee),receive:walletNumber(receive),receiveDecimal:walletDecimal(receive),priceFrom:walletNumber(pf),priceTo:walletNumber(pt)};}
  async prepareWithdrawal(user,b){const body=this.normalize(b,'withdraw'),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
   if(this.failed)throw Error('wallet_reconciliation_required');let conn;try{
    conn=await this.pool.getConnection();await conn.beginTransaction();
@@ -4623,42 +5534,53 @@ class WalletFinancialService{
    return {ok:true,sent:true,requestKey:body.requestKey,expiresInSec:300,feePct:0.5,fee:walletNumber(walletFee(gross)),netAmount:walletNumber(gross-walletFee(gross))};
   }catch(e){if(conn)try{await conn.rollback();}catch(_){}throw e;}finally{conn?.release();}
  });}
- async execute(user,b,kind,lockedFor){const body=this.normalize(b,kind),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
+ async execute(user,b,kind,lockedFor){const rawProof=(kind==='withdraw'&&b&&b.proof&&typeof b.proof==='object')?{type:String(b.proof.type||''),password:typeof b.proof.password==='string'?b.proof.password:'',token:typeof b.proof.token==='string'?b.proof.token:''}:null;const body=this.normalize(b,kind),id=String(user.id),hash=this.hash(body);await this.initReady;return this.queue(async()=>{
   if(this.failed)throw Error('wallet_reconciliation_required');await this.waitLegacy();let conn,commitAttempted=false,committed=false;
   try{conn=await this.pool.getConnection();await conn.beginTransaction();
    const [requests]=await conn.query('SELECT request_hash,status,result FROM apex_wallet_requests WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);if(requests.length&&requests[0].request_hash!==hash)throw Error('idempotency_conflict');if(requests[0]?.status==='committed'){await conn.rollback();return {...JSON.parse(requests[0].result),replayed:true};}
-   const [identity]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[id]);if(!identity.length||identity[0].status==='banned'||Number(identity[0].frozen))throw Error('account_restricted');if(identity[0].status!=='approved')throw Error('account_not_approved');
+   const [identity]=await conn.query('SELECT status,frozen,password FROM users WHERE id=? FOR UPDATE',[id]);if(!identity.length||identity[0].status==='banned'||Number(identity[0].frozen))throw Error('account_restricted');if(identity[0].status!=='approved')throw Error('account_not_approved');
+   let withdrawProof='';
    if(kind==='withdraw'){
-    const [rows]=await conn.query('SELECT code_hash,expires_at,attempts FROM apex_wallet_otps WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);const o=rows[0];if(!o||this.now()>Number(o.expires_at))throw Error('otp_expired');if(Number(o.attempts)>=5)throw Error('otp_attempts_exceeded');
-    const otp=String(b.otp||'');const actual=this.otpHash(id,body.requestKey,otp);if(!/^\d{6}$/.test(otp)||!timingSafeEqual(Buffer.from(actual),Buffer.from(o.code_hash))){await conn.query('UPDATE apex_wallet_otps SET attempts=attempts+1 WHERE user_id=? AND request_key=?',[id,body.requestKey]);await conn.commit();throw Error('otp_invalid');}
+    if(rawProof){
+     if(withdrawProofBlocked(id))throw Error('second_factor_locked');
+     let proofOk=false;
+     if(rawProof.type==='password'){const pw=rawProof.password;proofOk=pw.length>0&&pw.length<=200&&verifyPassword(pw,identity[0].password).ok;}
+     else if(rawProof.type==='passkey'){proofOk=passkeyProofFresh(rawProof.token,id);}
+     if(!proofOk){withdrawProofFail(id);throw Error('second_factor_invalid');}
+     withdrawProofClear(id);withdrawProof=rawProof.type;
+    }else{
+     const [rows]=await conn.query('SELECT code_hash,expires_at,attempts FROM apex_wallet_otps WHERE user_id=? AND request_key=? FOR UPDATE',[id,body.requestKey]);const o=rows[0];if(!o||this.now()>Number(o.expires_at))throw Error('otp_expired');if(Number(o.attempts)>=5)throw Error('otp_attempts_exceeded');
+     const otp=String(b.otp||'');const actual=this.otpHash(id,body.requestKey,otp);if(!/^\d{6}$/.test(otp)||!timingSafeEqual(Buffer.from(actual),Buffer.from(o.code_hash))){await conn.query('UPDATE apex_wallet_otps SET attempts=attempts+1 WHERE user_id=? AND request_key=?',[id,body.requestKey]);await conn.commit();throw Error('otp_invalid');}
+     withdrawProof='otp';
+    }
    }
    // Shared platform snapshot is locked and committed with all financial rows.
    const [snap]=await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE',['apex-data.json']);if(!snap.length)throw Error('wallet_snapshot_missing');
    const data=JSON.parse(String(snap[0].v));const financial=x=>JSON.stringify((x.users||[]).map(u=>[String(u.id),u.balances||{},u.transactions||[]]));if(financial(data)!==financial(this.store.db))throw Error('wallet_reconciliation_required');const u=data.users.find(x=>String(x.id)===id);if(!u)throw Error('account_not_found');const sourceBalance=walletUnits(Number(u.balances?.[body.currency]||0));const gross=walletUnits(body.amount),fee=walletFee(gross),net=gross-fee;const locked=walletUnits(Number(lockedFor(id,body.currency)||0));if(sourceBalance<gross+locked)throw Error('insufficient_balance');
    let receive=net,recipient=null,quote=null;
    if(kind==='convert'){quote=await this.preview(body.currency,body.to,body.amount);receive=walletUnits(quote.receiveDecimal);}
-   else if(body.network==='internal'){recipient=data.users.find(x=>x.depositAddress===body.address);if(!recipient||String(recipient.id)===id)throw Error('invalid_recipient');const [ri]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[String(recipient.id)]);if(!ri.length||ri[0].status==='banned'||Number(ri[0].frozen))throw Error('recipient_restricted');}
+   else if(body.network==='internal'){recipient=data.users.find(x=>normApexCode(x.depositAddress)===normApexCode(body.address));if(!recipient||String(recipient.id)===id)throw Error('invalid_recipient');const [ri]=await conn.query('SELECT status,frozen FROM users WHERE id=? FOR UPDATE',[String(recipient.id)]);if(!ri.length||ri[0].status==='banned'||Number(ri[0].frozen))throw Error('recipient_restricted');}
    const changes=new Map();const remember=(account,currency,before,after)=>changes.set(String(account.id)+'|'+currency,{account,currency,before,after});
    u.balances={...(u.balances||{}),[body.currency]:walletNumber(sourceBalance-gross)};remember(u,body.currency,sourceBalance,sourceBalance-gross);
    if(kind==='convert'){const old=walletUnits(Number(u.balances[body.to]||0));u.balances[body.to]=walletNumber(old+receive);remember(u,body.to,old,old+receive);}
    else if(recipient){const old=walletUnits(Number(recipient.balances?.[body.currency]||0));recipient.balances={...(recipient.balances||{}),[body.currency]:walletNumber(old+net)};remember(recipient,body.currency,old,old+net);}
-   const at=this.now(),ref=body.requestKey,result={ok:true,requestKey:ref,kind,currency:body.currency,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:body.currency,feePct:0.5,netAmount:walletNumber(net),receive:walletNumber(receive),status:kind==='withdraw'&&!recipient?'pending_external':'completed',delivered:!!recipient,balances:u.balances,...(kind==='convert'?{from:body.currency,to:body.to}:{}),...(kind==='withdraw'?{network:body.network,address:body.address,memo:body.memo}:{})};
+   const at=this.now(),ref=body.requestKey,result={ok:true,requestKey:ref,kind,currency:body.currency,amount:walletNumber(gross),fee:walletNumber(fee),feeCurrency:body.currency,feePct:0.5,netAmount:walletNumber(net),receive:walletNumber(receive),status:kind==='withdraw'&&!recipient?'pending_external':'completed',delivered:!!recipient,balances:u.balances,...(kind==='convert'?{from:body.currency,to:body.to}:{}),...(kind==='withdraw'?{network:body.network,address:body.address,memo:body.memo,...(withdrawProof?{confirmedWith:withdrawProof}:{})}:{})};
    // Seed ledger discrepancy from the already-established platform balance, never from a richer source.
    for(const change of changes.values()){
     const uid=String(change.account.id),cur=change.currency;const [sums]=await conn.query('SELECT COALESCE(SUM(amount),0) AS balance FROM wx_ledger WHERE user_id=? AND currency=?',[uid,cur]);const existing=walletUnitsSigned(String(sums[0]?.balance||'0'));const adjustment=change.before-existing;if(adjustment!==0n)await this.writeLedger(conn,uid,cur,adjustment,'wallet_baseline',ref,'توحيد رصيد المحفظة الحالي',at);
     await conn.query('INSERT INTO wx_balances (user_id,currency,balance,updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE balance=VALUES(balance),updated_at=VALUES(updated_at)',[uid,cur,walletDecimal(change.after),at]);
     await conn.query('INSERT INTO wallets (user_id,currency,balance,locked_balance,updated_at) VALUES (?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE balance=VALUES(balance),locked_balance=VALUES(locked_balance),updated_at=NOW()',[change.account.uid||uid,cur,walletDecimal(change.after),String(lockedFor(uid,cur)||0)]);
    }
-   await this.writeLedger(conn,id,body.currency,-net,kind==='convert'?'conv':'wd',ref,kind==='convert'?'تحويل عملات':'طلب سحب',at);await this.writeLedger(conn,id,body.currency,-fee,'wallet_fee',ref,'رسوم '+(kind==='convert'?'التحويل':'السحب')+' 0.5%',at);
+   if(kind==='convert'){await this.writeLedger(conn,id,body.currency,-net,'conv',ref,'تحويل عملات',at);await this.writeLedger(conn,id,body.currency,-fee,'wallet_fee',ref,'رسوم التحويل 0.5%',at);}else{await this.writeLedger(conn,id,body.currency,-gross,'wd',ref,`سحب ${walletDecimal(gross)} ${body.currency} — وصل ${walletDecimal(net)} ${body.currency} بعد عمولة 0.5%`,at);}
    if(kind==='convert')await this.writeLedger(conn,id,body.to,receive,'conv',ref,'استلام التحويل',at);else if(recipient)await this.writeLedger(conn,String(recipient.id),body.currency,net,'dep',ref,'تحويل وارد',at);
    await conn.query('INSERT INTO apex_wallet_fee_totals (currency,amount,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE amount=amount+VALUES(amount),updated_at=VALUES(updated_at)',[body.currency,walletDecimal(fee),at]);
-   const tx={id:ref,type:kind,amount:walletNumber(kind==='convert'?receive:net),currency:kind==='convert'?body.to:body.currency,at,status:result.status,requestKey:ref,fee:walletNumber(fee),feeCurrency:body.currency,grossAmount:walletNumber(gross),netAmount:walletNumber(net),note:kind==='convert'?`تحويل ${walletDecimal(gross)} ${body.currency} إلى ${walletDecimal(receive)} ${body.to}`:`سحب ${walletDecimal(net)} ${body.currency}`,address:body.address||'',network:body.network||''};
-   u.transactions=Array.isArray(u.transactions)?u.transactions:[];u.transactions.push(tx,{id:ref+'-fee',type:'wallet_fee',amount:-walletNumber(fee),currency:body.currency,at,status:'completed',requestKey:ref,note:'رسوم 0.5%'});
+   const tx={id:ref,type:kind,amount:walletNumber(kind==='convert'?receive:gross),currency:kind==='convert'?body.to:body.currency,at,status:result.status,requestKey:ref,fee:walletNumber(fee),feeCurrency:body.currency,grossAmount:walletNumber(gross),netAmount:walletNumber(net),note:kind==='convert'?`تحويل ${walletDecimal(gross)} ${body.currency} إلى ${walletDecimal(receive)} ${body.to}`:`سحب ${walletDecimal(gross)} ${body.currency} — وصل ${walletDecimal(net)} ${body.currency} بعد عمولة 0.5%`,address:body.address||'',network:body.network||''};
+   u.transactions=Array.isArray(u.transactions)?u.transactions:[];if(kind==='convert')u.transactions.push(tx,{id:ref+'-fee',type:'wallet_fee',amount:-walletNumber(fee),currency:body.currency,at,status:'completed',requestKey:ref,note:'رسوم 0.5%'});else u.transactions.push(tx);
    if(recipient){recipient.transactions=Array.isArray(recipient.transactions)?recipient.transactions:[];recipient.transactions.push({id:ref+'-in',type:'deposit',amount:walletNumber(net),currency:body.currency,at,status:'completed',requestKey:ref,note:'تحويل وارد'});}
    await conn.query('INSERT INTO apex_wallet_requests (user_id,request_key,request_hash,kind,status,payload,result,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),result=VALUES(result),updated_at=VALUES(updated_at)',[id,ref,hash,kind,'committed',JSON.stringify(body),JSON.stringify(result),at,at]);
    if(kind==='withdraw')await conn.query('DELETE FROM apex_wallet_otps WHERE user_id=? AND request_key=?',[id,ref]);
    await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)',['apex-data.json',JSON.stringify(data),at]);
-   commitAttempted=true;await conn.commit();committed=true;this.mirror(data);return result;
+   commitAttempted=true;await conn.commit();committed=true;if(withdrawProof==='passkey'&&rawProof)withdrawProofMark(rawProof.token);this.mirror(data);return result;
   }catch(e){if(conn&&!committed)try{await conn.rollback();}catch(_){}
    if(commitAttempted&&!committed){try{const saved=await this.get(id,body.requestKey);if(saved.status==='committed'){const [rows]=await this.pool.query('SELECT v FROM kv_store WHERE k=?',['apex-data.json']);if(!rows.length)throw Error('wallet_reconciliation_required');this.mirror(JSON.parse(rows[0].v));return {...saved.result,replayed:true};}}catch(_){this.failed=true;this.onFailure();}throw Error('operation_uncertain');}
    throw e;
@@ -4702,7 +5624,7 @@ const apxSettlement=new ApxSettlement({pool,store,queue:walletFinancialQueue,
 });
 const walletFinancialLimiter=rateLimit({windowMs:60000,max:20,standardHeaders:true,legacyHeaders:false,message:{ok:false,error:'too_many_requests'}});
 async function walletFinancialReady(req,res,next){res.setHeader('Cache-Control','no-store');try{await walletFinancialService.initReady;if(walletFinancialService.failed||PERSIST_RO)throw Error('wallet_storage_unavailable');next();}catch(_){res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}}
-function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
+function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable','second_factor_invalid','second_factor_locked']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
 app.get('/api/wallet/operation',requireUser,walletFinancialReady,async(req,res)=>{try{res.json(await walletFinancialService.get(req.user.id,String(req.query.key||'')));}catch(e){walletFinancialError(res,e);}});
 app.get('/api/wallet/operations',requireUser,walletReportReady,async(req,res)=>{try{res.json({ok:true,operations:await walletFinancialService.history(req.user.id)});}catch(e){walletFinancialError(res,e);}});
 app.get('/api/wallet/fee-policy',requireUser,(req,res)=>{res.setHeader('Cache-Control','private,max-age=300');res.json({ok:true,convertPct:0.5,withdrawPct:0.5,deductedFromAmount:true,networks:walletNetworks});});
@@ -4710,7 +5632,7 @@ app.get('/api/wallet/coin-chart',strictLimiter,requireUser,async(req,res)=>{
  const coin=String(req.query.coin||'').toUpperCase(),range=String(req.query.range||'1d');
  if(!/^[A-Z0-9]{2,12}$/.test(coin)||!['1d','1w','1m'].includes(range))return res.status(400).json({ok:false,error:'bad_request'});
  try{const interval=range==='1d'?'15m':range==='1w'?'1h':'4h',limit=range==='1d'?96:range==='1w'?168:180;let bars;
-  if(coin==='APX')bars=apx.klines(interval,limit);
+  if(coin==='APX')bars=await apxMonthBars(interval,limit);
   else if(['USDT','USDC','FDUSD','DAI'].includes(coin)){const now=Date.now(),step=range==='1d'?900000:range==='1w'?3600000:14400000;bars=Array.from({length:limit},(_,i)=>[now-(limit-1-i)*step,1,1,1,1]);}
   else{let timer;try{bars=await Promise.race([bproxy.get('/api/v3/klines',{symbol:coin+'USDT',interval,limit},60000),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('price_unavailable')),10000);})]);}finally{clearTimeout(timer);}}
   const points=(bars||[]).filter(r=>Array.isArray(r)&&Number(r[0])>0&&Number(r[4])>0).map(r=>({time:Number(r[0]),price:Number(r[4])}));if(points.length<2)throw Error('price_unavailable');res.setHeader('Cache-Control','private,max-age=30');res.json({ok:true,coin,range,points});
@@ -4755,6 +5677,679 @@ app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportRe
 
 /* WALLET_FINANCIAL_INTEGRATION_END */
 
+/* ===== PREDICT_POOL_START =====
+   نظام توقعات المباريات (Pool) — مراهنة مجمّعة 1X2 فوق بطاقات «توقّع» نفسها:
+   • الخيارات: home (فوز الفريق الأول) / draw (تعادل) / away (فوز الفريق الثاني).
+   • كل توقّع يخصم من رصيد USDT الفعلي (نفس kv_store + wx_ledger/wx_balances/wallets).
+   • تُقفل التوقعات تلقائياً عند kickoff_at + 10 دقائق أو عند locked/finished/void — المنع من السيرفر (409 predictions_locked).
+   • التسوية: total_pool → fee_amount = round(total_pool × fee_rate) → payout_pool يوزّع على أصحاب الخيار الفائز
+     بنسبة (stake / winning_pool) × payout_pool. لا فائز (winning_pool = 0) → كامل المجمّع للمنصة (fee_amount = total_pool, payout_pool = 0). إلغاء المباراة (void) → إرجاع كامل بلا عمولة.
+   • عمولة المنصة تُسجّل في prediction_pool_admin_fees (match_id, total_pool, fee_rate, fee_amount, created_at).
+   • تسوية تلقائية كل دقيقة + مسارات أدمن للعرض والتسوية/الإلغاء وضبط نسبة العمولة.
+   ===== PREDICT_POOL_END ===== */
+{
+  const PP_SOURCE = 'http://127.0.0.1:' + PORT;
+  const PP_LOCK_GRACE_MS = 10 * 60 * 1000;      // قفل التوقعات بعد 10 دقائق من البداية
+  const PP_MIN_UNITS = 100000000n;              // 1 USDT
+  const PP_MAX_UNITS = 1000000000000n * 100000000n;
+  const PP_PICKS = ['home', 'draw', 'away'];
+  const PP_PICK_COL = { home: 'home_pool', draw: 'draw_pool', away: 'away_pool' };
+  const PP_PICK_AR = { home: 'فوز الفريق الأول', draw: 'تعادل', away: 'فوز الفريق الثاني' };
+  const PP_PICK_SHORT = { home: '1', draw: 'X', away: '2' };
+
+  /* ---------- الجداول ---------- */
+  let ppInitP = null;
+  function ppInit() {
+    if (ppInitP) return ppInitP;
+    ppInitP = (async () => {
+      await pool.query("CREATE TABLE IF NOT EXISTS prediction_pool_matches (match_id VARCHAR(64) NOT NULL, day_key VARCHAR(10) NOT NULL DEFAULT '', league VARCHAR(160) NOT NULL DEFAULT '', home_name VARCHAR(160) NOT NULL DEFAULT '', away_name VARCHAR(160) NOT NULL DEFAULT '', kickoff_at BIGINT NOT NULL DEFAULT 0, status VARCHAR(16) NOT NULL DEFAULT 'open', score_home INT NULL, score_away INT NULL, home_pool DECIMAL(30,8) NOT NULL DEFAULT 0, draw_pool DECIMAL(30,8) NOT NULL DEFAULT 0, away_pool DECIMAL(30,8) NOT NULL DEFAULT 0, total_pool DECIMAL(30,8) NOT NULL DEFAULT 0, fee_rate DECIMAL(6,4) NULL, fee_amount DECIMAL(30,8) NULL, payout_pool DECIMAL(30,8) NULL, winner VARCHAR(8) NULL, settled_at BIGINT NULL, settlement_key VARCHAR(96) NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (match_id), UNIQUE KEY uq_pp_settlement_key (settlement_key), KEY idx_pp_day (day_key), KEY idx_pp_kickoff (kickoff_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      await pool.query("CREATE TABLE IF NOT EXISTS prediction_pool_bets (bet_id VARCHAR(48) NOT NULL, match_id VARCHAR(64) NOT NULL, user_id VARCHAR(64) NOT NULL, pick VARCHAR(8) NOT NULL, amount DECIMAL(30,8) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'pending', payout DECIMAL(30,8) NOT NULL DEFAULT 0, request_key VARCHAR(80) NOT NULL, created_at BIGINT NOT NULL, settled_at BIGINT NULL, PRIMARY KEY (bet_id), UNIQUE KEY uq_pp_bet_request (user_id, request_key), KEY idx_pp_bet_match (match_id, status), KEY idx_pp_bet_user (user_id, created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      await pool.query("CREATE TABLE IF NOT EXISTS prediction_pool_admin_fees (id BIGINT NOT NULL AUTO_INCREMENT, match_id VARCHAR(64) NOT NULL, league VARCHAR(160) NOT NULL DEFAULT '', title VARCHAR(260) NOT NULL DEFAULT '', total_pool DECIMAL(30,8) NOT NULL, fee_rate DECIMAL(6,4) NOT NULL, fee_amount DECIMAL(30,8) NOT NULL, payout_pool DECIMAL(30,8) NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (id), UNIQUE KEY uq_pp_fee_match (match_id), KEY idx_pp_fee_created (created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      await pool.query("CREATE TABLE IF NOT EXISTS prediction_pool_settings (k VARCHAR(64) NOT NULL, v VARCHAR(255) NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (k)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      await pool.query("INSERT IGNORE INTO prediction_pool_settings (k,v,updated_at) VALUES ('fee_bps',?,?)", [String(ppEnvBps()), Date.now()]);
+    })().catch((e) => { ppInitP = null; throw e; });
+    return ppInitP;
+  }
+
+  /* ---------- نسبة العمولة: PREDICTION_FEE_RATE (افتراضي 5%) أو من لوحة الأدمن ---------- */
+  function ppEnvBps() {
+    const v = Number(process.env.PREDICTION_FEE_RATE);
+    return Number.isFinite(v) && v >= 0 && v <= 0.5 ? Math.round(v * 10000) : 500;
+  }
+  let ppFeeCache = { at: 0, bps: null };
+  async function ppFeeBps() {
+    if (ppFeeCache.bps != null && Date.now() - ppFeeCache.at < 5000) return ppFeeCache.bps;
+    await ppInit();
+    let bps = ppEnvBps();
+    try {
+      const [r] = await pool.query("SELECT v FROM prediction_pool_settings WHERE k='fee_bps'");
+      if (r && r.length) { const n = parseInt(String(r[0].v), 10); if (Number.isFinite(n) && n >= 0 && n <= 5000) bps = n; }
+    } catch (_) {}
+    ppFeeCache = { at: Date.now(), bps };
+    return bps;
+  }
+
+  /* ---------- مصادقة (نفس نمط مسارات التوقّعات: كوكي أو هيدر) ---------- */
+  async function ppAuth(req, res, next) {
+    try {
+      const tok = verifyUserToken(bearer(req) || tokenFromRequest(req));
+      if (!tok || !sidAccepted(tok.id, tok.sid)) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      const dbu = await dbGetUserById(tok.id);
+      if (!dbu) return res.status(401).json({ ok: false, error: 'unauthorized' });
+      if (dbu.status === 'banned') return res.status(403).json({ ok: false, error: 'banned' });
+      req.user = { id: String(dbu.id), uid: dbu.id, email: dbu.email, name: dbu.name || dbu.username || dbu.email, status: dbu.status || 'pending' };
+      return next();
+    } catch (e) { return res.status(401).json({ ok: false, error: 'unauthorized' }); }
+  }
+  function ppOptionalUserId(req) {
+    try { const tok = verifyUserToken(bearer(req) || tokenFromRequest(req)); if (!tok || !sidAccepted(tok.id, tok.sid)) return null; return String(tok.id); } catch (_) { return null; }
+  }
+
+  /* ---------- جلب المباريات من محرّك «توقّع» الحالي (loopback) ---------- */
+  async function ppSourceJson(path) {
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
+    try { const r = await fetch(PP_SOURCE + path, { signal: ctl.signal, headers: { Accept: 'application/json' } }); if (!r || !r.ok) return null; return await r.json(); }
+    catch (_) { return null; } finally { clearTimeout(tm); }
+  }
+  function ppNormMatch(m) {
+    if (!m || !m.id) return null;
+    const st = String(m.status || '').toLowerCase();
+    let status = 'open';
+    if (['ft', 'finished', 'ended', 'aet', 'pen'].includes(st)) status = 'finished';
+    else if (['live', 'inplay', 'in_play'].includes(st)) status = 'live';
+    else if (/postp|cancel|void|aband|suspend/.test(st)) status = 'void';
+    const sc = Array.isArray(m.score) && m.score.length >= 2 && m.score[0] != null && m.score[1] != null ? [Number(m.score[0]), Number(m.score[1])] : null;
+    return {
+      id: String(m.id).slice(0, 64),
+      league: String(m.league || '').slice(0, 160),
+      home: String((m.home && (m.home.name || m.home.short)) || '').slice(0, 160),
+      away: String((m.away && (m.away.name || m.away.short)) || '').slice(0, 160),
+      kickoff: Number(m.kickoff) || 0,
+      status,
+      score: sc && Number.isFinite(sc[0]) && Number.isFinite(sc[1]) ? sc : null
+    };
+  }
+  async function ppFetchDay(day) {
+    const b = await ppSourceJson('/api/predict/matches?day=' + encodeURIComponent(day));
+    if (!b) return null;
+    const out = [], seen = {};
+    (b.leagues || []).forEach((l) => (l.matches || []).forEach((m) => { const n = ppNormMatch(m); if (n && !seen[n.id]) { seen[n.id] = 1; out.push(n); } }));
+    (Array.isArray(b.matches) ? b.matches : []).forEach((m) => { const n = ppNormMatch(m); if (n && !seen[n.id]) { seen[n.id] = 1; out.push(n); } });
+    return out;
+  }
+  async function ppFetchMatch(id) {
+    const b = await ppSourceJson('/api/predict/match/' + encodeURIComponent(id));
+    return b && b.match ? ppNormMatch(b.match) : null;
+  }
+  async function ppUpsert(m, day, conn) {
+    if (!m) return;
+    const q = conn || pool; const now = Date.now();
+    const sh = m.score ? m.score[0] : null, sa = m.score ? m.score[1] : null;
+    await q.query(
+      "INSERT INTO prediction_pool_matches (match_id,day_key,league,home_name,away_name,kickoff_at,status,score_home,score_away,home_pool,draw_pool,away_pool,total_pool,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,0,0,0,0,?,?) " +
+      "ON DUPLICATE KEY UPDATE day_key=IF(VALUES(day_key)<>'',VALUES(day_key),day_key), league=IF(VALUES(league)<>'',VALUES(league),league), home_name=IF(VALUES(home_name)<>'',VALUES(home_name),home_name), away_name=IF(VALUES(away_name)<>'',VALUES(away_name),away_name), kickoff_at=IF(VALUES(kickoff_at)>0,VALUES(kickoff_at),kickoff_at), status=IF(settled_at IS NULL, IF(status='locked' AND VALUES(status) IN ('open','live'),'locked',VALUES(status)), status), score_home=IF(VALUES(score_home) IS NULL,score_home,VALUES(score_home)), score_away=IF(VALUES(score_away) IS NULL,score_away,VALUES(score_away)), updated_at=VALUES(updated_at)",
+      [m.id, String(day || '').slice(0, 10), m.league, m.home, m.away, m.kickoff, m.status, sh, sa, now, now]
+    );
+  }
+
+  /* ---------- القفل ---------- */
+  function ppIsLocked(row, now) {
+    if (!row) return true;
+    if (row.settled_at) return true;
+    const st = String(row.status || '');
+    if (st === 'locked' || st === 'finished' || st === 'void') return true;
+    const ko = Number(row.kickoff_at) || 0;
+    return ko > 0 && (now || Date.now()) >= ko + PP_LOCK_GRACE_MS;
+  }
+  function ppStatusOf(row) {
+    if (!row) return 'open';
+    if (row.settled_at) return row.status === 'void' ? 'void' : 'finished';
+    const st = String(row.status || 'open');
+    if (st === 'void' || st === 'finished' || st === 'locked') return st;
+    const ko = Number(row.kickoff_at) || 0;
+    if (ko > 0 && Date.now() >= ko + PP_LOCK_GRACE_MS) return 'ended';
+    return st === 'live' ? 'live' : 'open';
+  }
+
+  /* ---------- تمثيل JSON ---------- */
+  function ppR8(n) { return Math.round((Number(n) || 0) * 1e8) / 1e8; }
+  function ppMatchJson(row, my) {
+    const pools = { home: Number(row.home_pool) || 0, draw: Number(row.draw_pool) || 0, away: Number(row.away_pool) || 0 };
+    const total = Number(row.total_pool) || (pools.home + pools.draw + pools.away);
+    const st = ppStatusOf(row);
+    return {
+      id: row.match_id, league: row.league || '', home: { name: row.home_name || '' }, away: { name: row.away_name || '' },
+      kickoff: Number(row.kickoff_at) || 0, status: st, open: !ppIsLocked(row), locked: ppIsLocked(row),
+      closeAt: (Number(row.kickoff_at) || 0) + PP_LOCK_GRACE_MS, pools: pools, totalPool: ppR8(total),
+      settled: !!row.settled_at, winner: row.winner || null,
+      score: row.score_home != null && row.score_away != null ? [Number(row.score_home), Number(row.score_away)] : null,
+      my: my || null
+    };
+  }
+  function ppBetJson(b) {
+    if (!b) return null;
+    return {
+      id: b.bet_id, matchId: b.match_id, pick: b.pick, pickLabel: PP_PICK_AR[b.pick] || b.pick, pickShort: PP_PICK_SHORT[b.pick] || '',
+      amount: Number(b.amount) || 0, status: b.status, payout: Number(b.payout) || 0,
+      createdAt: Number(b.created_at) || 0, settledAt: b.settled_at ? Number(b.settled_at) : null,
+      title: b.home_name ? ((b.home_name || '') + ' × ' + (b.away_name || '')) : (b.title || '')
+    };
+  }
+  function ppToday() {
+    const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function ppFail(res, e) {
+    const m = String((e && e.message) || e || '');
+    const map = {
+      predictions_locked: 409, insufficient_balance: 409, match_not_found: 404, bad_pick: 400, invalid_amount: 400,
+      amount_too_small: 400, idempotency_key_required: 400, idempotency_conflict: 409, account_not_approved: 403,
+      account_restricted: 403, recipient_restricted: 409, wallet_storage_unavailable: 503, wallet_reconciliation_required: 503,
+      wallet_snapshot_missing: 503, wallet_operation_in_progress: 409, operation_uncertain: 503, not_finished: 409, bad_fee_rate: 400, bad_request: 400
+    };
+    const code = map[m] || 500;
+    if (code === 500) console.error('[predict-pool]', m);
+    res.status(code).json({ ok: false, error: map[m] ? m : 'server_error' });
+  }
+
+  /* ---------- كتابة الرصيد/الدفتر (نفس نمط WalletFinancialService.execute) ---------- */
+  const ppFinancialSig = (x) => JSON.stringify((x.users || []).map((u) => [String(u.id), u.balances || {}, u.transactions || []]));
+  async function ppLedgerWrite(conn, uid, beforeUnits, afterUnits, lockedUnits, ref, at) {
+    const [sums] = await conn.query('SELECT COALESCE(SUM(amount),0) AS balance FROM wx_ledger WHERE user_id=? AND currency=?', [uid, 'USDT']);
+    const existing = walletUnitsSigned(String((sums[0] && sums[0].balance != null) ? sums[0].balance : '0'));
+    const adjustment = beforeUnits - existing;
+    if (adjustment !== 0n) await walletFinancialService.writeLedger(conn, uid, 'USDT', adjustment, 'wallet_baseline', ref, 'توحيد رصيد المحفظة الحالي', at);
+    await conn.query('INSERT INTO wx_balances (user_id,currency,balance,updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE balance=VALUES(balance),updated_at=VALUES(updated_at)', [uid, 'USDT', walletDecimal(afterUnits), at]);
+    await conn.query('INSERT INTO wallets (user_id,currency,balance,locked_balance,updated_at) VALUES (?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE balance=VALUES(balance),locked_balance=VALUES(locked_balance),updated_at=NOW()', [uid, 'USDT', walletDecimal(afterUnits), walletDecimal(lockedUnits || 0n)]);
+  }
+  function ppLockedUnits(uid) { try { return walletUnits(Number((lockedBalances(uid) || {}).USDT) || 0); } catch (_) { return 0n; } }
+
+  /* ---------- تثبيت توقّع (خصم فوري من USDT + سجل + مجمّع) ---------- */
+  async function ppBetTx(uid, matchId, pick, units, key) {
+    return walletFinancialQueue(async () => {
+      let conn, committed = false, commitAttempted = false;
+      try {
+        conn = await pool.getConnection();
+        await conn.beginTransaction();
+        const [prev] = await conn.query('SELECT * FROM prediction_pool_bets WHERE user_id=? AND request_key=? FOR UPDATE', [uid, key]);
+        if (prev.length) { await conn.rollback(); return { ok: true, replay: true, bet: ppBetJson(prev[0]) }; }
+        const [mrows] = await conn.query('SELECT * FROM prediction_pool_matches WHERE match_id=? FOR UPDATE', [matchId]);
+        if (!mrows.length) throw Error('match_not_found');
+        const mr = mrows[0];
+        if (ppIsLocked(mr)) throw Error('predictions_locked');
+        const [snap] = await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE', ['apex-data.json']);
+        if (!snap.length) throw Error('wallet_snapshot_missing');
+        const data = JSON.parse(String(snap[0].v));
+        if (ppFinancialSig(data) !== ppFinancialSig(store.db)) throw Error('wallet_reconciliation_required');
+        const u = (data.users || []).find((x) => String(x.id) === uid);
+        if (!u) throw Error('account_not_found');
+        const bal = walletUnits(Number((u.balances || {}).USDT || 0));
+        const lockedU = ppLockedUnits(uid);
+        if (bal < units + lockedU) throw Error('insufficient_balance');
+        const at = Date.now();
+        const betId = 'ppb_' + randomBytes(8).toString('hex');
+        const after = bal - units;
+        const pickLabel = PP_PICK_AR[pick];
+        const title = (mr.home_name || '') + ' × ' + (mr.away_name || '');
+        u.balances = Object.assign({}, u.balances || {}, { USDT: walletNumber(after) });
+        u.transactions = Array.isArray(u.transactions) ? u.transactions : [];
+        u.transactions.push({ id: betId, type: 'predict_pool_bet', amount: -walletNumber(units), currency: 'USDT', at, status: 'completed', requestKey: key, matchId, pick, note: 'توقّع المجمع: ' + pickLabel + ' — ' + title });
+        await ppLedgerWrite(conn, uid, bal, after, lockedU, betId, at);
+        await walletFinancialService.writeLedger(conn, uid, 'USDT', -units, 'pred_pool_bet', betId, 'توقّع المجمع: ' + pickLabel + ' — ' + title, at);
+        await conn.query('INSERT INTO prediction_pool_bets (bet_id,match_id,user_id,pick,amount,status,payout,request_key,created_at) VALUES (?,?,?,?,?,?,0,?,?)', [betId, matchId, uid, pick, walletDecimal(units), 'pending', key, at]);
+        const col = PP_PICK_COL[pick];
+        await conn.query('UPDATE prediction_pool_matches SET total_pool=total_pool+?, ' + col + '=' + col + '+?, updated_at=? WHERE match_id=?', [walletDecimal(units), walletDecimal(units), at, matchId]);
+        await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)', ['apex-data.json', JSON.stringify(data), at]);
+        commitAttempted = true; await conn.commit(); committed = true;
+        walletFinancialService.mirror(data);
+        const bps = await ppFeeBps();
+        return { ok: true, bet: ppBetJson({ bet_id: betId, match_id: matchId, pick, amount: walletDecimal(units), status: 'pending', payout: 0, created_at: at, home_name: mr.home_name, away_name: mr.away_name }), balance: walletNumber(after), feeRate: bps / 10000 };
+      } catch (e) {
+        if (conn && !committed) { try { await conn.rollback(); } catch (_) {} }
+        if (commitAttempted && !committed) {
+          try {
+            const [rows] = await pool.query('SELECT * FROM prediction_pool_bets WHERE user_id=? AND request_key=? LIMIT 1', [uid, key]);
+            if (rows.length) {
+              const [s2] = await pool.query('SELECT v FROM kv_store WHERE k=? LIMIT 1', ['apex-data.json']);
+              if (s2.length) { walletFinancialService.mirror(JSON.parse(String(s2[0].v))); return { ok: true, replay: true, bet: ppBetJson(rows[0]) }; }
+            }
+          } catch (_) {}
+          throw Error('operation_uncertain');
+        }
+        throw e;
+      } finally { if (conn) conn.release(); }
+    });
+  }
+
+  /* ---------- التسوية ---------- */
+  /* حساب التوزيع (دالة نقيّة بلا قاعدة بيانات — قابلة للاختبار):
+     total_pool → fee = round(total × fee_rate) → payout_pool يوزّع على winning_pool بنسبة stake/winning_pool.
+     • لا فائز (winning_pool = 0 — كل المراهنين على نتيجة خسرت): كامل المجمّع total_pool يصير عمولة للمنصة
+       (fee_amount = total_pool, payout_pool = 0) وكل التوقعات status = lost بدون أي دفعة.
+     • إلغاء المباراة (void): إرجاع كامل بلا عمولة.
+     الباقي العشري (أقل من 1e-8) يذهب لصاحب أكبر حصة. */
+  function ppComputePayouts(bets, winner, isVoid, bps) {
+    let total = 0n; const pools = { home: 0n, draw: 0n, away: 0n };
+    bets.forEach((b) => { const amt = walletUnits(String(b.amount)); total += amt; pools[b.pick] = (pools[b.pick] || 0n) + amt; });
+    const B = BigInt(bps);
+    let fee = 0n, payoutPool = 0n, refundAll = false, allToPlatform = false;
+    if (isVoid) { refundAll = true; payoutPool = total; }
+    else {
+      const winPool = pools[winner] || 0n;
+      if (winPool <= 0n) { fee = total; payoutPool = 0n; allToPlatform = true; }          // ما في ولا فائز → المجمّع كامل للمنصة
+      else { fee = (total * B + 5000n) / 10000n; if (fee > total) fee = total; payoutPool = total - fee; }
+    }
+    const pay = new Map();
+    if (refundAll) {
+      bets.forEach((b) => pay.set(b.bet_id, { status: 'refunded', payout: walletUnits(String(b.amount)) }));
+    } else {
+      const winners = bets.filter((b) => b.pick === winner);
+      const winPool = pools[winner];
+      let given = 0n;
+      winners.forEach((b) => { const amt = walletUnits(String(b.amount)); const p = (amt * payoutPool) / winPool; pay.set(b.bet_id, { status: 'won', payout: p }); given += p; });
+      const rem = payoutPool - given;
+      if (rem > 0n && winners.length) {
+        let big = winners[0]; for (const w of winners) if (walletUnits(String(w.amount)) > walletUnits(String(big.amount))) big = w;
+        const cur = pay.get(big.bet_id); cur.payout += rem; pay.set(big.bet_id, cur);
+      }
+      bets.forEach((b) => { if (b.pick !== winner) pay.set(b.bet_id, { status: 'lost', payout: 0n }); });
+    }
+    return { total, fee, payoutPool, refundAll, allToPlatform, pay };
+  }
+  async function ppApplySettlement(matchId, outcome) {
+    const isVoid = !!outcome.void;
+    const sc = outcome.score || null;
+    return walletFinancialQueue(async () => {
+      let conn, committed = false, commitAttempted = false;
+      try {
+        conn = await pool.getConnection(); await conn.beginTransaction();
+        const [mr0] = await conn.query('SELECT * FROM prediction_pool_matches WHERE match_id=? FOR UPDATE', [matchId]);
+        if (!mr0.length) throw Error('match_not_found');
+        const mr = mr0[0];
+        if (mr.settled_at) { await conn.rollback(); return { ok: true, already: true, matchId, winner: mr.winner || null }; }
+        const [bets] = await conn.query('SELECT * FROM prediction_pool_bets WHERE match_id=? AND status=? FOR UPDATE', [matchId, 'pending']);
+        const at = Date.now();
+        const bpsN = await ppFeeBps();
+        const winner = isVoid ? 'void' : (outcome.winner || null);
+        const calc = ppComputePayouts(bets, winner, isVoid, bpsN);
+        const total = calc.total, fee = calc.fee, payoutPool = calc.payoutPool, refundAll = calc.refundAll, pay = calc.pay;
+        const credited = new Map();
+        bets.forEach((b) => {
+          const p = pay.get(b.bet_id); if (!p || p.payout <= 0n) return;
+          const uid = String(b.user_id); const e = credited.get(uid) || { units: 0n, items: [] };
+          e.units += p.payout; e.items.push({ bet_id: b.bet_id, payout: p.payout, status: p.status }); credited.set(uid, e);
+        });
+        if (credited.size) {
+          const [snap] = await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE', ['apex-data.json']);
+          if (!snap.length) throw Error('wallet_snapshot_missing');
+          const data = JSON.parse(String(snap[0].v));
+          if (ppFinancialSig(data) !== ppFinancialSig(store.db)) throw Error('wallet_reconciliation_required');
+          const title = (mr.home_name || '') + ' × ' + (mr.away_name || '');
+          for (const [uid, e] of credited) {
+            const u = (data.users || []).find((x) => String(x.id) === uid);
+            if (!u) throw Error('account_not_found');
+            const before = walletUnits(Number((u.balances || {}).USDT || 0));
+            const after = before + e.units;
+            u.balances = Object.assign({}, u.balances || {}, { USDT: walletNumber(after) });
+            u.transactions = Array.isArray(u.transactions) ? u.transactions : [];
+            e.items.forEach((x) => {
+              u.transactions.push({ id: x.bet_id + (x.status === 'refunded' ? '-r' : '-w'), type: x.status === 'refunded' ? 'predict_pool_refund' : 'predict_pool_win', amount: walletNumber(x.payout), currency: 'USDT', at, status: 'completed', matchId, note: (x.status === 'refunded' ? 'استرجاع توقّع: ' : 'ربح توقّع المجمع: ') + title });
+            });
+            await ppLedgerWrite(conn, uid, before, after, ppLockedUnits(uid), 'ppset_' + matchId.slice(0, 40), at);
+            await walletFinancialService.writeLedger(conn, uid, 'USDT', e.units, refundAll ? 'pred_pool_refund' : 'pred_pool_win', 'ppset:' + matchId.slice(0, 60), (refundAll ? 'استرجاع توقّع المجمع — ' : 'أرباح توقّع المجمع — ') + title, at);
+          }
+          await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)', ['apex-data.json', JSON.stringify(data), at]);
+        }
+        for (const b of bets) {
+          const p = pay.get(b.bet_id) || { status: 'lost', payout: 0n };
+          await conn.query('UPDATE prediction_pool_bets SET status=?, payout=?, settled_at=? WHERE bet_id=?', [p.status, walletDecimal(p.payout), at, b.bet_id]);
+        }
+        if (fee > 0n) {
+          await conn.query('INSERT INTO prediction_pool_admin_fees (match_id, league, title, total_pool, fee_rate, fee_amount, payout_pool, created_at) VALUES (?,?,?,?,?,?,?,?)',
+            [matchId, mr.league || '', (mr.home_name || '') + ' × ' + (mr.away_name || ''), walletDecimal(total), (bpsN / 10000).toFixed(4), walletDecimal(fee), walletDecimal(payoutPool), at]);
+        }
+        const finalStatus = isVoid ? 'void' : 'finished';
+        await conn.query('UPDATE prediction_pool_matches SET status=?, score_home=?, score_away=?, total_pool=?, fee_rate=?, fee_amount=?, payout_pool=?, winner=?, settled_at=?, settlement_key=?, updated_at=? WHERE match_id=?',
+          [finalStatus, sc ? sc[0] : mr.score_home, sc ? sc[1] : mr.score_away, walletDecimal(total), (bpsN / 10000).toFixed(4), walletDecimal(fee), walletDecimal(payoutPool), winner || 'none', at, 'pp:' + matchId, at, matchId]);
+        commitAttempted = true; await conn.commit(); committed = true;
+        if (credited.size) walletFinancialService.mirror(data);
+        return { ok: true, matchId, winner: winner || 'none', refunded: refundAll, noWinner: !!calc.allToPlatform, bets: bets.length, totalPool: walletNumber(total), feeAmount: walletNumber(fee), payoutPool: walletNumber(payoutPool), feeRate: bpsN / 10000 };
+      } catch (e) {
+        if (conn && !committed) { try { await conn.rollback(); } catch (_) {} }
+        if (commitAttempted && !committed) throw Error('operation_uncertain');
+        throw e;
+      } finally { if (conn) conn.release(); }
+    });
+  }
+
+  async function ppSettleMatch(matchId, opts) {
+    opts = opts || {};
+    await ppInit();
+    const [rows0] = await pool.query('SELECT * FROM prediction_pool_matches WHERE match_id=? LIMIT 1', [matchId]);
+    const row = rows0[0];
+    if (!row) return { ok: false, error: 'match_not_found' };
+    if (row.settled_at) return { ok: true, already: true, matchId, winner: row.winner || null };
+    if (opts.void) return ppApplySettlement(matchId, { void: true, reason: opts.reason || 'admin_void' });
+    const m = await ppFetchMatch(matchId);
+    if (m) {
+      try { await ppUpsert(m, ''); } catch (_) {}
+      if (m.status === 'void') return ppApplySettlement(matchId, { void: true, reason: 'source_void' });
+      if (m.status === 'finished' && m.score) {
+        const a = m.score[0], b = m.score[1];
+        const winner = a > b ? 'home' : a === b ? 'draw' : 'away';
+        return ppApplySettlement(matchId, { winner, score: [a, b] });
+      }
+      return { ok: false, error: 'not_finished' };
+    }
+    if (Number(row.kickoff_at) > 0 && Date.now() - Number(row.kickoff_at) > 48 * 3600000) {
+      return ppApplySettlement(matchId, { void: true, reason: 'source_missing' });   // المباراة اختفت بعد 48 ساعة → إرجاع كامل
+    }
+    return { ok: false, error: 'not_finished' };
+  }
+
+  let ppSettleBusy = false, ppSettleAt = 0;
+  const ppLastTry = new Map();
+  async function ppSettleDue(force) {
+    if (ppSettleBusy) return;
+    if (typeof PERSIST_RO !== 'undefined' && PERSIST_RO) return;
+    ppSettleBusy = true;
+    try {
+      await ppInit();
+      const now = Date.now();
+      const [rows] = await pool.query('SELECT match_id, kickoff_at FROM prediction_pool_matches WHERE settled_at IS NULL AND kickoff_at > 0 AND kickoff_at <= ? ORDER BY kickoff_at ASC LIMIT 25', [now - 95 * 60000]);
+      for (const r of rows) {
+        const last = ppLastTry.get(r.match_id) || 0;
+        if (!force && now - last < 180000) continue;
+        ppLastTry.set(r.match_id, now);
+        try { await ppSettleMatch(r.match_id, {}); } catch (e) { console.error('[predict-pool] settle', r.match_id, e && e.message); }
+      }
+      for (const k of ppLastTry.keys()) { if (now - ppLastTry.get(k) > 3600000) ppLastTry.delete(k); }
+    } catch (e) { console.error('[predict-pool] settle scan:', e && e.message); }
+    finally { ppSettleBusy = false; }
+  }
+  async function ppSettleThrottled() { if (Date.now() - ppSettleAt < 20000) return; ppSettleAt = Date.now(); try { await ppSettleDue(); } catch (_) {} }
+  try { const t = setInterval(function () { ppSettleDue().catch(function () {}); }, 60000); if (t && typeof t.unref === 'function') t.unref(); } catch (_) {}
+
+  /* ---------- مسارات المستخدم ---------- */
+  const ppSyncAt = new Map();
+  app.get('/api/predict-pool/matches', async (req, res) => {
+    try {
+      await ppInit();
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || '')) ? String(req.query.day) : ppToday();
+      const uid = ppOptionalUserId(req);
+      const lastSync = ppSyncAt.get(day) || 0;
+      if (Date.now() - lastSync > 8000) {
+        ppSyncAt.set(day, Date.now());
+        try { const src = await ppFetchDay(day); if (src && src.length) { for (const m of src) { try { await ppUpsert(m, day); } catch (_) {} } } } catch (_) {}
+      }
+      const [rows] = await pool.query('SELECT * FROM prediction_pool_matches WHERE day_key=? ORDER BY kickoff_at ASC LIMIT 200', [day]);
+      let mine = {};
+      if (uid && rows.length) {
+        try {
+          const ids = rows.map((r) => r.match_id);
+          const [bs] = await pool.query('SELECT match_id, pick, SUM(amount) AS amt, COUNT(*) AS n FROM prediction_pool_bets WHERE user_id=? AND status=? AND match_id IN (?) GROUP BY match_id, pick', [uid, 'pending', ids]);
+          bs.forEach((b) => { (mine[b.match_id] = mine[b.match_id] || []).push({ pick: b.pick, amount: Number(b.amt) || 0, n: Number(b.n) || 0 }); });
+        } catch (_) {}
+      }
+      const matches = rows.map((r) => ppMatchJson(r, mine[r.match_id] ? { picks: mine[r.match_id] } : null));
+      const groups = new Map();
+      matches.forEach((m) => { const g = groups.get(m.league) || { id: m.league, name: m.league, count: 0, matches: [] }; g.count++; g.matches.push(m); groups.set(m.league, g); });
+      const bps = await ppFeeBps();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, day, asOf: Date.now(), feeRate: bps / 10000, feePct: bps / 100, leagues: [...groups.values()], matches, total: matches.length });
+      ppSettleThrottled().catch(function () {});
+    } catch (e) { console.error('[predict-pool] matches:', e && e.message); res.status(503).json({ ok: false, error: 'predict_pool_unavailable' }); }
+  });
+
+  app.get('/api/predict-pool/match/:id', async (req, res) => {
+    try {
+      await ppInit();
+      const id = String(req.params.id || '').slice(0, 64);
+      const uid = ppOptionalUserId(req);
+      const [ex] = await pool.query('SELECT match_id FROM prediction_pool_matches WHERE match_id=? LIMIT 1', [id]);
+      if (!ex.length) { const m = await ppFetchMatch(id); if (m) await ppUpsert(m, ''); }
+      const [rows] = await pool.query('SELECT * FROM prediction_pool_matches WHERE match_id=? LIMIT 1', [id]);
+      if (!rows.length) return res.status(404).json({ ok: false, error: 'match_not_found' });
+      let my = [];
+      if (uid) { const [bs] = await pool.query('SELECT * FROM prediction_pool_bets WHERE user_id=? AND match_id=? ORDER BY created_at DESC LIMIT 30', [uid, id]); my = bs.map(ppBetJson); }
+      const [[cnt]] = await pool.query("SELECT COUNT(*) AS n FROM prediction_pool_bets WHERE match_id=? AND status='pending'", [id]);
+      const bps = await ppFeeBps();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, match: ppMatchJson(rows[0]), betCount: Number((cnt && cnt.n) || 0), feeRate: bps / 10000, feePct: bps / 100, my });
+    } catch (e) { console.error('[predict-pool] match:', e && e.message); res.status(503).json({ ok: false, error: 'predict_pool_unavailable' }); }
+  });
+
+  const ppBetLimiter = rateLimit({ windowMs: 60000, max: 30, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'too_many_requests' } });
+  app.post('/api/predict-pool/bet', ppBetLimiter, ppAuth, async (req, res) => {
+    try {
+      const uid = String(req.user.id);
+      const b = req.body || {};
+      const matchId = String(b.matchId || '').trim().slice(0, 64);
+      const pick = String(b.pick || '').toLowerCase();
+      const key = String(b.requestKey || '').trim();
+      if (!matchId) return res.status(400).json({ ok: false, error: 'match_not_found' });
+      if (!PP_PICK_COL[pick]) return res.status(400).json({ ok: false, error: 'bad_pick' });
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(key)) return res.status(400).json({ ok: false, error: 'idempotency_key_required' });
+      let units; try { units = walletUnits(typeof b.amount === 'string' ? b.amount.trim() : b.amount); } catch (_) { return res.status(400).json({ ok: false, error: 'invalid_amount' }); }
+      if (units < PP_MIN_UNITS) return res.status(400).json({ ok: false, error: 'amount_too_small' });
+      if (units > PP_MAX_UNITS) return res.status(400).json({ ok: false, error: 'invalid_amount' });
+      if (req.user.status !== 'approved') return res.status(403).json({ ok: false, error: 'account_not_approved' });
+      try { await walletFinancialService.initReady; } catch (_) { return res.status(503).json({ ok: false, error: 'wallet_storage_unavailable' }); }
+      await ppInit();
+      const [ex] = await pool.query('SELECT match_id FROM prediction_pool_matches WHERE match_id=? LIMIT 1', [matchId]);
+      if (!ex.length) { const m = await ppFetchMatch(matchId); if (m) await ppUpsert(m, ''); }
+      const out = await ppBetTx(uid, matchId, pick, units, key);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(out);
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/predict-pool/me', ppAuth, async (req, res) => {
+    try {
+      await ppInit();
+      const uid = String(req.user.id);
+      ppSettleThrottled().catch(function () {});
+      const [bets] = await pool.query('SELECT b.*, m.league, m.home_name, m.away_name FROM prediction_pool_bets b LEFT JOIN prediction_pool_matches m ON m.match_id=b.match_id WHERE b.user_id=? ORDER BY b.created_at DESC LIMIT 100', [uid]);
+      const [[agg]] = await pool.query("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS staked, COALESCE(SUM(CASE WHEN status='won' THEN payout ELSE 0 END),0) AS won, COALESCE(SUM(CASE WHEN status='refunded' THEN payout ELSE 0 END),0) AS refunded FROM prediction_pool_bets WHERE user_id=?", [uid]);
+      const [[pend]] = await pool.query("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS staked FROM prediction_pool_bets WHERE user_id=? AND status='pending'", [uid]);
+      const u = store.findUserById(uid);
+      const bal = Number((u && u.balances && u.balances.USDT) || 0);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true, guest: false, balance: Math.round(bal * 100) / 100, bets: bets.map(ppBetJson),
+        totals: { count: Number((agg && agg.n) || 0), staked: ppR8(agg && agg.staked), won: ppR8(agg && agg.won), refunded: ppR8(agg && agg.refunded), pendingCount: Number((pend && pend.n) || 0), pendingStaked: ppR8(pend && pend.staked) }
+      });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/predict-pool/report', ppAuth, async (req, res) => {
+    try {
+      await ppInit();
+      const uid = String(req.user.id);
+      const [bets] = await pool.query('SELECT b.*, m.league, m.home_name, m.away_name FROM prediction_pool_bets b LEFT JOIN prediction_pool_matches m ON m.match_id=b.match_id WHERE b.user_id=? ORDER BY b.created_at DESC LIMIT 200', [uid]);
+      let buys = 0, wins = 0, refunds = 0, won = 0, lost = 0, openN = 0, openCost = 0, settledN = 0;
+      const rows = bets.map((b) => {
+        const cost = Number(b.amount) || 0; buys += cost;
+        const settled = b.status !== 'pending';
+        let payout = 0;
+        if (b.status === 'won') { payout = Number(b.payout) || 0; wins += payout; won++; settledN++; }
+        else if (b.status === 'lost') { lost++; settledN++; }
+        else if (b.status === 'refunded') { payout = Number(b.payout) || 0; refunds += payout; settledN++; }
+        else { openN++; openCost += cost; }
+        return { title: ((b.home_name || '') + ' × ' + (b.away_name || '')), pickLabel: PP_PICK_AR[b.pick] || b.pick, side: 'pool', pick: b.pick, shares: 0, cost, settled, payout, pnl: Math.round((payout - cost) * 100) / 100, status: b.status };
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, totals: { buys: ppR8(buys), settlements: ppR8(wins), sells: ppR8(refunds), net: ppR8(wins + refunds - buys), won, lost, open: openN, openCost: ppR8(openCost), settled: settledN, positions: bets.length }, rows });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  /* ---------- مسارات الأدمن (requireAdmin نفسه) ---------- */
+  app.get('/api/admin/predict-pool/summary', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const [[f]] = await pool.query('SELECT COUNT(*) AS n, COALESCE(SUM(fee_amount),0) AS fees, COALESCE(SUM(total_pool),0) AS total_pool, COALESCE(SUM(payout_pool),0) AS payout_pool FROM prediction_pool_admin_fees');
+      const [[b]] = await pool.query('SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS staked FROM prediction_pool_bets');
+      const [[p]] = await pool.query("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS staked FROM prediction_pool_bets WHERE status='pending'");
+      const [[m]] = await pool.query('SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN settled_at IS NULL THEN 1 ELSE 0 END),0) AS open_n FROM prediction_pool_matches');
+      const bps = await ppFeeBps();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true, feeRate: bps / 10000, feePct: bps / 100,
+        fees: Number(f.fees) || 0, feeMatches: Number(f.n) || 0, totalPoolSettled: Number(f.total_pool) || 0, payoutPoolSettled: Number(f.payout_pool) || 0,
+        bets: Number(b.n) || 0, staked: Number(b.staked) || 0, pendingBets: Number(p.n) || 0, pendingStaked: Number(p.staked) || 0,
+        matches: Number(m.n) || 0, openMatches: Number(m.open_n) || 0, asOf: Date.now()
+      });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/admin/predict-pool/fees', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 100));
+      const [rows] = await pool.query('SELECT id, match_id, league, title, total_pool, fee_rate, fee_amount, payout_pool, created_at FROM prediction_pool_admin_fees ORDER BY created_at DESC LIMIT ?', [limit]);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, fees: rows.map((r) => ({ id: r.id, matchId: r.match_id, league: r.league, title: r.title, totalPool: Number(r.total_pool) || 0, feeRate: Number(r.fee_rate) || 0, feeAmount: Number(r.fee_amount) || 0, payoutPool: Number(r.payout_pool) || 0, createdAt: Number(r.created_at) || 0 })) });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  /* ---------- جدول توزيع الأرباح والعمولات لكل مباراة (دالة نقيّة لتسهيل الاختبار) ---------- */
+  function ppBuildDistribution(ms, agg, usersMap) {
+    const byM = new Map();
+    (agg || []).forEach((a) => {
+      let g = byM.get(a.match_id);
+      if (!g) { g = { picks: {}, betCount: 0, staked: 0, paid: 0, winners: 0, losers: 0, refundedBets: 0, refundedAmount: 0 }; byM.set(a.match_id, g); }
+      const n = Number(a.n) || 0, amt = Number(a.amt) || 0, pay = Number(a.pay) || 0;
+      g.betCount += n; g.staked += amt; g.paid += pay;
+      const key = PP_PICKS.includes(a.pick) ? a.pick : String(a.pick || '');
+      const pk = g.picks[key] || (g.picks[key] = { amount: 0, payout: 0, bets: 0, winners: 0 });
+      pk.amount += amt; pk.payout += pay; pk.bets += n;
+      if (a.status === 'won') { g.winners += n; pk.winners += n; }
+      else if (a.status === 'lost') g.losers += n;
+      else if (a.status === 'refunded') { g.refundedBets += n; g.refundedAmount += amt; }
+    });
+    const r8 = (x) => Math.round((Number(x) || 0) * 1e8) / 1e8;
+    return (ms || []).map((m) => {
+      const g = byM.get(m.match_id) || { picks: {}, betCount: 0, staked: 0, paid: 0, winners: 0, losers: 0, refundedBets: 0, refundedAmount: 0 };
+      const totalPool = Number(m.total_pool) || 0;
+      const feeAmount = m.fee_amount != null ? Number(m.fee_amount) : 0;
+      const payoutPool = m.payout_pool != null ? Number(m.payout_pool) : Math.max(0, totalPool - feeAmount);
+      const noWinner = String(m.status) !== 'void' && totalPool > 0 && payoutPool <= 0;
+      const pk = (k) => { const x = g.picks[k] || {}; return { amount: r8(x.amount || 0), payout: r8(x.payout || 0), bets: x.bets || 0, winners: x.winners || 0 }; };
+      return {
+        matchId: m.match_id, title: (m.home_name || '') + ' × ' + (m.away_name || ''), league: m.league || '',
+        kickoff: Number(m.kickoff_at) || 0, settledAt: Number(m.settled_at) || 0,
+        status: m.status || 'finished', winner: m.winner || null, noWinner,
+        score: (m.score_home != null && m.score_away != null) ? [Number(m.score_home), Number(m.score_away)] : null,
+        totalPool: r8(totalPool), feeRate: m.fee_rate != null ? Number(m.fee_rate) : null,
+        feeAmount: r8(feeAmount), payoutPool: r8(payoutPool), platformNet: r8(feeAmount),
+        staked: r8(g.staked), paid: r8(g.paid), betCount: g.betCount,
+        winners: g.winners, losers: g.losers, refundedBets: g.refundedBets, refundedAmount: r8(g.refundedAmount),
+        users: Number((usersMap || {})[m.match_id] || 0),
+        picks: { home: pk('home'), draw: pk('draw'), away: pk('away') }
+      };
+    });
+  }
+
+  app.get('/api/admin/predict-pool/distribution', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 60));
+      const [ms] = await pool.query('SELECT match_id, league, home_name, away_name, kickoff_at, status, score_home, score_away, total_pool, fee_rate, fee_amount, payout_pool, winner, settled_at FROM prediction_pool_matches WHERE settled_at IS NOT NULL ORDER BY settled_at DESC LIMIT ?', [limit]);
+      let agg = [], usersMap = {};
+      if (ms.length) {
+        const ids = ms.map((m) => m.match_id);
+        const [a1] = await pool.query("SELECT match_id, pick, status, COUNT(*) AS n, COALESCE(SUM(amount),0) AS amt, COALESCE(SUM(payout),0) AS pay FROM prediction_pool_bets WHERE match_id IN (?) GROUP BY match_id, pick, status", [ids]);
+        agg = a1 || [];
+        const [a2] = await pool.query('SELECT match_id, COUNT(DISTINCT user_id) AS n FROM prediction_pool_bets WHERE match_id IN (?) GROUP BY match_id', [ids]);
+        (a2 || []).forEach((u) => { usersMap[u.match_id] = Number(u.n) || 0; });
+      }
+      const rows = ppBuildDistribution(ms, agg, usersMap);
+      const totals = rows.reduce((t, r) => {
+        t.totalPool += r.totalPool; t.feeAmount += r.feeAmount; t.payoutPool += r.payoutPool;
+        t.paid += r.paid; t.staked += r.staked; t.bets += r.betCount; t.winners += r.winners; t.losers += r.losers;
+        t.noWinnerMatches += r.noWinner ? 1 : 0; t.matches += 1; return t;
+      }, { totalPool: 0, feeAmount: 0, payoutPool: 0, paid: 0, staked: 0, bets: 0, winners: 0, losers: 0, noWinnerMatches: 0, matches: 0 });
+      Object.keys(totals).forEach((k) => { totals[k] = Math.round(totals[k] * 1e8) / 1e8; });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, rows, totals, asOf: Date.now() });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/admin/predict-pool/matches', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const [rows] = await pool.query('SELECT * FROM prediction_pool_matches ORDER BY (settled_at IS NULL) DESC, kickoff_at DESC LIMIT 120');
+      const [agg] = await pool.query("SELECT match_id, COUNT(*) AS n, COALESCE(SUM(CASE WHEN status='pending' THEN amount ELSE 0 END),0) AS pending_amount FROM prediction_pool_bets GROUP BY match_id");
+      const map = new Map(); agg.forEach((a) => map.set(a.match_id, a));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true, matches: rows.map((r) => {
+          const a = map.get(r.match_id); const j = ppMatchJson(r);
+          j.bets = Number((a && a.n) || 0); j.pendingAmount = Number((a && a.pending_amount) || 0);
+          j.settledAt = r.settled_at ? Number(r.settled_at) : null;
+          j.feeAmount = r.fee_amount != null ? Number(r.fee_amount) : null;
+          j.feeRate = r.fee_rate != null ? Number(r.fee_rate) : null;
+          j.payoutPool = r.payout_pool != null ? Number(r.payout_pool) : null;
+          return j;
+        })
+      });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.post('/api/admin/predict-pool/settle', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const b = req.body || {};
+      if (b.matchId) { const r = await ppSettleMatch(String(b.matchId).slice(0, 64), {}); return res.status(r.ok ? 200 : 409).json(r); }
+      await ppSettleDue(true);
+      res.json({ ok: true, rescanned: true, at: Date.now() });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.post('/api/admin/predict-pool/void', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const b = req.body || {};
+      const id = String(b.matchId || '').trim().slice(0, 64);
+      if (!id) return res.status(400).json({ ok: false, error: 'match_not_found' });
+      const r = await ppSettleMatch(id, { void: true, reason: String(b.reason || 'admin_void').slice(0, 120) });
+      res.status(r.ok ? 200 : 409).json(r);
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.post('/api/admin/predict-pool/lock', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const b = req.body || {};
+      const id = String(b.matchId || '').trim().slice(0, 64);
+      if (!id) return res.status(400).json({ ok: false, error: 'match_not_found' });
+      const lock = b.locked !== false;
+      const [r] = await pool.query("UPDATE prediction_pool_matches SET status=?, updated_at=? WHERE match_id=? AND settled_at IS NULL AND status NOT IN ('finished','void')", [lock ? 'locked' : 'open', Date.now(), id]);
+      if (!r || !r.affectedRows) return res.status(409).json({ ok: false, error: 'not_changeable' });
+      res.json({ ok: true, matchId: id, locked: lock });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  app.get('/api/admin/predict-pool/settings', requireAdmin, async (req, res) => {
+    try { await ppInit(); const bps = await ppFeeBps(); res.json({ ok: true, feeRate: bps / 10000, feePct: bps / 100 }); } catch (e) { ppFail(res, e); }
+  });
+
+  app.post('/api/admin/predict-pool/settings', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const b = req.body || {};
+      const v = b.feeRate != null ? Number(b.feeRate) : (b.feePct != null ? Number(b.feePct) / 100 : NaN);
+      if (!Number.isFinite(v) || v < 0 || v > 0.5) return res.status(400).json({ ok: false, error: 'bad_fee_rate' });
+      const bps = Math.round(v * 10000);
+      await pool.query("INSERT INTO prediction_pool_settings (k,v,updated_at) VALUES ('fee_bps',?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)", [String(bps), Date.now()]);
+      ppFeeCache = { at: 0, bps: null };
+      res.json({ ok: true, feeRate: bps / 10000, feePct: bps / 100 });
+    } catch (e) { ppFail(res, e); }
+  });
+}
+/* ===== PREDICT_POOL_END ===== */
+
+
 app.get('/api/convert/quote',requireUser,walletFinancialReady,async(req,res)=>{
  try{res.json(await walletFinancialService.preview(String(req.query.from||''),String(req.query.to||''),String(req.query.amount||'')));}catch(e){walletFinancialError(res,e);}
 });
@@ -4770,6 +6365,7 @@ app.post('/api/convert',walletFinancialLimiter,requireUser,requireApproved,walle
 const WX_KIND_TYPE = {
   dep: 'deposit', wd: 'withdraw', conv: 'convert', xfer: 'transfer',
   trade: 'trade', fut: 'futures', fee: 'fee', copy: 'copy',
+  pred_pool_bet: 'predict', pred_pool_win: 'predict', pred_pool_refund: 'predict',
   adm_c: 'admin', adm_d: 'admin', adj: 'adjust',
   addDeposit: 'deposit', debitBalance: 'withdraw',
   applyDeltas: 'adjust', setBalances: 'adjust',
@@ -5176,6 +6772,8 @@ async function adminSetStatus(id, status, reason, action, res, req) {
       [status, reason || null, permFlag, id]);
     if (!r.affectedRows) return res.status(404).json({ error: 'not_found' });
     const u = await dbGetUserById(id);
+    // الإحالة: اعتماد الحساب يؤهّل إحالة صديقه (إن كان مُحالاً)، ويصرف مكافآت كانت بانتظار توثيق هذا الحساب
+    try { if (String(status) === 'approved') { await qualifyReferral(id); } } catch (e) {}
     try { store.logAdmin && store.logAdmin({ admin: 'admin', action: action || status, targetId: String(id), targetEmail: u && u.email, targetName: u && (u.name || u.username) }); } catch (e) {}
     // سجل العمليات: قرار التوثيق / الحظر
     try {
@@ -6315,30 +7913,23 @@ app.get('/api/apx/depth', (req,res)=>{
  res.setHeader('Cache-Control','no-store');
  res.json(simulatedApxDepth(apx.config(),{limit:req.query.limit}));
 });
-app.get('/api/apx/history', (req, res) => {
+app.get('/api/apx/history', async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 500, 5000);
-  res.json(apx.history(limit));
+  try { res.setHeader('Cache-Control','private, max-age=10'); res.json(await apxMonthPoints(Math.min(720, limit))); }
+  catch (_) { res.status(503).json({ error: 'apx_storage_unavailable' }); }
 });
 // شموع APX المركزية (نفس الشموع لكل الحسابات، محفوظة على السيرفر)
 app.get('/api/apx/klines', async (req, res) => {
   const interval = String(req.query.interval || '15m');
   if (!VALID_INTERVAL.has(interval)) return res.status(400).json({ error: 'bad_interval' });
-  const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit) || 500)));
-  try{
-    // Preserve BTC-shaped APX seed, on demand for the opened interval only.
-    if(!_apxBtcKl[interval]||Date.now()-(_apxSeedAt.get(interval)||0)>=300000){
-      try{const seed=await bproxy.get('/api/v3/klines',{symbol:'BTCUSDT',interval,limit:500},300000);
-        if(Array.isArray(seed)&&seed.length)_apxBtcKl[interval]=seed;
-      }catch(_){}finally{_apxSeedAt.set(interval,Date.now());}
-    }
-    const bars=apx.klines(interval,limit);
-    if(PERSIST_RO)return res.status(503).json({error:'apx_storage_unavailable'});
-    // Reading candles must not trigger a full database snapshot write.
-    const end=req.query.endTime==null?null:Number(req.query.endTime);
-    if(end!=null&&(!Number.isSafeInteger(end)||end<0))return res.status(400).json({error:'bad_end_time'});
-    const page=end==null?bars:apx.klines(interval,Math.min(MAX_DEEP,20000)).filter(k=>Number(k[0])<=end).slice(-limit);
-    res.setHeader('Cache-Control','private, max-age=10');res.json(page);
-  }catch(_){res.status(503).json({error:'apx_storage_unavailable'});} 
+  const limit = Math.min(2000, Math.max(1, Math.floor(Number(req.query.limit) || 500)));
+  const end = req.query.endTime == null ? null : Number(req.query.endTime);
+  if (end != null && (!Number.isSafeInteger(end) || end < 0)) return res.status(400).json({ error: 'bad_end_time' });
+  try {
+    const bars = await apxMonthBars(interval, limit, end);
+    res.setHeader('Cache-Control', 'private, max-age=10');
+    res.json(bars);
+  } catch (_) { res.status(503).json({ error: 'apx_storage_unavailable' }); }
 });
 // A logged-in user reports an APX buy; the server decides if it is "big"
 // (>= APX_BIG_ORDER USDT) and, if so, records an admin notification. The email
@@ -6368,8 +7959,12 @@ app.get('/api/apx/orders', requireUser, walletReportReady, (req, res) => {
 });
 // Admin: read full config + history, update price/change/volume/supply/enabled,
 // and manage big-order notifications. All guarded by requireAdmin.
-app.get('/api/admin/apx', requireAdmin, (req, res) => {
-  res.json({ config: apx.config(), history: apx.history(500), bigOrder: apx.bigOrder });
+app.get('/api/admin/apx', requireAdmin, async (req, res) => {
+  let history = [];
+  try { history = await apxMonthPoints(720); } catch (_) {}
+  const c = apx.config();
+  const out = _apxRamp ? { ...c, price: _apxRamp.to, chg: _apxRamp.chgTo, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : c;
+  res.json({ config: out, history, bigOrder: apx.bigOrder, ramping: !!_apxRamp });
 });
 // أرصدة المستخدمين من APX مقيّمة بالدولار (للوحة الأدمن)
 app.get('/api/admin/apx/holdings', requireAdmin, walletReportReady, (req, res) => {
@@ -6387,7 +7982,37 @@ app.post('/api/admin/apx/holding', requireAdmin, async (req, res) => {
   res.json({ ok: true, email, qty, usdt: +(qty * apx.config().price).toFixed(2) });}catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });
 app.post('/api/admin/apx', requireAdmin, async (req, res) => {
-  try{const config=apx.update(req.body || {});await persistApxSnapshot();res.json({ ok: true, config });}catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
+  try{
+    const b = req.body || {};
+    const now = Date.now();
+    const cur = apx.config();
+    const eff = _apxRamp ? _apxRampAt(now).price : (Number(cur.price) || 0);
+    const wantP = Number(b.price);
+    const wantChg = (b.chg != null && isFinite(Number(b.chg))) ? Number(b.chg) : null;
+    const patch = { ...b };
+    if (isFinite(wantP) && wantP > 0) {
+      const sameTarget = _apxRamp && Math.abs(wantP - _apxRamp.to) / _apxRamp.to < 0.0005;
+      if (sameTarget) {
+        if (wantChg != null && Math.abs(wantChg - _apxRamp.chgTo) > 0.005) { const e0 = _apxRampAt(now); _apxRamp.chgFrom = e0 ? e0.chg : _apxRamp.chgFrom; _apxRamp.chgTo = wantChg; }
+        delete patch.price; delete patch.chg;
+      } else if (eff > 0 && Math.abs(wantP / eff - 1) > 0.0005) {
+        const rampMs = (b.rampMs != null && isFinite(Number(b.rampMs))) ? Math.max(0, Math.min(7 * 86400000, Number(b.rampMs))) : APX_RAMP_MS;
+        if (rampMs > 0) {
+          if (_apxRamp) { const e0 = _apxRampAt(now); _apxRamps.push({ startAt: _apxRamp.startAt, endAt: now, f: Math.pow(_apxRamp.to / _apxRamp.from, e0 ? e0.u : 1) }); }
+          _apxRamp = { from: eff, to: wantP, startAt: now, endAt: now + rampMs, chgFrom: Number(cur.chg) || 0, chgTo: wantChg != null ? wantChg : (Number(cur.chg) || 0) };
+          _apxRamps.push({ startAt: now, endAt: now + rampMs, f: wantP / eff });
+          _apxRamps = _apxRamps.filter(r => r.endAt > now - 40 * 86400000).slice(-80);
+          _apxSaveRamps();
+          _apxChgSyncUntil = now + rampMs + 86400000;
+          delete patch.price; delete patch.chg;
+        }
+      }
+    }
+    const config = Object.keys(patch).length ? apx.update(patch) : cur;
+    await persistApxSnapshot();
+    const out = _apxRamp ? { ...config, price: _apxRamp.to, chg: _apxRamp.chgTo, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : config;
+    res.json({ ok: true, config: out, ramping: !!_apxRamp });
+  }catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });
 app.get('/api/admin/apx/notifications', requireAdmin, (req, res) => {
   res.json(apx.notifications({ unreadOnly: req.query.unread === '1' }));
@@ -8071,20 +9696,753 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
     conn=await pool.getConnection();await conn.beginTransaction();
     const [result]=await conn.query('INSERT INTO users (username,name,email,password,status,country) VALUES (?,?,?,?,?,?)',[cleanName,cleanName,emailNorm,passwordHash,status,cleanCountry]);
     const uid=result.insertId;
+    // الإحالة: كود خاص بكل حساب + ربط الحساب الجديد بصاحب كود الدعوة (من الحقل أو من كوكي رابط الإحالة)
+    let refApplied=null;
+    try{
+      const rb=req.body||{};
+      const refCode=normalizeReferralCode(rb.refCode||rb.referralCode||rb.refId||rb.inviteCode||rb.ref||referralCookie(req));
+      const newCode=genReferralCode(uid);
+      let referrerId=null;
+      if(refCode){const [rr]=await conn.query('SELECT id FROM users WHERE referral_code=? LIMIT 1',[refCode]);if(rr.length&&Number(rr[0].id)!==Number(uid)){referrerId=Number(rr[0].id);refApplied=refCode;}}
+      await conn.query('UPDATE users SET referral_code=?, referred_by=? WHERE id=?',[newCode,referrerId,uid]);
+      if(referrerId)await conn.query("INSERT INTO referrals (referrer_id,referred_id,code,status,created_at) VALUES (?,?,?,?,?)",[referrerId,uid,refCode,'pending',Date.now()]);
+    }catch(e){console.warn('[register/referral]',e&&e.message);}
     await conn.query('INSERT INTO id_documents (user_id,doc_type,image) VALUES (?,?,?)',[uid,docType,img]);
     await authSecurity.storeFace(conn,uid,face);
     await conn.query('INSERT INTO wallets(user_id,currency,balance,locked_balance) VALUES (?,?,0,0) ON DUPLICATE KEY UPDATE balance=balance',[uid,'USDT']);
     await conn.commit();conn.release();conn=null;
+    try{if(refApplied)res.append('Set-Cookie','apex_ref=; Path=/; SameSite=Lax; Max-Age=0');}catch(_){}
     try{store.ensureUser(String(uid),{uid,name:cleanName,email:emailNorm,country:cleanCountry,status});store.setIdDoc(String(uid),docType,img);}catch(_){}
     try{logOps(req,{user:{id:String(uid),uid,name:cleanName,email:emailNorm},category:'kyc',kind:'kyc_submitted',status:'pending',detail:'تسجيل حساب مع الوثيقة وصورة الوجه — قيد المراجعة',meta:{status,faceStatus:face.status,legalVersion:'1.2',faceConsentVersion:'face-1'}});}catch(_){}
     const token=signUserToken(uid);setSessionCookie(res,token);res.setHeader('Cache-Control','no-store');
-    return res.json({ok:true,token,status,faceStatus:face.status,user:{id:String(uid),uid,username:cleanName,name:cleanName,email:emailNorm,status}});
+    return res.json({ok:true,token,status,faceStatus:face.status,referralApplied:!!refApplied,user:{id:String(uid),uid,username:cleanName,name:cleanName,email:emailNorm,status}});
   }catch(e){if(conn){await conn.rollback().catch(()=>{});}if(e.code==='ER_DUP_ENTRY')return res.status(409).json({error:'email_exists'});
     console.error('[register]',e.publicCode||e.code||'registration_failed');return res.status(e.status||503).json({ok:false,error:e.publicCode||'registration_storage_unavailable'});
   }finally{if(conn)conn.release();}
 });
 
 app.get('/api/admin/users/:id/face-capture',strictLimiter,requireAdmin,async(req,res)=>{res.setHeader('Cache-Control','no-store');try{if(!/^\d{1,12}$/.test(String(req.params.id)))return res.status(400).json({error:'bad_user_id'});const capture=await authSecurity.readFace(req.params.id);if(!capture)return res.status(404).json({error:'face_capture_not_found'});try{logSecurity(req,{kind:'admin_face_view',severity:'info',detail:'قراءة صورة وجه لمراجعة الهوية',meta:{userId:req.params.id}});}catch(_){}res.json({ok:true,...capture});}catch(e){res.status(e.status||503).json({error:e.publicCode||'face_read_failed'});}});
+/* ================= نظام الإحالات (Referral Program) ================= */
+const REFERRAL_CURRENCY = 'USDT';
+// جائزة السحب على الإحالات = 100 USDT. تُمنح يدوياً من لوحة الإدارة لفائز واحد فقط لكل إحالة.
+const REFERRAL_PRIZE = (() => { const n = Number(process.env.REFERRAL_PRIZE_USDT || 100); return (isFinite(n) && n > 0) ? Math.min(n, 10000) : 0; })();
+// أُلغي المنح التلقائي (كان 5 USDT لكل صديق) — الإدارة وحدها تختار الفائز.
+const REFERRAL_REWARD = 0;
+const REFERRAL_CODE_RE = /^[A-Z0-9]{5,20}$/;
+function normalizeReferralCode(v) {
+  const s = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return REFERRAL_CODE_RE.test(s) ? s : '';
+}
+function genReferralCode(uid) {
+  const base = Number(uid || 0).toString(36).toUpperCase().padStart(3, '0').slice(-4);
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let rand = '';
+  for (let i = 0; i < 4; i++) rand += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return ('APX' + base + rand).slice(0, 16);
+}
+function referralCookie(req) {
+  try {
+    const raw = String((req.headers && req.headers.cookie) || '');
+    for (const part of raw.split(';')) {
+      const i = part.indexOf('=');
+      if (i < 0) continue;
+      if (part.slice(0, i).trim() === 'apex_ref') {
+        let v = part.slice(i + 1).trim();
+        try { v = decodeURIComponent(v); } catch (_) {}
+        return normalizeReferralCode(v);
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+function referralBaseUrl(req) {
+  let base = String(process.env.PUBLIC_BASE_URL || process.env.APP_BASE_URL || '').trim();
+  if (!base) {
+    const proto = String((req.headers && req.headers['x-forwarded-proto']) || req.protocol || 'https').split(',')[0].trim();
+    const host = String((req.headers && (req.headers['x-forwarded-host'] || req.headers.host)) || 'localhost').split(',')[0].trim();
+    base = proto + '://' + host;
+  }
+  return base.replace(/\/+$/, '');
+}
+async function ensureReferralCode(userId) {
+  const id = Number(userId);
+  const [rows] = await pool.query('SELECT referral_code FROM users WHERE id = ? LIMIT 1', [id]);
+  if (!rows.length) return '';
+  if (rows[0].referral_code && REFERRAL_CODE_RE.test(String(rows[0].referral_code))) return String(rows[0].referral_code);
+  for (let i = 0; i < 8; i++) {
+    const code = genReferralCode(id);
+    try {
+      await pool.query("UPDATE users SET referral_code = ? WHERE id = ? AND (referral_code IS NULL OR referral_code = '')", [code, id]);
+      const [r2] = await pool.query('SELECT referral_code FROM users WHERE id = ? LIMIT 1', [id]);
+      if (r2[0] && r2[0].referral_code) return String(r2[0].referral_code);
+    } catch (e) { if (!e || e.code !== 'ER_DUP_ENTRY') throw e; }
+  }
+  return '';
+}
+function refMaskName(v) {
+  const s = String(v || '').trim();
+  if (!s) return 'صديق';
+  const p = s.split(/\s+/);
+  return p.length > 1 ? (p[0] + ' ' + p[1].charAt(0) + '.') : (s.slice(0, 2) + '…');
+}
+function refMaskEmail(v) {
+  const s = String(v || '').trim();
+  const i = s.indexOf('@');
+  if (i <= 0) return '';
+  return s.slice(0, Math.min(2, i)) + '•••' + s.slice(i);
+}
+// أُلغي المنح التلقائي: لم يعد هناك رصيد يُضاف عند توثيق الصديق. الإدارة تختار الفائز يدوياً.
+async function settleReferralReward() { return false; }
+// منح جائزة السحب (100 USDT) لصاحب الدعوة — تنفّذها الإدارة فقط من لوحة الإدارة، مرة واحدة لكل إحالة.
+async function awardReferralPrize(referralId, adminLabel) {
+  const amount = REFERRAL_PRIZE;
+  if (!(amount > 0)) return { ok: false, error: 'prize_disabled' };
+  try {
+    const [rows] = await pool.query("SELECT r.id, r.referrer_id, r.referred_id, r.status, r.credited_at, u.name AS referrer_name, u.email AS referrer_email, u.status AS referrer_status FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.id = ? LIMIT 1", [Number(referralId)]);
+    const r = rows[0];
+    if (!r) return { ok: false, error: 'not_found' };
+    if (Number(r.credited_at) > 0) return { ok: false, error: 'already_awarded' };
+    const now = Date.now();
+    const [up] = await pool.query('UPDATE referrals SET credited_at = ?, reward_amount = ?, reward_currency = ? WHERE id = ? AND credited_at = 0', [now, amount, REFERRAL_CURRENCY, r.id]);
+    if (!up || !up.affectedRows) return { ok: false, error: 'already_awarded' };
+    try {
+      try { store.ensureUser(String(r.referrer_id), { uid: Number(r.referrer_id), name: r.referrer_name || '', email: r.referrer_email || '', status: r.referrer_status || 'approved' }); } catch (_) {}
+      store.addDeposit(r.referrer_id, { amount: amount, currency: REFERRAL_CURRENCY, kind: 'referral_prize', from: 'REFERRAL_PRIZE', fromName: 'جائزة السحب — الإحالات', note: 'جائزة السحب على ' + amount + ' ' + REFERRAL_CURRENCY + ' — اختيار الإدارة' });
+      store.addTransaction(r.referrer_id, { type: 'referral_prize', amount: amount, currency: REFERRAL_CURRENCY, counterparty: 'جائزة السحب — الإحالات', note: 'جائزة السحب على ' + amount + ' ' + REFERRAL_CURRENCY });
+      store.addNotification(r.referrer_id, { title: '🏆 جائزة السحب — ' + amount + ' ' + REFERRAL_CURRENCY, kind: 'money', body: 'مبروك! اخترتك الإدارة للفوز بجائزة السحب على ' + amount + ' ' + REFERRAL_CURRENCY + ' بعد دعوتك أصدقاءك. تمت إضافة الجائزة إلى رصيدك.' });
+    } catch (e) {
+      await pool.query('UPDATE referrals SET credited_at = 0, reward_amount = 0 WHERE id = ? AND credited_at = ?', [r.id, now]).catch(() => {});
+      throw e;
+    }
+    try { logOps(null, { user: { id: String(r.referrer_id) }, category: 'referral', kind: 'referral_prize', status: 'ok', detail: 'جائزة السحب على الإحالات', meta: { referralId: r.id, amount: amount, currency: REFERRAL_CURRENCY, admin: adminLabel || 'admin' } }); } catch (e) {}
+    return { ok: true, referralId: r.id, referrerId: r.referrer_id, amount: amount, currency: REFERRAL_CURRENCY };
+  } catch (e) { console.warn('[referral] award', e && e.message); return { ok: false, error: 'award_failed' }; }
+}
+// عند اعتماد حساب: إن كان مُحالاً من صديق → يُعلَّم «داخل السحب». لا تُمنح أي جائزة تلقائياً.
+async function qualifyReferral(referredId) {
+  try {
+    const id = Number(referredId);
+    const [rows] = await pool.query("SELECT id FROM referrals WHERE referred_id = ? AND status = 'pending' LIMIT 1", [id]);
+    if (!rows.length) return;
+    await pool.query("UPDATE referrals SET status = 'qualified', qualified_at = ? WHERE referred_id = ? AND status = 'pending'", [Date.now(), id]);
+  } catch (e) { console.warn('[referral] qualify', e && e.message); }
+}
+// أُلغي المنح التلقائي لصاحب الدعوة — لا شيء يُمنح عند الاعتماد؛ الإدارة تختار الفائز.
+async function settleReferrer() { return; }
+
+// حفظ كود الإحالة من رابط الدعوة (register.html?ref=CODE) في كوكي لمدة 30 يوماً
+app.use((req, res, next) => {
+  try {
+    if ((req.method === 'GET' || req.method === 'HEAD') && /\.html?$/i.test(String(req.path || ''))) {
+      const ref = normalizeReferralCode((req.query && (req.query.ref || req.query.referral || req.query.invite)) || '');
+      if (ref) {
+        const secure = String(process.env.RENDER || process.env.NODE_ENV || '').length > 0 || String(process.env.COOKIE_SECURE || '') === '1';
+        res.append('Set-Cookie', 'apex_ref=' + encodeURIComponent(ref) + '; Path=/; SameSite=Lax; Max-Age=' + (30 * 24 * 3600) + (secure ? '; Secure' : ''));
+      }
+    }
+  } catch (e) {}
+  next();
+});
+
+// بيانات صفحة الإحالة: الكود + الرابط + الإحصائيات + قائمة الأصدقاء
+app.get('/api/referral/me', requireUser, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const code = await ensureReferralCode(uid);
+    const [rows] = await pool.query(
+      'SELECT r.id, r.status, r.created_at, r.qualified_at, r.credited_at, r.reward_amount, r.reward_currency, u.name, u.username, u.email, u.status AS user_status ' +
+      'FROM referrals r LEFT JOIN users u ON u.id = r.referred_id WHERE r.referrer_id = ? ORDER BY r.created_at DESC LIMIT 100', [uid]);
+    const invited = rows.map(function (r) {
+      return {
+        id: r.id,
+        name: refMaskName(r.name || r.username),
+        email: refMaskEmail(r.email),
+        status: r.credited_at ? 'rewarded' : (r.status === 'qualified' ? 'qualified' : 'pending'),
+        accountStatus: r.user_status || 'pending',
+        reward: r.credited_at ? Number(r.reward_amount) : 0,
+        rewardCurrency: r.reward_currency || REFERRAL_CURRENCY,
+        createdAt: Number(r.created_at) || 0,
+        qualifiedAt: Number(r.qualified_at) || 0,
+        creditedAt: Number(r.credited_at) || 0,
+      };
+    });
+    const rewarded = invited.filter(function (x) { return x.status === 'rewarded'; });
+    const totalReward = rewarded.reduce(function (s, x) { return s + (Number(x.reward) || 0); }, 0);
+    const [meRows] = await pool.query('SELECT referred_by, status FROM users WHERE id = ? LIMIT 1', [uid]);
+    const me = meRows[0] || {};
+    const myStatus = String(me.status || 'pending');
+    let referrerName = '';
+    if (me.referred_by) {
+      const [pr] = await pool.query('SELECT name, username FROM users WHERE id = ? LIMIT 1', [Number(me.referred_by)]);
+      referrerName = refMaskName(pr[0] && (pr[0].name || pr[0].username));
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true, code,
+      link: referralBaseUrl(req) + '/register.html?ref=' + encodeURIComponent(code),
+      reward: { amount: REFERRAL_PRIZE, currency: REFERRAL_CURRENCY, manual: true },
+      stats: {
+        invited: invited.length,
+        pending: invited.filter(function (x) { return x.status === 'pending'; }).length,
+        qualified: invited.filter(function (x) { return x.status === 'qualified'; }).length,
+        rewarded: rewarded.length,
+        totalReward: +totalReward.toFixed(2),
+        currency: REFERRAL_CURRENCY,
+      },
+      invited,
+      referred: !!me.referred_by,
+      canApply: !me.referred_by && myStatus !== 'approved',
+      accountStatus: myStatus,
+      referrerName,
+    });
+  } catch (e) {
+    console.error('[referral/me]', e && e.message);
+    res.status(503).json({ ok: false, error: 'referral_unavailable' });
+  }
+});
+
+// إدخال كود إحالة لحساب قائم (مرة واحدة، لغير المُحالين سابقاً)
+app.post('/api/referral/apply', requireUser, async (req, res) => {
+  let conn;
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const code = normalizeReferralCode((req.body || {}).code);
+    if (!code) return res.status(400).json({ ok: false, error: 'bad_code' });
+    const [meRows] = await pool.query('SELECT referred_by, status FROM users WHERE id = ? LIMIT 1', [uid]);
+    if (!meRows.length) return res.status(404).json({ ok: false, error: 'not_found' });
+    if (meRows[0].referred_by) return res.status(409).json({ ok: false, error: 'already_referred' });
+    if (String(meRows[0].status) === 'approved') return res.status(409).json({ ok: false, error: 'already_approved' });
+    const [rr] = await pool.query('SELECT id, name, username FROM users WHERE referral_code = ? LIMIT 1', [code]);
+    const ref = rr[0];
+    if (!ref) return res.status(404).json({ ok: false, error: 'code_not_found' });
+    if (Number(ref.id) === uid) return res.status(400).json({ ok: false, error: 'self_referral' });
+    const [exists] = await pool.query('SELECT id FROM referrals WHERE referred_id = ? LIMIT 1', [uid]);
+    if (exists.length) return res.status(409).json({ ok: false, error: 'already_referred' });
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    await conn.query('UPDATE users SET referred_by = ? WHERE id = ? AND referred_by IS NULL', [ref.id, uid]);
+    await conn.query('INSERT INTO referrals (referrer_id, referred_id, code, status, created_at) VALUES (?,?,?,?,?)', [ref.id, uid, code, 'pending', Date.now()]);
+    await conn.commit(); conn.release(); conn = null;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, referrerName: refMaskName(ref.name || ref.username) });
+  } catch (e) {
+    if (conn) { await conn.rollback().catch(() => {}); conn.release(); }
+    if (e && e.code === 'ER_DUP_ENTRY') return res.status(409).json({ ok: false, error: 'already_referred' });
+    console.error('[referral/apply]', e && e.message);
+    res.status(503).json({ ok: false, error: 'referral_unavailable' });
+  }
+});
+
+/* ================= إدارة الإحالات (لوحة الإدارة) =================
+   GET  /api/admin/referrals            → من شارك؟ كم صديق سجّل عبر رابطه؟ ومن دخل السحب ومن فاز؟
+   POST /api/admin/referrals/:id/award  → منح جائزة السحب (100 USDT) يدوياً لإحالة يختارها الأدمن. */
+app.get('/api/admin/referrals', strictLimiter, requireAdmin, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const [rows] = await pool.query(
+      'SELECT r.id, r.referrer_id, r.code, r.status, r.created_at, r.qualified_at, r.credited_at, r.reward_amount, r.reward_currency, ' +
+      'p.name AS referrer_name, p.username AS referrer_username, p.email AS referrer_email, p.referral_code AS referrer_code, p.status AS referrer_status, ' +
+      'u.name AS referred_name, u.username AS referred_username, u.email AS referred_email, u.status AS referred_status, u.created_at AS referred_created_at ' +
+      'FROM referrals r JOIN users p ON p.id = r.referrer_id LEFT JOIN users u ON u.id = r.referred_id ' +
+      'ORDER BY r.created_at DESC LIMIT 3000');
+    const map = new Map();
+    for (const r of rows) {
+      const rid = Number(r.referrer_id);
+      let g = map.get(rid);
+      if (!g) {
+        g = {
+          referrerId: rid,
+          name: r.referrer_name || r.referrer_username || ('# ' + rid),
+          email: r.referrer_email || '',
+          code: r.referrer_code || '',
+          accountStatus: r.referrer_status || '',
+          invited: 0, qualified: 0, awarded: 0, totalAwarded: 0, friends: [],
+        };
+        map.set(rid, g);
+      }
+      const awarded = Number(r.credited_at) > 0;
+      const qualified = awarded || r.status === 'qualified';
+      g.invited += 1;
+      if (qualified) g.qualified += 1;
+      if (awarded) { g.awarded += 1; g.totalAwarded += Number(r.reward_amount) || 0; }
+      g.friends.push({
+        id: Number(r.id),
+        name: r.referred_name || r.referred_username || '—',
+        email: r.referred_email || '',
+        accountStatus: r.referred_status || 'pending',
+        status: awarded ? 'rewarded' : (r.status === 'qualified' ? 'qualified' : 'pending'),
+        createdAt: Number(r.created_at) || 0,
+        qualifiedAt: Number(r.qualified_at) || 0,
+        awardedAt: Number(r.credited_at) || 0,
+        amount: awarded ? Number(r.reward_amount) || 0 : 0,
+        currency: r.reward_currency || REFERRAL_CURRENCY,
+      });
+    }
+    const groups = Array.from(map.values()).sort(function (a, b) { return (b.invited - a.invited) || (a.name > b.name ? 1 : -1); });
+    const totals = groups.reduce(function (t, g) { t.referrers += 1; t.invited += g.invited; t.qualified += g.qualified; t.awarded += g.awarded; t.totalAwarded += g.totalAwarded; return t; }, { referrers: 0, invited: 0, qualified: 0, awarded: 0, totalAwarded: 0 });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, prize: { amount: REFERRAL_PRIZE, currency: REFERRAL_CURRENCY }, groups: groups, totals: totals, generatedAt: Date.now() });
+  } catch (e) { console.error('[admin/referrals]', e && e.message); res.status(503).json({ ok: false, error: 'referral_unavailable' }); }
+});
+
+app.post('/api/admin/referrals/:id/award', strictLimiter, requireAdmin, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: 'bad_referral_id' });
+    const out = await awardReferralPrize(id, (req.admin && (req.admin.email || req.admin.name)) || 'admin');
+    if (!out.ok) {
+      const code = out.error === 'already_awarded' ? 409 : (out.error === 'not_found' ? 404 : (out.error === 'prize_disabled' ? 400 : 503));
+      return res.status(code).json({ ok: false, error: out.error });
+    }
+    try {
+      const [rr] = await pool.query('SELECT p.email AS referrer_email, p.name AS referrer_name, p.id AS referrer_id FROM referrals r JOIN users p ON p.id = r.referrer_id WHERE r.id = ? LIMIT 1', [id]);
+      const pr = rr[0] || {};
+      store.logAdmin && store.logAdmin({ admin: 'admin', action: 'referral_award', targetId: String(pr.referrer_id || out.referrerId || ''), targetEmail: pr.referrer_email || '', targetName: pr.referrer_name || '', note: 'منح جائزة السحب على الإحالات ' + out.amount + ' ' + out.currency + ' (إحالة #' + id + ')' });
+    } catch (e) {}
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, referralId: out.referralId, amount: out.amount, currency: out.currency });
+  } catch (e) { console.error('[admin/referrals/award]', e && e.message); res.status(503).json({ ok: false, error: 'award_failed' }); }
+});
+
+/* ================= تداول الأسهم والتمويل التقليدي (Stocks / TradFi) =================
+   · الخصم والإيداع من رصيد USDT الرسمي في المحفظة (store.applyDeltas → الدفتر + wallets).
+   · الحيازات في جدول stock_holdings، والأوامر والسجل في stock_orders.
+   · عمولة المنصّة 0.20% تُحسب على الخادم فقط (STOCK_FEE_RATE).
+   · تنفيذ أوامر السوق بآخر سعر موثوق؛ أوامر محدّدة تُنفَّذ تلقائياً عند بلوغ السعر.
+   ================================================================================ */
+const STOCK_FEE_RATE = 0.002; // عمولة ثابتة 0.20% على كل عملية بيع أو شراء أسهم
+const STOCK_MARKET_CC = { us: 'USD', hk: 'HKD' };
+const STOCK_CODE_RE = /^[A-Z0-9.]{1,12}$/;
+const STOCK_SYMBOL_RE = /^[A-Z0-9.:_-]{1,24}$/;
+let _stockTradeTail = Promise.resolve();
+function stockTradeSerial(fn) { const job = _stockTradeTail.then(fn, fn); _stockTradeTail = job.catch(() => {}); return job; }
+function stockMkt(v) { return String(v || 'us').toLowerCase() === 'hk' ? 'hk' : 'us'; }
+function stockCode(v) { const c = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9.]/g, ''); return STOCK_CODE_RE.test(c) ? c : ''; }
+function stockR8(x) { const n = Number(x); return isFinite(n) ? Number(n.toFixed(8)) : 0; }
+function stockQty(v) { const n = Number(v); return isFinite(n) ? Number(n.toFixed(10)) : 0; }
+function stockYahooSymbol(code, market) {
+  if (market === 'hk') { let c = String(code).replace(/\D/g, ''); if (c.length === 3) c = '0' + c; if (c.length < 3) c = c.padStart(4, '0'); return c + '.HK'; }
+  return String(code).replace(/^.*:/, '');
+}
+let _hkdUsd = { v: 0, at: 0 };
+async function stockHkdUsd() {
+  if (_hkdUsd.v > 0 && Date.now() - _hkdUsd.at < 3600 * 1000) return _hkdUsd.v;
+  try {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+    let r; try { r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/HKDUSD=X?interval=1d&range=1d', { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36', Accept: 'application/json' } }); } finally { clearTimeout(tm); }
+    if (r.ok) { const j = await r.json(); const p = Number(j && j.chart && j.chart.result && j.chart.result[0] && j.chart.result[0].meta && j.chart.result[0].meta.regularMarketPrice); if (p > 0.05 && p < 0.3) { _hkdUsd = { v: p, at: Date.now() }; return p; } }
+  } catch (e) {}
+  return _hkdUsd.v || 0.128;
+}
+const _stockPxCache = new Map();
+async function stockYahooQuote(code, market) {
+  const key = market + ':' + code;
+  const hit = _stockPxCache.get(key);
+  if (hit && Date.now() - hit.at < 12000) return hit;
+  const sym = stockYahooSymbol(code, market);
+  const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=1d&range=1d';
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+  try {
+    let r; try { r = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36', Accept: 'application/json' } }); } finally { clearTimeout(tm); }
+    if (!r.ok) throw Error('http_' + r.status);
+    const j = await r.json();
+    const res0 = (j && j.chart && j.chart.result && j.chart.result[0]) || {};
+    const meta = res0.meta || {};
+    const price = Number(meta.regularMarketPrice), prev = Number(meta.chartPreviousClose || meta.previousClose);
+    if (!(price > 0)) throw Error('no_price');
+    const out = { price, currency: String(meta.currency || STOCK_MARKET_CC[market] || 'USD').toUpperCase(), prevClose: prev > 0 ? prev : price, at: Date.now() };
+    if (_stockPxCache.size > 400) _stockPxCache.clear();
+    _stockPxCache.set(key, out);
+    return out;
+  } catch (e) { clearTimeout(tm); throw e; }
+}
+function stockInternalToken(uid) {
+  try {
+    const id = Number(uid); if (!id) return '';
+    const sid = getActiveSid(id); if (!sid) return '';
+    const payload = String(id) + '.' + (Date.now() + 2 * 60 * 1000) + '.' + sid;
+    const sig = createHmac('sha256', SESSION_SECRET).update(payload).digest();
+    return b64url(payload) + '.' + b64url(sig);
+  } catch (e) { return ''; }
+}
+/* أسعار المنصّة نفسها المستخدمة في العرض (نفس مصدر صفحة الأسهم) عبر مسار الشعار الداخلي. */
+async function stockPlatformQuotes(uid, symbols) {
+  const out = {};
+  try {
+    const tok = stockInternalToken(uid);
+    if (!tok || !symbols || !symbols.length) return out;
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 7000);
+    let r; try {
+      r = await fetch('http://127.0.0.1:' + PORT + '/api/stocks/quotes?symbols=' + encodeURIComponent(symbols.join(',')), { signal: ctl.signal, headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' } });
+    } finally { clearTimeout(tm); }
+    if (!r.ok) return out;
+    const j = await r.json();
+    const q = (j && j.quotes) || {};
+    for (const s of symbols) { const x = q[s]; const p = Number(x && x.price); if (p > 0) out[s] = { price: p, changePct: Number(x.changePct) || 0 }; }
+  } catch (e) {}
+  return out;
+}
+async function stockQuote(uid, code, market, symbol) {
+  let q = null;
+  if (symbol) {
+    const m = await stockPlatformQuotes(uid, [symbol]);
+    const p = m[symbol];
+    if (p && p.price > 0) q = { price: p.price, currency: STOCK_MARKET_CC[market] || 'USD', source: 'platform' };
+  }
+  if (!q) {
+    try { const y = await stockYahooQuote(code, market); q = { price: y.price, currency: y.currency || STOCK_MARKET_CC[market] || 'USD', source: 'yahoo' }; } catch (e) { q = null; }
+  }
+  if (!q || !(q.price > 0)) return null;
+  const cc = String(q.currency || STOCK_MARKET_CC[market] || 'USD').toUpperCase();
+  let usd = q.price;
+  if (cc !== 'USD') { const fx = await stockHkdUsd(); usd = q.price * fx; }
+  if (!(usd > 0)) return null;
+  q.priceUsd = usd; q.currency = cc;
+  return q;
+}
+async function stockReservedUsdt(uid, exec) {
+  const q = exec || pool;
+  const [rows] = await q.query("SELECT COALESCE(SUM(reserve_usd),0) AS r FROM stock_orders WHERE user_id = ? AND status = 'open' AND side = 'buy'", [Number(uid)]);
+  return Number(rows[0] && rows[0].r) || 0;
+}
+async function stockReservedQty(uid, code, market, exec) {
+  const q = exec || pool;
+  const [rows] = await q.query("SELECT COALESCE(SUM(qty),0) AS r FROM stock_orders WHERE user_id = ? AND code = ? AND market = ? AND status = 'open' AND side = 'sell'", [Number(uid), code, market]);
+  return Number(rows[0] && rows[0].r) || 0;
+}
+async function stockAvailableUsdt(uid) {
+  const su = store.findUserById(String(uid));
+  const bal = Number((su && su.balances || {}).USDT) || 0;
+  const spotLocked = Number((lockedBalances(uid) || {}).USDT) || 0;
+  const stockLocked = await stockReservedUsdt(uid);
+  return Math.max(0, bal - spotLocked - stockLocked);
+}
+async function stockHolding(uid, code, market) {
+  const [rows] = await pool.query('SELECT qty, avg_cost_usd, name, symbol FROM stock_holdings WHERE user_id = ? AND code = ? AND market = ? LIMIT 1', [Number(uid), code, market]);
+  return rows[0] || null;
+}
+async function stockAddHolding(uid, code, market, symbol, name, qty, priceUsd, feeUsd) {
+  const [rows] = await pool.query('SELECT qty, avg_cost_usd FROM stock_holdings WHERE user_id = ? AND code = ? AND market = ? LIMIT 1', [uid, code, market]);
+  const costUsd = qty * priceUsd + (Number(feeUsd) || 0);
+  if (!rows.length) {
+    await pool.query('INSERT INTO stock_holdings (user_id, code, market, symbol, name, qty, avg_cost_usd, updated_at) VALUES (?,?,?,?,?,?,?,?)', [uid, code, market, symbol || '', name || code, stockQty(qty), stockR8(costUsd / qty), Date.now()]);
+    return;
+  }
+  const oldQty = Number(rows[0].qty) || 0, oldAvg = Number(rows[0].avg_cost_usd) || 0;
+  const newQty = oldQty + qty;
+  const newAvg = newQty > 0 ? (oldQty * oldAvg + costUsd) / newQty : 0;
+  await pool.query("UPDATE stock_holdings SET qty = ?, avg_cost_usd = ?, symbol = COALESCE(NULLIF(?, ''), symbol), name = COALESCE(NULLIF(?, ''), name), updated_at = ? WHERE user_id = ? AND code = ? AND market = ?", [stockQty(newQty), stockR8(newAvg), symbol || '', name || '', Date.now(), uid, code, market]);
+}
+async function stockReduceHolding(uid, code, market, qty) {
+  const [rows] = await pool.query('SELECT qty FROM stock_holdings WHERE user_id = ? AND code = ? AND market = ? LIMIT 1', [uid, code, market]);
+  const oldQty = rows.length ? Number(rows[0].qty) || 0 : 0;
+  const left = oldQty - qty;
+  if (left < -1e-9) return false;
+  if (left <= 1e-9) await pool.query('DELETE FROM stock_holdings WHERE user_id = ? AND code = ? AND market = ?', [uid, code, market]);
+  else await pool.query('UPDATE stock_holdings SET qty = ?, updated_at = ? WHERE user_id = ? AND code = ? AND market = ?', [stockQty(left), Date.now(), uid, code, market]);
+  return true;
+}
+function stockOrderOut(r) {
+  if (!r) return null;
+  return {
+    id: String(r.id), code: r.code, market: r.market, symbol: r.symbol || '', name: r.name || r.code,
+    side: r.side, orderType: r.order_type, qty: Number(r.qty) || 0,
+    limitPrice: r.limit_price == null ? null : Number(r.limit_price),
+    fillPrice: r.fill_price == null ? null : Number(r.fill_price),
+    fillPriceUsd: r.fill_price_usd == null ? null : Number(r.fill_price_usd),
+    feeUsd: Number(r.fee_usd) || 0, totalUsd: Number(r.total_usd) || 0,
+    reserveUsd: Number(r.reserve_usd) || 0, status: r.status,
+    createdAt: Number(r.created_at) || 0, filledAt: Number(r.filled_at) || 0,
+  };
+}
+const STOCK_ORDER_COLS = 'id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, fee_usd, total_usd, reserve_usd, status, created_at, filled_at';
+async function stockRowById(id) {
+  const [rows] = await pool.query('SELECT ' + STOCK_ORDER_COLS + ' FROM stock_orders WHERE id = ? LIMIT 1', [id]);
+  return rows[0] || null;
+}
+function stockNotify(uid, title, body, kind) {
+  try { store.addNotification(String(uid), { title: title, body: body, kind: kind || 'trade' }); } catch (e) {}
+}
+function stockTx(uid, type, amount, code, note) {
+  try { store.addTransaction(String(uid), { type: type, amount: amount, currency: 'USDT', counterparty: code, note: note }); } catch (e) {}
+}
+
+/* ---- محفظة الأسهم: أرصدة USDT + الحيازات + الطلبات المفتوحة + السجل ---- */
+app.get('/api/stocks/trade/portfolio', requireUser, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const [hrows] = await pool.query('SELECT code, market, symbol, name, qty, avg_cost_usd, updated_at FROM stock_holdings WHERE user_id = ? AND qty > 0 ORDER BY updated_at DESC LIMIT 200', [uid]);
+    const [orows] = await pool.query("SELECT " + STOCK_ORDER_COLS + " FROM stock_orders WHERE user_id = ? AND status = 'open' ORDER BY created_at DESC LIMIT 100", [uid]);
+    const [trows] = await pool.query("SELECT " + STOCK_ORDER_COLS + " FROM stock_orders WHERE user_id = ? AND status IN ('filled','canceled') ORDER BY created_at DESC LIMIT 60", [uid]);
+    const syms = [];
+    hrows.forEach(function (r) { if (r.symbol) syms.push(r.symbol); });
+    const qmap = syms.length ? await stockPlatformQuotes(uid, Array.from(new Set(syms))) : {};
+    const holdings = [];
+    let fx = 0;
+    for (const r of hrows) {
+      const qty = Number(r.qty) || 0, avg = Number(r.avg_cost_usd) || 0;
+      const market = stockMkt(r.market), code = r.code;
+      const qp = r.symbol ? qmap[r.symbol] : null;
+      let native = qp ? qp.price : 0, pxUsd = native;
+      if (native > 0) {
+        if (market === 'hk') { if (!fx) fx = await stockHkdUsd(); pxUsd = native * fx; }
+      } else {
+        try {
+          const y = await stockYahooQuote(code, market);
+          native = y.price;
+          if (String(y.currency || STOCK_MARKET_CC[market]).toUpperCase() !== 'USD') { if (!fx) fx = await stockHkdUsd(); pxUsd = y.price * fx; }
+          else pxUsd = y.price;
+        } catch (e) { native = 0; pxUsd = 0; }
+      }
+      const valueUsd = qty * pxUsd, costUsd = qty * avg;
+      holdings.push({
+        code: code, market: market, name: r.name || code, symbol: r.symbol || '',
+        qty: qty, avgCostUsd: avg,
+        price: native, priceUsd: pxUsd, currency: STOCK_MARKET_CC[market] || 'USD',
+        valueUsd: stockR8(valueUsd), costUsd: stockR8(costUsd),
+        pnlUsd: stockR8(valueUsd - costUsd),
+        pnlPct: costUsd > 0 ? stockR8((valueUsd - costUsd) / costUsd * 100) : 0,
+      });
+    }
+    const balUsdt = Number((((store.findUserById(String(uid)) || {}).balances || {}).USDT)) || 0;
+    const spotLocked = Number((lockedBalances(uid) || {}).USDT) || 0;
+    const stockLocked = await stockReservedUsdt(uid);
+    res.setHeader('Cache-Control', 'no-store');
+    const hkdUsd = await stockHkdUsd();
+    res.json({
+      ok: true, feeRate: STOCK_FEE_RATE, fx: { HKDUSD: hkdUsd },
+      usdt: {
+        balance: stockR8(balUsdt),
+        locked: stockR8(spotLocked + stockLocked),
+        available: stockR8(Math.max(0, balUsdt - spotLocked - stockLocked)),
+        stockReserved: stockR8(stockLocked),
+      },
+      holdings: holdings,
+      orders: orows.map(stockOrderOut),
+      trades: trows.map(stockOrderOut),
+      summary: {
+        holdingsValueUsd: stockR8(holdings.reduce(function (s, h) { return s + h.valueUsd; }, 0)),
+        holdingsCostUsd: stockR8(holdings.reduce(function (s, h) { return s + h.costUsd; }, 0)),
+        pnlUsd: stockR8(holdings.reduce(function (s, h) { return s + h.pnlUsd; }, 0)),
+      },
+    });
+  } catch (e) {
+    console.error('[stocks/portfolio]', e && e.message);
+    res.status(503).json({ ok: false, error: 'portfolio_unavailable' });
+  }
+});
+
+/* ---- إنشاء أمر: سوق (تنفيذ فوري) أو محدد (يبقى مفتوحاً ويُنفَّذ عند بلوغ السعر) ---- */
+app.post('/api/stocks/trade/order', requireUser, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const b = req.body || {};
+    const code = stockCode(b.code), market = stockMkt(b.market);
+    const rawSym = String(b.symbol || '').trim().toUpperCase();
+    const symbol = STOCK_SYMBOL_RE.test(rawSym) ? rawSym : '';
+    const name = (String(b.name || code).trim().slice(0, 120)) || code;
+    const side = b.side === 'sell' ? 'sell' : 'buy';
+    const orderType = b.orderType === 'limit' ? 'limit' : 'market';
+    const qty = Number(b.qty);
+    const limitPrice = Number(b.limitPrice);
+    const requestKey = String(b.requestKey || '').trim().slice(0, 80) || ('stk-' + Date.now() + '-' + randomBytes(6).toString('hex'));
+    if (!code) return res.status(400).json({ ok: false, error: 'bad_code' });
+    if (!(qty > 0) || !isFinite(qty) || qty > 100000000) return res.status(400).json({ ok: false, error: 'bad_qty' });
+    if (orderType === 'limit' && (!(limitPrice > 0) || !isFinite(limitPrice) || limitPrice > 100000000)) return res.status(400).json({ ok: false, error: 'bad_price' });
+
+    const result = await stockTradeSerial(async () => {
+      const [dup] = await pool.query('SELECT ' + STOCK_ORDER_COLS + ' FROM stock_orders WHERE user_id = ? AND request_key = ? LIMIT 1', [uid, requestKey]);
+      if (dup.length) return { ok: true, order: stockOrderOut(dup[0]), replayed: true };
+      const quote = await stockQuote(uid, code, market, symbol);
+      if (!quote) return { ok: false, code: 503, error: 'quote_unavailable' };
+      const px = quote.price, pxUsd = quote.priceUsd, currency = quote.currency;
+      const now = Date.now();
+
+      if (orderType === 'market') {
+        const grossUsd = pxUsd * qty;
+        if (grossUsd > 1e9) return { ok: false, code: 400, error: 'too_large' };
+        const feeUsd = stockR8(grossUsd * STOCK_FEE_RATE);
+        if (side === 'buy') {
+          const totalUsd = stockR8(grossUsd + feeUsd);
+          const avail = await stockAvailableUsdt(uid);
+          if (avail + 1e-6 < totalUsd) return { ok: false, code: 400, error: 'insufficient_balance' };
+          const u = store.applyDeltas(String(uid), { USDT: -totalUsd });
+          if (!u) return { ok: false, code: 400, error: 'insufficient_balance' };
+          try { await stockAddHolding(uid, code, market, symbol, name, qty, pxUsd, feeUsd); }
+          catch (e) { try { store.applyDeltas(String(uid), { USDT: totalUsd }); } catch (_) {} throw e; }
+          const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [uid, code, market, symbol, name, 'buy', 'market', stockQty(qty), null, px, stockR8(pxUsd), stockQty(qty), feeUsd, totalUsd, 0, 'filled', requestKey, now, now, now]);
+          try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: req.user.name || '', source: 'stocks' }); } catch (e) {}
+          stockTx(uid, 'stock_buy', -totalUsd, code, 'شراء ' + qty + ' ' + code + ' @ ' + px + ' ' + currency + ' — العمولة ' + feeUsd + ' USDT');
+          stockNotify(uid, 'تم تنفيذ أمر الشراء', 'اشتريت ' + qty + ' ' + code + ' بسعر ' + px + ' ' + currency + ' — الإجمالي ' + totalUsd + ' USDT (العمولة ' + feeUsd + ' USDT).');
+          return { ok: true, order: stockOrderOut(await stockRowById(ins.insertId)), message: 'تم تنفيذ الشراء' };
+        }
+        const netUsd = stockR8(grossUsd - feeUsd);
+        if (netUsd < 0) return { ok: false, code: 400, error: 'bad_qty' };
+        const hold = await stockHolding(uid, code, market);
+        const held = hold ? Number(hold.qty) || 0 : 0;
+        const reserved = await stockReservedQty(uid, code, market);
+        if (held - reserved + 1e-9 < qty) return { ok: false, code: 400, error: 'insufficient_qty' };
+        const u = store.applyDeltas(String(uid), { USDT: netUsd });
+        if (!u) return { ok: false, code: 400, error: 'wallet_unavailable' };
+        const okH = await stockReduceHolding(uid, code, market, qty);
+        if (!okH) { try { store.applyDeltas(String(uid), { USDT: -netUsd }); } catch (e) {} return { ok: false, code: 400, error: 'insufficient_qty' }; }
+        const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [uid, code, market, symbol, (hold && hold.name) || name, 'sell', 'market', stockQty(qty), null, px, stockR8(pxUsd), stockQty(qty), feeUsd, netUsd, 0, 'filled', requestKey, now, now, now]);
+        try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: req.user.name || '', source: 'stocks' }); } catch (e) {}
+        stockTx(uid, 'stock_sell', netUsd, code, 'بيع ' + qty + ' ' + code + ' @ ' + px + ' ' + currency + ' — بعد العمولة ' + netUsd + ' USDT');
+        stockNotify(uid, 'تم تنفيذ أمر البيع', 'بعت ' + qty + ' ' + code + ' بسعر ' + px + ' ' + currency + ' — صافي المبلغ ' + netUsd + ' USDT (العمولة ' + feeUsd + ' USDT).');
+        return { ok: true, order: stockOrderOut(await stockRowById(ins.insertId)), message: 'تم تنفيذ البيع' };
+      }
+
+      // أمر محدّد: يبقى مفتوحاً. يشترط الشراء حجز قيمته بالـ USDT، والبيع حجز نفس الكمية من السهم.
+      if (side === 'buy') {
+        const reserveUsd = stockR8(qty * limitPrice * (pxUsd / px) * (1 + STOCK_FEE_RATE));
+        if (reserveUsd > 1e9) return { ok: false, code: 400, error: 'too_large' };
+        const avail = await stockAvailableUsdt(uid);
+        if (avail + 1e-6 < reserveUsd) return { ok: false, code: 400, error: 'insufficient_balance' };
+        const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [uid, code, market, symbol, name, 'buy', 'limit', stockQty(qty), limitPrice, null, null, 0, 0, 0, reserveUsd, 'open', requestKey, now, now, 0]);
+        return { ok: true, order: stockOrderOut(await stockRowById(ins.insertId)), message: 'تم حفظ أمر الشراء المحدّد' };
+      }
+      const hold = await stockHolding(uid, code, market);
+      const held = hold ? Number(hold.qty) || 0 : 0;
+      const reserved = await stockReservedQty(uid, code, market);
+      if (held - reserved + 1e-9 < qty) return { ok: false, code: 400, error: 'insufficient_qty' };
+      const [ins] = await pool.query('INSERT INTO stock_orders (user_id, code, market, symbol, name, side, order_type, qty, limit_price, fill_price, fill_price_usd, filled_qty, fee_usd, total_usd, reserve_usd, status, request_key, created_at, updated_at, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [uid, code, market, symbol, (hold && hold.name) || name, 'sell', 'limit', stockQty(qty), limitPrice, null, null, 0, 0, 0, 0, 'open', requestKey, now, now, 0]);
+      return { ok: true, order: stockOrderOut(await stockRowById(ins.insertId)), message: 'تم حفظ أمر البيع المحدّد' };
+    });
+    if (!result.ok) return res.status(result.code || 400).json({ ok: false, error: result.error });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, order: result.order, message: result.message || '', replayed: !!result.replayed });
+  } catch (e) {
+    console.error('[stocks/order]', e && e.message);
+    res.status(503).json({ ok: false, error: 'order_failed' });
+  }
+});
+
+/* ---- إلغاء أمر محدّد مفتوح (يُحرَّر الحجز فوراً) ---- */
+app.post('/api/stocks/trade/cancel', requireUser, async (req, res) => {
+  try {
+    await identitySchemaReady;
+    const uid = Number(req.user.uid);
+    const id = Number((req.body || {}).id);
+    if (!(id > 0)) return res.status(400).json({ ok: false, error: 'bad_order' });
+    const out = await stockTradeSerial(async () => {
+      const [rows] = await pool.query('SELECT id FROM stock_orders WHERE id = ? AND user_id = ? AND status = ? LIMIT 1', [id, uid, 'open']);
+      if (!rows.length) return { ok: false, code: 404, error: 'not_found' };
+      const [up] = await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'open'", [Date.now(), id, uid]);
+      if (!up.affectedRows) return { ok: false, code: 409, error: 'already_done' };
+      return { ok: true };
+    });
+    if (!out.ok) return res.status(out.code || 400).json({ ok: false, error: out.error });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('[stocks/cancel]', e && e.message);
+    res.status(503).json({ ok: false, error: 'cancel_failed' });
+  }
+});
+
+/* ---- مطابقة الأوامر المحدّدة: كل 20 ثانية تُفحص الأسعار وتُنفَّذ عند بلوغ السعر ---- */
+let _stockMatching = false;
+async function stockMatchOpenOrders() {
+  if (_stockMatching) return;
+  _stockMatching = true;
+  try {
+    await identitySchemaReady;
+    const [rows] = await pool.query("SELECT " + STOCK_ORDER_COLS + " FROM stock_orders WHERE status = 'open' AND order_type = 'limit' ORDER BY created_at ASC LIMIT 80");
+    if (!rows.length) return;
+    const groups = new Map();
+    for (const r of rows) {
+      const k = r.market + ':' + r.code;
+      if (!groups.has(k)) groups.set(k, { uid: r.user_id, market: r.market, code: r.code });
+    }
+    for (const g of groups.values()) {
+      const q = await stockQuote(g.uid, g.code, g.market, '');
+      if (!q) continue;
+      const px = q.price, pxUsd = q.priceUsd, currency = q.currency;
+      for (const r of rows) {
+        if (r.market !== g.market || r.code !== g.code) continue;
+        await stockTradeSerial(async () => {
+          const [cur] = await pool.query('SELECT ' + STOCK_ORDER_COLS + ' FROM stock_orders WHERE id = ? AND status = ? LIMIT 1', [r.id, 'open']);
+          if (!cur.length) return;
+          const o = cur[0];
+          const lim = Number(o.limit_price) || 0;
+          const qty = Number(o.qty) || 0;
+          const uid = Number(o.user_id);
+          const now = Date.now();
+          if (o.side === 'buy') {
+            if (!(px <= lim + 1e-9)) return;
+            const grossUsd = pxUsd * qty;
+            const feeUsd = stockR8(grossUsd * STOCK_FEE_RATE);
+            const totalUsd = stockR8(grossUsd + feeUsd);
+            if (totalUsd > Number(o.reserve_usd) * 1.005 + 0.000001) return; // حماية إضافية (سماحية تقلّب سعر الصرف)
+            const su = store.findUserById(String(uid));
+            const bal = Number((su && su.balances || {}).USDT) || 0;
+            const spotLocked = Number((lockedBalances(uid) || {}).USDT) || 0;
+            if (bal - spotLocked + 1e-6 < totalUsd) {
+              await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ?", [now, o.id]);
+              stockNotify(uid, 'أُلغي أمر معلّق', 'تعذّر تنفيذ أمر ' + (o.side === 'buy' ? 'الشراء' : 'البيع') + ' المحدّد لعدم كفاية الرصيد المتاح.', 'trade');
+              return;
+            }
+            const u = store.applyDeltas(String(uid), { USDT: -totalUsd });
+            if (!u) {
+              await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ?", [now, o.id]);
+              return;
+            }
+            await stockAddHolding(uid, o.code, o.market, o.symbol || '', o.name || o.code, qty, pxUsd, feeUsd);
+            await pool.query("UPDATE stock_orders SET status = 'filled', fill_price = ?, fill_price_usd = ?, filled_qty = ?, fee_usd = ?, total_usd = ?, reserve_usd = 0, updated_at = ?, filled_at = ? WHERE id = ?", [px, stockR8(pxUsd), stockQty(qty), feeUsd, totalUsd, now, now, o.id]);
+            try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: '', source: 'stocks' }); } catch (e) {}
+            stockTx(uid, 'stock_buy', -totalUsd, o.code, 'تنفيذ أمر شراء محدّد: ' + qty + ' ' + o.code + ' @ ' + px + ' ' + currency);
+            stockNotify(uid, 'تم تنفيذ أمرك المعلّق', 'تم شراء ' + qty + ' ' + o.code + ' بسعر ' + px + ' ' + currency + ' — الإجمالي ' + totalUsd + ' USDT.');
+            return;
+          }
+          // sell limit
+          if (!(px >= lim - 1e-9)) return;
+          const hold = await stockHolding(uid, o.code, o.market);
+          const held = hold ? Number(hold.qty) || 0 : 0;
+          const reservedAll = await stockReservedQty(uid, o.code, o.market);
+          if (held - (reservedAll - qty) + 1e-9 < qty) {
+            await pool.query("UPDATE stock_orders SET status = 'canceled', reserve_usd = 0, updated_at = ? WHERE id = ?", [now, o.id]);
+            stockNotify(uid, 'أُلغي أمر معلّق', 'تعذّر تنفيذ أمر البيع المحدّد لعدم كفاية الكمية المتاحة.', 'trade');
+            return;
+          }
+          const grossUsd = pxUsd * qty;
+          const feeUsd = stockR8(grossUsd * STOCK_FEE_RATE);
+          const netUsd = stockR8(grossUsd - feeUsd);
+          if (netUsd < 0) return;
+          const u = store.applyDeltas(String(uid), { USDT: netUsd });
+          if (!u) return;
+          const okH = await stockReduceHolding(uid, o.code, o.market, qty);
+          if (!okH) { try { store.applyDeltas(String(uid), { USDT: -netUsd }); } catch (e) {} return; }
+          await pool.query("UPDATE stock_orders SET status = 'filled', fill_price = ?, fill_price_usd = ?, filled_qty = ?, fee_usd = ?, total_usd = ?, reserve_usd = 0, updated_at = ?, filled_at = ? WHERE id = ?", [px, stockR8(pxUsd), stockQty(qty), feeUsd, netUsd, now, now, o.id]);
+          try { recordCommission({ amount: feeUsd, currency: 'USDT', userId: uid, userName: '', source: 'stocks' }); } catch (e) {}
+          stockTx(uid, 'stock_sell', netUsd, o.code, 'تنفيذ أمر بيع محدّد: ' + qty + ' ' + o.code + ' @ ' + px + ' ' + currency);
+          stockNotify(uid, 'تم تنفيذ أمرك المعلّق', 'تم بيع ' + qty + ' ' + o.code + ' بسعر ' + px + ' ' + currency + ' — صافي المبلغ ' + netUsd + ' USDT.');
+        });
+      }
+    }
+  } catch (e) { console.warn('[stocks/matcher]', e && e.message); }
+  finally { _stockMatching = false; }
+}
+setInterval(function () { stockMatchOpenOrders(); }, 20000).unref?.();
+
+/* ---- إعدادات سريعة (العمولة) ---- */
+app.get('/api/stocks/trade/config', requireUser, async (req, res) => {
+  let fx = 0;
+  try { fx = await stockHkdUsd(); } catch (e) {}
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, feeRate: STOCK_FEE_RATE, currency: 'USDT', fx: { HKDUSD: fx } });
+});
+
+
 // ---- Static frontend ----
 // تخزين المتصفّح: الأصول الثابتة (صور/CSS/JS/خطوط) تُخزّن أسبوعاً فيالمتصفّح
 // فلا يُعاد تحميلها عند الزيارة العائدة (أكبر توفير لأن الصور كثيرة وثقيلة).
@@ -8130,8 +10488,7 @@ function tokenFromRequest(req) {
 async function pageIsAuthed(req) {
   const tok = verifyUserToken(tokenFromRequest(req));
   if (!tok) return false;
-  const activeSid = getActiveSid(tok.id);
-  if (!activeSid || !tok.sid || tok.sid !== activeSid) return false;   // جهاز آخر سجّل دخوله
+  if (!sidAccepted(tok.id, tok.sid)) return false;   // جهاز آخر سجّل دخوله
   try {
     const dbu = await dbGetUserById(tok.id);
     if (!dbu) return false;
@@ -8175,6 +10532,7 @@ app.use((req,res,next)=>{
     if(['deposit.html','withdraw.html','wallet.html','futures.html'].includes(name)&&!html.includes('account-theme.js'))html=html.replace(/<\/head\s*>/i,'<script src="account-theme.js?v=final-20261211-3" defer></script></head>');
     if(name==='index.html'&&!html.includes('account-balance-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="account-balance-client.js?v=final-20261211-3"></script></body>');
     if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
+    if(!html.includes('platform-freeze.js'))html=html.replace(/<\/body\s*>/i,'<script src="platform-freeze.js?v=freeze-1"></script></body>');
     if(['markets.html','trading.html'].includes(name)&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
     if(name==='trading.html'){
       if(!html.includes('trading-pairs-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="trading-pairs-client.js?v=pairs-7"></script></body>');
@@ -8191,7 +10549,7 @@ app.use(express.static(join(__dirname, 'public'), {
   lastModified: true,
   maxAge: '7d',
   setHeaders: (res, filePath) => {
-    if (/\.html?$/i.test(filePath)) {
+    if (/\.html?$/i.test(filePath) || /\.(js|css|json)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache');
     } else {
       res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
@@ -8325,7 +10683,7 @@ app.post('/api/auth/reset-password', strictLimiter, async (req, res) => {
     try { logSecurity(req, { user: { id: String(user.id), uid: user.id, name: user.name || user.username || user.email, email: user.email }, kind: 'password_reset_done', severity: 'warning', detail: 'تمّت إعادة تعيين كلمة المرور بنجاح' }); } catch (e) {}
     try { await sendMail({ to: user.email, subject: 'تم تغيير كلمة المرور - Apex', text: 'تمّ تغيير كلمة مرور حسابك بنجاح. إن لم تكن أنت من قام بذلك، تواصل مع الدعم فوراً.' }); } catch (e) {}
     try { _resetOtpChannel.delete(email); } catch (e) {}
-    try { setActiveSid(user.id, b64url(randomBytes(24))); } catch (e) {}
+    try { revokeActiveSid(user.id); } catch (e) {}
     res.json({ ok: true });
   } catch (err) {
     console.error('reset-password error:', err.message);
