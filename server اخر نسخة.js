@@ -157,7 +157,7 @@ const PERSIST_FILES = [
   'apex-ops.json', 'apex-commission.json', 'apex-apx.json',
   'apex-admin-2fa.json', 'apex-orderalerts.json',
   'apex-sessions.json', 'apex-balance-audit.json', 'apex-adminalerts.json',
-  'apex-recovery-audit.json',
+  'apex-recovery-audit.json', 'apex-platform.json',
 ];
 // ملفات "سوقية" بحجم كبير تتغير باستمرار. المستخدم يُدير السوق من سيرفره
 // الخاص (apes لا يأتي من Binance)، فهذا الملف ضروري ولا يجوز فقدانه —
@@ -167,12 +167,43 @@ const MARKET_VOLATILE_FILES = []; // لا نستثني أي ملف من الأم
 const MARKET_THROTTLE_MS = 5 * 60 * 1000;
 const _marketLastSave = {};
 function _persistHash(s) {return fingerprint(s);}
-function _persistDbConfig() {
+
+// ============================================================
+//  حسابات قاعدة البيانات — حسابان: أساسي (DB_*) واحتياطي (DB2_*)
+//  لو خلصت حصة الحساب الأساسي (مساحة/اتصالات/توقّف الخدمة) ينتقل
+//  السيرفر تلقائياً للحساب الثاني، والأدمن يقدر يبدّل يدوياً من
+//  صفحة «إيقاف المنصة» في لوحة الإدارة.
+// ============================================================
+function _dbAccFromEnv(prefix, label) {
+  const host = String(process.env[prefix + 'HOST'] || '').trim();
+  if (!host) return null;
   return {
-    host: process.env.DB_HOST, port: process.env.DB_PORT,
-    user: process.env.DB_USER, password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME, ssl: { rejectUnauthorized: true },
+    name: label, host,
+    port: Number(process.env[prefix + 'PORT']) || 3306,
+    user: process.env[prefix + 'USER'],
+    password: process.env[prefix + 'PASSWORD'],
+    database: process.env[prefix + 'NAME'],
+    ssl: { rejectUnauthorized: true },
   };
+}
+const DB_ACCOUNTS = (() => {
+  const out = [];
+  const a = _dbAccFromEnv('DB_', 'الحساب الأساسي'); if (a) out.push(a);
+  const b = _dbAccFromEnv('DB2_', 'الحساب الاحتياطي'); if (b) out.push(b);
+  return out;
+})();
+const DB_ACTIVE_FILE = join(DATA_DIR, 'db-active.json');
+let dbActiveIdx = (() => {
+  try { const j = JSON.parse(readFileSync(DB_ACTIVE_FILE, 'utf8')); const i = Number(j && j.idx); if (Number.isInteger(i) && i >= 0 && i < DB_ACCOUNTS.length) return i; } catch (_) {}
+  const env = Number(process.env.DB_ACTIVE);
+  if (Number.isInteger(env) && env >= 1 && env <= DB_ACCOUNTS.length) return env - 1;
+  return 0;
+})();
+const dbRuntime = { lastError: null, switchedAt: 0, switches: 0 };
+function _dbSaveActive() { try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(DB_ACTIVE_FILE, JSON.stringify({ idx: dbActiveIdx, at: Date.now() })); } catch (_) {} }
+function _persistDbConfig(idx) {
+  const a = DB_ACCOUNTS[idx == null ? dbActiveIdx : idx] || DB_ACCOUNTS[0] || {};
+  return { host: a.host, port: a.port, user: a.user, password: a.password, database: a.database, ssl: a.ssl || { rejectUnauthorized: true } };
 }
 const _lastSnapshotHash = {};
 const _snapshotBaseline=new Map();
@@ -225,9 +256,13 @@ function _snapshotWouldWipe(existing, incoming) {
 }
 async function restoreDataFromDb() {
   let conn;
+  const _tries = DB_ACCOUNTS.length ? [dbActiveIdx, ...DB_ACCOUNTS.map((_, i) => i).filter(i => i !== dbActiveIdx)] : [0];
+  let _lastErr = null;
+  for (let _ti = 0; _ti < _tries.length; _ti++) {
+  const _dbIdx = _tries[_ti];
   try {
     mkdirSync(DATA_DIR, { recursive: true });
-    conn = await mysql.createConnection(_persistDbConfig());
+    conn = await mysql.createConnection(_persistDbConfig(_dbIdx));
     await conn.query('CREATE TABLE IF NOT EXISTS kv_store (k VARCHAR(190) PRIMARY KEY, v LONGTEXT, updated_at BIGINT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
     const [rows] = await conn.query('SELECT k, v FROM kv_store WHERE k IN ('+PERSIST_FILES.map(()=>'?').join(',')+')',PERSIST_FILES);
     let restored = 0;
@@ -255,10 +290,15 @@ async function restoreDataFromDb() {
       _lastSnapshotHash[r.k] = _persistHash(shouldRestore ? incoming : (cur || incoming));
     }
     console.log('[persist] استُعيد من قاعدة البيانات:', restored, 'ملف');
+    return;
   } catch (e) {
-    throw new Error('wallet_database_restore_failed: '+e.message);
+    _lastErr = e;
+    if (conn) { try { await conn.end(); } catch (_) {} conn = null; }
+    if (_ti < _tries.length - 1) { dbActiveIdx = _tries[_ti + 1]; _dbSaveActive(); console.warn('[db] تعذّر الاتصال بالحساب رقم ' + (_dbIdx + 1) + ' → التحويل للحساب رقم ' + (dbActiveIdx + 1) + ':', e.message); continue; }
+    throw new Error('wallet_database_restore_failed: '+(_lastErr && _lastErr.message));
   } finally {
     if (conn) { try { await conn.end(); } catch (e) {} }
+  }
   }
 }
 // الاستعادة تتم قبل تهيئة أي مخزن حتى يقرأ المخزن الملفات المستعادة
@@ -516,14 +556,38 @@ function ledgerKind(d, method) {
   return 'adj';
 }
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST,
-  port: process.env.DB_PORT,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
-  ssl: { rejectUnauthorized: true }
-  
+const _dbPools = DB_ACCOUNTS.map(a => mysql.createPool({ host: a.host, port: a.port, user: a.user, password: a.password, database: a.database, ssl: a.ssl, waitForConnections: true, connectionLimit: 10 }));
+if (!_dbPools.length) throw new Error('DB_CONFIG_MISSING');
+function _dbErrIsQuota(e) {
+  const code = String((e && e.code) || '');
+  const msg = String((e && e.message) || '').toLowerCase();
+  if (['ER_RECORD_FILE_FULL','ER_DISK_FULL','ER_CON_COUNT_ERROR','ER_OUT_OF_SORTMEMORY','ER_HOST_IS_BLOCKED','ER_HOST_NOT_PRIVILEGED','ER_ACCESS_DENIED_ERROR','ER_SERVER_SHUTDOWN','PROTOCOL_CONNECTION_LOST','ECONNREFUSED','ECONNRESET','ETIMEDOUT','ENOTFOUND','EHOSTUNREACH','EPIPE'].includes(code)) return true;
+  return /quota|disk full|no space|too many connections|max_user_connections|user .* exceeded|connection limit|out of memory|read only|service (is )?(unavailable|suspended|paused)|storage/.test(msg);
+}
+async function _dbRun(method, args) {
+  const idx = dbActiveIdx;
+  try { return await _dbPools[idx][method](...args); }
+  catch (e) {
+    if (DB_ACCOUNTS.length > 1 && _dbErrIsQuota(e)) {
+      const next = (idx + 1) % DB_ACCOUNTS.length;
+      console.warn('[db-failover] تعذّر على ' + DB_ACCOUNTS[idx].name + ' (' + (e.code || e.message) + ') → التحويل إلى ' + DB_ACCOUNTS[next].name);
+      dbActiveIdx = next; _dbSaveActive();
+      dbRuntime.lastError = { code: String(e.code || ''), message: String(e.message || '').slice(0, 200), at: Date.now(), from: idx };
+      dbRuntime.switchedAt = Date.now(); dbRuntime.switches++;
+      return await _dbPools[next][method](...args);
+    }
+    throw e;
+  }
+}
+const pool = new Proxy({}, {
+  get(_, prop) {
+    if (prop === 'query' || prop === 'execute' || prop === 'getConnection') return (...a) => _dbRun(prop, a);
+    if (prop === 'end') return () => Promise.all(_dbPools.map(p => p.end().catch(() => {})));
+    if (prop === '__isDbFailoverProxy') return true;
+    const p = _dbPools[dbActiveIdx] || _dbPools[0];
+    const v = p[prop];
+    return typeof v === 'function' ? v.bind(p) : v;
+  }
 });
 
 const sqlTransferMeter=createSqlTransferMeter(pool);
@@ -2686,6 +2750,163 @@ const strictLimiter = rateLimit({
 app.use('/api/', apiLimiter);
 app.use(adminLive.observe);
 app.get('/api/admin/live', requireAdmin, adminLive.stream);
+
+// ============================================================
+//  إيقاف المنصة (زر في لوحة الأدمن)
+//  يوقف: الإيداع/السحب/التحويل/التحويل الداخلي/التحويل للعقود/
+//  التداول/العقود/النسخ/الأسهم/عملة APX/التوقّعات.
+//  بلا أي مساس بالبيانات: كل شي يبقى محفوظاً كما هو، وبمجرد رفع
+//  الإيقاف يرجع كل شي طبيعي. السبب اختياري: لو الأدمن كتبه يظهر
+//  للمستخدمين، ولو تركه فاضي يتوقف كل شي بصمت بلا أي رسالة.
+// ============================================================
+const PLATFORM_FILE = join(DATA_DIR, 'apex-platform.json');
+let platformState = (() => {
+  try { const j = JSON.parse(readFileSync(PLATFORM_FILE, 'utf8')); return { frozen: !!j.frozen, reason: String(j.reason || '').slice(0, 500), since: Number(j.since) || 0, updatedAt: Number(j.updatedAt) || 0 }; }
+  catch (_) { return { frozen: false, reason: '', since: 0, updatedAt: 0 }; }
+})();
+function _platformPublic() { return { frozen: !!platformState.frozen, reason: platformState.frozen ? (platformState.reason || '') : '', since: platformState.frozen ? platformState.since : 0 }; }
+function _savePlatformState() {
+  try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(PLATFORM_FILE, JSON.stringify(platformState)); } catch (_) {}
+  try { snapshotDataToDb(false, ['apex-platform.json']).catch(() => {}); } catch (_) {}
+}
+const FROZEN_BLOCK_PATHS = [
+  /^\/api\/orders(\/|$)/,
+  /^\/api\/wallet\/[^/]+\/buy$/,
+  /^\/api\/wallet\/withdraw(\/|$)/,
+  /^\/api\/wallet\/transfer(\/|$)/,
+  /^\/api\/wallet\/transfer-internal$/,
+  /^\/api\/wallet\/convert$/,
+  /^\/api\/convert(\/|$)/,
+  /^\/api\/wallet\/futures\/apply$/,
+  /^\/api\/wallet\/apply$/,
+  /^\/api\/wallet\/fee$/,
+  /^\/api\/futures\/state$/,
+  /^\/api\/apx\/trade$/,
+  /^\/api\/apx\/notify$/,
+  /^\/api\/predict\/order$/,
+  /^\/api\/predict\/sell$/,
+  /^\/api\/predict-pool\/bet$/,
+  /^\/api\/copy\/(apply|fund|start|trade|room\/open|room\/close|settle|stop)$/,
+  /^\/api\/stocks\/trade\/(order|cancel)$/,
+];
+app.use((req, res, next) => {
+  if (!platformState.frozen) return next();
+  const m = String(req.method || '').toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return next();
+  const p = String(req.path || '');
+  if (p.startsWith('/api/admin/')) return next();
+  if (!FROZEN_BLOCK_PATHS.some(re => re.test(p))) return next();
+  res.setHeader('Cache-Control', 'no-store');
+  const out = { error: 'platform_frozen' };
+  if (platformState.reason) out.message = platformState.reason;
+  return res.status(423).json(out);
+});
+app.get('/api/platform-status', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(_platformPublic()); });
+
+/* ===== أدمن: إيقاف/تشغيل المنصة + حسابات قاعدة البيانات ===== */
+function _dbAccountsView() {
+  return {
+    active: dbActiveIdx,
+    accounts: DB_ACCOUNTS.map((a, i) => ({ idx: i, name: a.name, host: String(a.host || '').replace(/^(.{3}).*(.{4})$/, '$1***$2'), database: a.database, active: i === dbActiveIdx })),
+    lastError: dbRuntime.lastError, switchedAt: dbRuntime.switchedAt, switches: dbRuntime.switches,
+  };
+}
+app.get('/api/admin/platform-freeze', requireAdmin, (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ ...platformState, db: _dbAccountsView() }); });
+app.post('/api/admin/platform-freeze', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const want = b.frozen === true || b.frozen === 'true' || b.frozen === 1 || b.frozen === '1';
+  const reason = String(b.reason == null ? '' : b.reason).trim().slice(0, 500);
+  if (want) { if (!platformState.frozen) platformState.since = Date.now(); platformState.frozen = true; platformState.reason = reason; }
+  else { platformState.frozen = false; platformState.reason = ''; platformState.since = 0; }
+  platformState.updatedAt = Date.now();
+  _savePlatformState();
+  try { logOps(req, { category: 'admin', kind: want ? 'platform_freeze' : 'platform_unfreeze', status: want ? 'warning' : 'ok', detail: want ? ('إيقاف المنصة' + (reason ? ' — السبب: ' + reason : ' (صامت بلا رسالة)')) : 'تشغيل المنصة' }); } catch (_) {}
+  res.json({ ok: true, ...platformState, db: _dbAccountsView() });
+});
+app.post('/api/admin/db/switch', requireAdmin, async (req, res) => {
+  const idx = Number((req.body || {}).idx);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= DB_ACCOUNTS.length) return res.status(400).json({ error: 'bad_account' });
+  try { const c = await mysql.createConnection(_persistDbConfig(idx)); await c.query('SELECT 1'); await c.end(); }
+  catch (e) { return res.status(503).json({ error: 'account_unreachable', message: String(e.message || '').slice(0, 120) }); }
+  dbActiveIdx = idx; _dbSaveActive(); dbRuntime.switchedAt = Date.now();
+  try { logOps(req, { category: 'admin', kind: 'db_switch', detail: 'تبديل حساب قاعدة البيانات إلى ' + DB_ACCOUNTS[idx].name }); } catch (_) {}
+  res.json({ ok: true, db: _dbAccountsView() });
+});
+const _dbCopy = { running: false, from: null, to: null, table: '', done: 0, total: 0, rows: 0, startedAt: 0, finishedAt: 0, error: '', ok: false };
+async function _dbCopyRun(from, to) {
+  let src = null, dst = null;
+  try {
+    src = await mysql.createConnection(_persistDbConfig(from));
+    dst = await mysql.createConnection(_persistDbConfig(to));
+    await dst.query('SET FOREIGN_KEY_CHECKS=0');
+    const [tabs] = await src.query("SELECT TABLE_NAME AS t FROM information_schema.tables WHERE table_schema = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
+    _dbCopy.total = tabs.length;
+    for (const row of tabs) {
+      const t = String(row.t || row.TABLE_NAME || '').replace(/`/g, '');
+      if (!t) continue;
+      _dbCopy.table = t;
+      const [[cr]] = await src.query('SHOW CREATE TABLE `' + t + '`');
+      const ddl = String(cr['Create Table'] || '');
+      const [colsRows] = await src.query('SHOW COLUMNS FROM `' + t + '`');
+      const cols = colsRows.filter(c => !/GENERATED/i.test(String(c.Extra || ''))).map(c => String(c.Field));
+      const colSql = cols.map(c => '`' + c.replace(/`/g, '') + '`').join(',');
+      const [rows] = await src.query({ sql: 'SELECT ' + colSql + ' FROM `' + t + '`', rowsAsArray: true });
+      await dst.query(ddl.replace(/^CREATE TABLE/i, 'CREATE TABLE IF NOT EXISTS'));
+      await dst.query('DELETE FROM `' + t + '`');
+      for (let i = 0; i < rows.length; i += 200) {
+        await dst.query('INSERT INTO `' + t + '` (' + colSql + ') VALUES ?', [rows.slice(i, i + 200)]);
+      }
+      _dbCopy.rows += rows.length; _dbCopy.done++;
+    }
+    await dst.query('SET FOREIGN_KEY_CHECKS=1');
+    _dbCopy.ok = true;
+  } catch (e) {
+    _dbCopy.error = String((e && e.message) || e).slice(0, 200);
+    try { if (dst) await dst.query('SET FOREIGN_KEY_CHECKS=1'); } catch (_) {}
+  } finally {
+    try { if (src) await src.end(); } catch (_) {}
+    try { if (dst) await dst.end(); } catch (_) {}
+    _dbCopy.running = false; _dbCopy.finishedAt = Date.now();
+  }
+}
+app.post('/api/admin/db/copy', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const from = Number(b.from), to = Number(b.to);
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from === to || from < 0 || to < 0 || from >= DB_ACCOUNTS.length || to >= DB_ACCOUNTS.length) return res.status(400).json({ error: 'bad_accounts' });
+  if (_dbCopy.running) return res.status(409).json({ error: 'copy_running', copy: { ..._dbCopy } });
+  Object.assign(_dbCopy, { running: true, from, to, table: '', done: 0, total: 0, rows: 0, startedAt: Date.now(), finishedAt: 0, error: '', ok: false });
+  _dbCopyRun(from, to);
+  res.json({ ok: true, started: true, copy: { ..._dbCopy } });
+});
+app.get('/api/admin/db/copy/status', requireAdmin, (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ ..._dbCopy }); });
+app.get('/api/admin/db/export', requireAdmin, async (req, res) => {
+  let conn = null;
+  try {
+    const cfg = _persistDbConfig();
+    conn = await mysql.createConnection(cfg);
+    const [tabs] = await conn.query("SELECT TABLE_NAME AS t FROM information_schema.tables WHERE table_schema = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="apex-db-' + Date.now() + '.json"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.write('{"version":1,"exportedAt":' + Date.now() + ',"database":' + JSON.stringify(cfg.database || '') + ',"tables":{');
+    let first = true;
+    for (const row of tabs) {
+      const t = String(row.t || row.TABLE_NAME || '').replace(/`/g, '');
+      if (!t) continue;
+      const [[cr]] = await conn.query('SHOW CREATE TABLE `' + t + '`');
+      const [colsRows] = await conn.query('SHOW COLUMNS FROM `' + t + '`');
+      const cols = colsRows.map(c => String(c.Field));
+      const [rows] = await conn.query({ sql: 'SELECT * FROM `' + t + '`', rowsAsArray: true });
+      res.write((first ? '' : ',') + JSON.stringify(t) + ':{"create":' + JSON.stringify(String(cr['Create Table'] || '')) + ',"columns":' + JSON.stringify(cols) + ',"rows":[');
+      for (let i = 0; i < rows.length; i++) res.write((i ? ',' : '') + JSON.stringify(rows[i]));
+      res.write(']}');
+      first = false;
+    }
+    res.end('}}');
+  } catch (e) {
+    try { if (!res.headersSent) res.status(503).json({ error: 'export_failed', message: String(e.message || '').slice(0, 150) }); else res.end(); } catch (_) {}
+  } finally { try { if (conn) await conn.end(); } catch (_) {} }
+});
 const authSecurity=createAuthSecurity({pool});
 app.get('/api/auth/security-config',strictLimiter,(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(authSecurity.config());});
 /* التحقق الأمني (Turnstile): يُفرض فقط عند إعداده على السيرفر.
@@ -3048,6 +3269,9 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
 
   app.post('/api/predict/order', pdwAuth, async function (req, res) {
     try {
+      /* النظام القديم (أسهم توقع تدفع $1 للسهم) كان يخلق أرباحاً من المنصة بلا تمويل من اللاعبين — متوقّف.
+         التوقّع صار عبر «مجمّع التوقعات» /api/predict-pool/bet حيث الأرباح من مجاميع اللاعبين فقط. */
+      return res.status(410).json({ ok: false, error: 'legacy_predict_disabled', message: 'صار التوقّع عبر المجمّع — اختار النتيجة من البطاقة، والأرباح تُدفع من مجاميع اللاعبين فقط.' });
       const uid = String(req.user.id);
       const b = req.body || {};
       const matchId = String(b.id || '').trim();
@@ -3080,6 +3304,7 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
 
   app.post('/api/predict/sell', pdwAuth, async function (req, res) {
     try {
+      return res.status(410).json({ ok: false, error: 'legacy_predict_disabled', message: 'بيع أسهم التوقع القديمة متوقّف — التوقعات الجديدة عبر المجمّع.' });
       const uid = String(req.user.id);
       const b = req.body || {};
       const st = pdwLoad();
@@ -5984,6 +6209,69 @@ app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportRe
       const [rows] = await pool.query('SELECT id, match_id, league, title, total_pool, fee_rate, fee_amount, payout_pool, created_at FROM prediction_pool_admin_fees ORDER BY created_at DESC LIMIT ?', [limit]);
       res.setHeader('Cache-Control', 'no-store');
       res.json({ ok: true, fees: rows.map((r) => ({ id: r.id, matchId: r.match_id, league: r.league, title: r.title, totalPool: Number(r.total_pool) || 0, feeRate: Number(r.fee_rate) || 0, feeAmount: Number(r.fee_amount) || 0, payoutPool: Number(r.payout_pool) || 0, createdAt: Number(r.created_at) || 0 })) });
+    } catch (e) { ppFail(res, e); }
+  });
+
+  /* ---------- جدول توزيع الأرباح والعمولات لكل مباراة (دالة نقيّة لتسهيل الاختبار) ---------- */
+  function ppBuildDistribution(ms, agg, usersMap) {
+    const byM = new Map();
+    (agg || []).forEach((a) => {
+      let g = byM.get(a.match_id);
+      if (!g) { g = { picks: {}, betCount: 0, staked: 0, paid: 0, winners: 0, losers: 0, refundedBets: 0, refundedAmount: 0 }; byM.set(a.match_id, g); }
+      const n = Number(a.n) || 0, amt = Number(a.amt) || 0, pay = Number(a.pay) || 0;
+      g.betCount += n; g.staked += amt; g.paid += pay;
+      const key = PP_PICKS.includes(a.pick) ? a.pick : String(a.pick || '');
+      const pk = g.picks[key] || (g.picks[key] = { amount: 0, payout: 0, bets: 0, winners: 0 });
+      pk.amount += amt; pk.payout += pay; pk.bets += n;
+      if (a.status === 'won') { g.winners += n; pk.winners += n; }
+      else if (a.status === 'lost') g.losers += n;
+      else if (a.status === 'refunded') { g.refundedBets += n; g.refundedAmount += amt; }
+    });
+    const r8 = (x) => Math.round((Number(x) || 0) * 1e8) / 1e8;
+    return (ms || []).map((m) => {
+      const g = byM.get(m.match_id) || { picks: {}, betCount: 0, staked: 0, paid: 0, winners: 0, losers: 0, refundedBets: 0, refundedAmount: 0 };
+      const totalPool = Number(m.total_pool) || 0;
+      const feeAmount = m.fee_amount != null ? Number(m.fee_amount) : 0;
+      const payoutPool = m.payout_pool != null ? Number(m.payout_pool) : Math.max(0, totalPool - feeAmount);
+      const noWinner = String(m.status) !== 'void' && totalPool > 0 && payoutPool <= 0;
+      const pk = (k) => { const x = g.picks[k] || {}; return { amount: r8(x.amount || 0), payout: r8(x.payout || 0), bets: x.bets || 0, winners: x.winners || 0 }; };
+      return {
+        matchId: m.match_id, title: (m.home_name || '') + ' × ' + (m.away_name || ''), league: m.league || '',
+        kickoff: Number(m.kickoff_at) || 0, settledAt: Number(m.settled_at) || 0,
+        status: m.status || 'finished', winner: m.winner || null, noWinner,
+        score: (m.score_home != null && m.score_away != null) ? [Number(m.score_home), Number(m.score_away)] : null,
+        totalPool: r8(totalPool), feeRate: m.fee_rate != null ? Number(m.fee_rate) : null,
+        feeAmount: r8(feeAmount), payoutPool: r8(payoutPool), platformNet: r8(feeAmount),
+        staked: r8(g.staked), paid: r8(g.paid), betCount: g.betCount,
+        winners: g.winners, losers: g.losers, refundedBets: g.refundedBets, refundedAmount: r8(g.refundedAmount),
+        users: Number((usersMap || {})[m.match_id] || 0),
+        picks: { home: pk('home'), draw: pk('draw'), away: pk('away') }
+      };
+    });
+  }
+
+  app.get('/api/admin/predict-pool/distribution', requireAdmin, async (req, res) => {
+    try {
+      await ppInit();
+      const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 60));
+      const [ms] = await pool.query('SELECT match_id, league, home_name, away_name, kickoff_at, status, score_home, score_away, total_pool, fee_rate, fee_amount, payout_pool, winner, settled_at FROM prediction_pool_matches WHERE settled_at IS NOT NULL ORDER BY settled_at DESC LIMIT ?', [limit]);
+      let agg = [], usersMap = {};
+      if (ms.length) {
+        const ids = ms.map((m) => m.match_id);
+        const [a1] = await pool.query("SELECT match_id, pick, status, COUNT(*) AS n, COALESCE(SUM(amount),0) AS amt, COALESCE(SUM(payout),0) AS pay FROM prediction_pool_bets WHERE match_id IN (?) GROUP BY match_id, pick, status", [ids]);
+        agg = a1 || [];
+        const [a2] = await pool.query('SELECT match_id, COUNT(DISTINCT user_id) AS n FROM prediction_pool_bets WHERE match_id IN (?) GROUP BY match_id', [ids]);
+        (a2 || []).forEach((u) => { usersMap[u.match_id] = Number(u.n) || 0; });
+      }
+      const rows = ppBuildDistribution(ms, agg, usersMap);
+      const totals = rows.reduce((t, r) => {
+        t.totalPool += r.totalPool; t.feeAmount += r.feeAmount; t.payoutPool += r.payoutPool;
+        t.paid += r.paid; t.staked += r.staked; t.bets += r.betCount; t.winners += r.winners; t.losers += r.losers;
+        t.noWinnerMatches += r.noWinner ? 1 : 0; t.matches += 1; return t;
+      }, { totalPool: 0, feeAmount: 0, payoutPool: 0, paid: 0, staked: 0, bets: 0, winners: 0, losers: 0, noWinnerMatches: 0, matches: 0 });
+      Object.keys(totals).forEach((k) => { totals[k] = Math.round(totals[k] * 1e8) / 1e8; });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, rows, totals, asOf: Date.now() });
     } catch (e) { ppFail(res, e); }
   });
 
@@ -9397,12 +9685,19 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
     const hasArabic=/[\u0621-\u064A]/.test(password),hasLatin=/[A-Za-z]/.test(password);
     if(!(hasArabic&&!hasLatin)&&(!/[A-Z]/.test(password)||!/[a-z]/.test(password)))return res.status(400).json({error:'weak_password'});
     if(!/[0-9]/.test(password)||!/[^A-Za-z0-9\u0621-\u064A\s]/.test(password))return res.status(400).json({error:'weak_password'});
-    if(req.body.legalAccepted!==true||req.body.riskAccepted!==true||req.body.legalVersion!=='1.2')return res.status(400).json({error:'consent_required'});
+    {const _bt=v=>v===true||v==='true'||v===1||v==='1';const _rb=req.body||{};const _legal=_bt(_rb.legalAccepted)||_bt(_rb.termsAccepted)||_bt(_rb.acceptTerms)||_bt(_rb.agreeTerms)||_bt(_rb.consentAccepted)||_bt(_rb.agree)||_bt(_rb.legal);const _risk=_bt(_rb.riskAccepted)||_bt(_rb.riskAck)||_bt(_rb.acceptRisk)||_bt(_rb.riskAgreed)||_bt(_rb.risk);const _ver=String(_rb.legalVersion||_rb.termsVersion||'1.2').trim()||'1.2';if(!_legal||!_risk||_ver!=='1.2')return res.status(400).json({error:'consent_required'});}
     const emailNorm=email.trim().toLowerCase(),cleanName=name.trim(),cleanCountry=String(country||'').trim().slice(0,80);
     const docType=ID_DOC_TYPES.has(idDocType)?idDocType:null;
     const img=await validIdImage(idImage);if(!img||!docType)return res.status(400).json({error:'bad_id_image'});
     const existing=await dbGetUserByEmail(emailNorm);if(existing)return res.status(409).json({error:'email_exists'});
-    const face=await authSecurity.prepareFace(req.body,img);
+    // صورة الوجه (سيلفي): auth-security يطلبها فقط إذا الصفحة أرسلت موافقة/صورة وجه.
+    // الصفحات التي لا ترسلها (أو نسخة قديمة محفوظة في المتصفح) لا تُرفض بـ400:
+    // يُسجَّل الحساب وتُحفظ حالته faceStatus='not_submitted' للمراجعة اليدوية.
+    let face=null,faceSkipped=false;
+    try{face=await authSecurity.prepareFace(req.body,img);}
+    catch(fe){const _fc=String((fe&&(fe.publicCode||fe.code))||'').toLowerCase();
+      if(fe&&Number(fe.status)===400&&/face/.test(_fc)){faceSkipped=true;face={status:'not_submitted'};console.warn('[register/face-skip]',_fc);}
+      else throw fe;}
     // Face capture or a provider score never grants financial approval.
     const status='pending';const passwordHash=hashPassword(password);
     conn=await pool.getConnection();await conn.beginTransaction();
@@ -9420,7 +9715,7 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
       if(referrerId)await conn.query("INSERT INTO referrals (referrer_id,referred_id,code,status,created_at) VALUES (?,?,?,?,?)",[referrerId,uid,refCode,'pending',Date.now()]);
     }catch(e){console.warn('[register/referral]',e&&e.message);}
     await conn.query('INSERT INTO id_documents (user_id,doc_type,image) VALUES (?,?,?)',[uid,docType,img]);
-    await authSecurity.storeFace(conn,uid,face);
+    if(!faceSkipped){try{await authSecurity.storeFace(conn,uid,face);}catch(sf){console.warn('[register/storeFace]',sf&&sf.message);}}
     await conn.query('INSERT INTO wallets(user_id,currency,balance,locked_balance) VALUES (?,?,0,0) ON DUPLICATE KEY UPDATE balance=balance',[uid,'USDT']);
     await conn.commit();conn.release();conn=null;
     try{if(refApplied)res.append('Set-Cookie','apex_ref=; Path=/; SameSite=Lax; Max-Age=0');}catch(_){}
@@ -10244,6 +10539,7 @@ app.use((req,res,next)=>{
     if(['deposit.html','withdraw.html','wallet.html','futures.html'].includes(name)&&!html.includes('account-theme.js'))html=html.replace(/<\/head\s*>/i,'<script src="account-theme.js?v=final-20261211-3" defer></script></head>');
     if(name==='index.html'&&!html.includes('account-balance-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="account-balance-client.js?v=final-20261211-3"></script></body>');
     if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
+    if(!html.includes('platform-freeze.js'))html=html.replace(/<\/body\s*>/i,'<script src="platform-freeze.js?v=freeze-1"></script></body>');
     if(['markets.html','trading.html'].includes(name)&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
     if(name==='trading.html'){
       if(!html.includes('trading-pairs-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="trading-pairs-client.js?v=pairs-7"></script></body>');
