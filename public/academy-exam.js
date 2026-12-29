@@ -35,9 +35,9 @@
     m.id = 'apxExamMask';
     m.innerHTML = '<div class="bx" role="dialog" aria-modal="true" aria-label="اختبار الأكاديمية">'
       + '<div class="ic">🎓</div>'
-      + '<h3>اختبار الأكاديمية الإلزامي</h3>'
-      + '<p>حسابك موثّق. لازم تحل اختبار الأكاديمية (6 أسئلة اختيار من متعدد) مرة واحدة. تقدر تخطيه الآن، بس رح يظل يذكّرك لحين ما تحلّه.</p>'
-      + '<a class="go" href="' + GO + '">ابدأ الاختبار الآن</a>'
+      + '<h3>اختبار الأكاديمية</h3>'
+      + '<p>اختبار إلزامي من 6 أسئلة — النجاح 4 إجابات صحيحة. يمكنك البدء الآن أو التخطي مؤقتاً.</p>'
+      + '<a class="go" href="' + GO + '">ابدأ الاختبار</a>'
       + '<button type="button" class="sk" id="apxExamSkip">تخطي الآن</button>'
       + '</div>';
     document.body.appendChild(m);
@@ -55,7 +55,7 @@
     if (document.getElementById('apxExamBar')) return;
     var b = document.createElement('div');
     b.id = 'apxExamBar';
-    b.innerHTML = '<span>⚠️ لازم تحل اختبار الأكاديمية</span><a href="' + GO + '">ابدأ الاختبار</a>';
+    b.innerHTML = '<span>اختبار الأكاديمية مطلوب</span><a href="' + GO + '">ابدأ الاختبار</a>';
     document.body.appendChild(b);
     try { document.body.style.paddingBottom = '64px'; } catch (e) {}
   }

@@ -9,7 +9,8 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
   var LESSONS = window.ACADEMY_LESSONS;
   var EXAM = window.ACADEMY_EXAM;
 
-  var $ = function (id) { return document.getElementById(id); };
+  var FAKE = { style: {}, classList: { add: function () {}, remove: function () {}, toggle: function () {}, contains: function () { return false; } }, setAttribute: function () {}, getAttribute: function () { return null; }, addEventListener: function () {}, appendChild: function () {}, querySelectorAll: function () { return []; }, set innerHTML(v) {}, get innerHTML() { return ''; }, set textContent(v) {}, get textContent() { return ''; } };
+  var $ = function (id) { return document.getElementById(id) || FAKE; };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function tok() { try { var s = JSON.parse(localStorage.getItem('skygo_session') || '{}'); return s.token || localStorage.getItem('apex_token') || ''; } catch (e) { return ''; } }
   function api(path, opts) {
@@ -70,7 +71,7 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
   function examText() {
     var ex = S.exam;
     if (ex.passed) return 'ناجح ✓';
-    if (ex.required) return 'لازم تحلّه';
+    if (ex.required) return 'مطلوب';
     if (!ex.verified) return 'بعد التوثيق';
     return 'متاح';
   }
@@ -85,8 +86,8 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
     $('examState').textContent = examText();
     $('examState').className = 'hnum small ' + (ex.passed ? 'ok' : (ex.required ? 'need' : ''));
     $('heroMsg').textContent = ex.required
-      ? '⚠️ لازم تحل اختبار الأكاديمية الإلزامي (' + EXAM.questions.length + ' أسئلة) — تقدر تخطيه الآن بس رح يظل يذكّرك لحين ما تحلّه.'
-      : (ex.passed ? '✓ اجتزت اختبار الأكاديمية. كمّل الدروس لزيادة معرفتك.' : (n >= total && total ? '🎉 أكملت كل الدروس! راجع المحتوى قبل كل صفقة.' : 'أكمل الدروس واجتز اختباراتها القصيرة، ثم اختبار الأكاديمية الإلزامي بعد التوثيق.'));
+      ? 'اختبار الأكاديمية مطلوب: ' + EXAM.questions.length + ' أسئلة · النجاح ' + EXAM.passScore + ' إجابات صحيحة.'
+      : (ex.passed ? 'اجتزت اختبار الأكاديمية.' : (n >= total && total ? 'أكملت جميع الدروس.' : 'أكمل الدروس ثم اجتز اختبار الأكاديمية.'));
 
     var card = $('examCard');
     if (!ex.verified && !ex.passed) { card.style.display = 'none'; }
@@ -94,9 +95,8 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
       card.style.display = '';
       card.className = 'exam' + (ex.passed ? ' ok' : (ex.required ? ' need' : ''));
       $('examSub').textContent = ex.passed
-        ? ('اجتزت اختبار الأكاديمية ✓' + (ex.bestScore ? ' — أفضل نتيجة ' + ex.bestScore + '/' + ex.total : ''))
-        : (ex.required ? ('إلزامي بعد توثيق الحساب — ' + EXAM.questions.length + ' أسئلة والنجاح ' + EXAM.passScore + ' إجابات صحيحة' + (ex.attempts ? ' · محاولاتك: ' + ex.attempts : ''))
-          : ('اختبر معلوماتك — ' + EXAM.questions.length + ' أسئلة والنجاح ' + EXAM.passScore + ' إجابات صحيحة'));
+        ? ('اجتزت الاختبار' + (ex.bestScore ? ' — أفضل نتيجة ' + ex.bestScore + '/' + ex.total : ''))
+        : (EXAM.questions.length + ' أسئلة · النجاح ' + EXAM.passScore + ' إجابات صحيحة' + (ex.attempts ? ' · المحاولات: ' + ex.attempts : ''));
       $('examBtn').textContent = ex.passed ? 'إعادة الاختبار' : (ex.attempts ? 'أعد المحاولة' : 'ابدأ الاختبار');
     }
     $('examNote').style.display = (ex.required && !ex.passed && ex.skipped) ? '' : 'none';
@@ -170,8 +170,8 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
 
   function openExam() {
     S.quiz = { kind: 'exam', sel: EXAM.questions.map(function () { return -1; }) };
-    $('qzTitle').textContent = 'اختبار الأكاديمية الإلزامي';
-    $('qzSub').textContent = EXAM.questions.length + ' أسئلة · النجاح ' + EXAM.passScore + ' إجابات صحيحة' + (S.exam.attempts ? ' · محاولاتك: ' + S.exam.attempts : '');
+    $('qzTitle').textContent = 'اختبار الأكاديمية';
+    $('qzSub').textContent = EXAM.questions.length + ' أسئلة · النجاح ' + EXAM.passScore + ' إجابات صحيحة' + (S.exam.attempts ? ' · المحاولات: ' + S.exam.attempts : '');
     renderQuestions(EXAM.questions);
     $('qzSkip').style.display = S.exam.passed ? 'none' : '';
     var btn = $('qzCheck'); btn.disabled = false; btn.textContent = 'تسليم الاختبار';
@@ -188,7 +188,7 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
 
   function checkQuiz() {
     if (!S.quiz || S.busy) return;
-    if (S.quiz.sel.some(function (x) { return x < 0; })) { toast('جاوب على كل الأسئلة أولاً', false); return; }
+    if (S.quiz.sel.some(function (x) { return x < 0; })) { toast('أجب على جميع الأسئلة أولاً', false); return; }
     var btn = $('qzCheck'); S.busy = true; btn.disabled = true; btn.textContent = 'جارٍ التحقق...';
     if (S.quiz.kind === 'exam') return submitExam(btn);
     var l = S.quiz.lesson;
@@ -197,14 +197,14 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
         S.busy = false; btn.disabled = false; btn.textContent = 'تحقق من الإجابات';
         if (r.status === 401) { S.authed = false; showResult('<div class="rz">سجّل الدخول أولاً.</div><a class="rzbtn" href="login.html?next=academy.html">تسجيل الدخول</a>', 'err'); return; }
         if (!r.ok || !r.d || r.d.ok !== true) {
-          if (r.d && r.d.error === 'wrong_answers') { showResult('<div class="rz">❌ إجابة غير صحيحة. راجع الدرس بتمعّن وأعد المحاولة.</div><div class="rzbtns"><button type="button" class="rzbtn2" id="qzRetry">إعادة المحاولة</button></div>', 'err'); bindRetry(function () { openQuiz(l); }); return; }
+          if (r.d && r.d.error === 'wrong_answers') { showResult('<div class="rz">إجابة غير صحيحة. راجع الدرس وحاول مرة أخرى.</div><div class="rzbtns"><button type="button" class="rzbtn2" id="qzRetry">إعادة المحاولة</button></div>', 'err'); bindRetry(function () { openQuiz(l); }); return; }
           if (r.d && r.d.error === 'bad_lesson') { showResult('<div class="rz">هذا الدرس غير متاح حالياً.</div>', 'err'); return; }
-          showResult(failBox('تعذّر التحقق الآن، حاول بعد قليل.'), 'err'); bindRetry(function () { openQuiz(l); }); return;
+          showResult(failBox('تعذّر التحقق. حاول مرة أخرى.'), 'err'); bindRetry(function () { openQuiz(l); }); return;
         }
         var d = r.d;
         if (d.completed) S.done = toDone(d.completed); else S.done[l.id] = true;
         renderSummary(); renderGrid();
-        showResult('<div class="rzbig">✓ أحسنت!</div><div class="rz">أكملت الدرس بنجاح.</div><div class="rzbtns"><button type="button" class="rzbtn2" id="qzDone">العودة للدروس</button></div>', 'ok');
+        showResult('<div class="rzbig">✓ أحسنت</div><div class="rz">أكملت الدرس.</div><div class="rzbtns"><button type="button" class="rzbtn2" id="qzDone">العودة للدروس</button></div>', 'ok');
         bindDone();
         toast('تم إكمال الدرس', true);
       })
@@ -217,18 +217,18 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
         S.busy = false; btn.disabled = false; btn.textContent = 'تسليم الاختبار';
         if (r.status === 401) { S.authed = false; showResult('<div class="rz">سجّل الدخول أولاً.</div><a class="rzbtn" href="login.html?next=academy.html">تسجيل الدخول</a>', 'err'); return; }
         if (!r.ok || !r.d || r.d.ok !== true) {
-          showResult(failBox('تعذّر التحقق الآن، حاول بعد قليل.'), 'err'); bindRetry(openExam); return;
+          showResult(failBox('تعذّر التحقق. حاول مرة أخرى.'), 'err'); bindRetry(openExam); return;
         }
         var d = r.d;
         S.exam.passed = !!d.passed; S.exam.attempts = Number(d.attempts) || S.exam.attempts; S.exam.bestScore = Number(d.bestScore) || S.exam.bestScore;
         if (d.required != null) S.exam.required = !!d.required;
         renderSummary();
         if (d.passed) {
-          showResult('<div class="rzbig">🎉 نجحت!</div><div class="rz">نتيجتك <b>' + d.score + '/' + d.total + '</b> — اجتزت اختبار الأكاديمية وأكملت خطوة التفعيل.</div><div class="rzbtns"><button type="button" class="rzbtn2" id="qzDone">العودة للأكاديمية</button></div>', 'ok');
+          showResult('<div class="rzbig">🎉 نجحت</div><div class="rz">النتيجة <b>' + d.score + '/' + d.total + '</b> — اجتزت اختبار الأكاديمية.</div><div class="rzbtns"><button type="button" class="rzbtn2" id="qzDone">العودة للأكاديمية</button></div>', 'ok');
           bindDone();
-          toast('مبروك! نجحت في اختبار الأكاديمية', true);
+          toast('تم اجتياز اختبار الأكاديمية', true);
         } else {
-          showResult('<div class="rz">❌ نتيجتك <b>' + d.score + '/' + d.total + '</b>. تحتاج ' + d.passScore + ' إجابات صحيحة على الأقل. راجع الدروس وحاول مرة ثانية.</div><div class="rzbtns"><button type="button" class="rzbtn2" id="qzRetry">إعادة المحاولة</button></div>', 'err');
+          showResult('<div class="rz">النتيجة <b>' + d.score + '/' + d.total + '</b> · النجاح يتطلب ' + d.passScore + ' إجابات صحيحة.</div><div class="rzbtns"><button type="button" class="rzbtn2" id="qzRetry">إعادة المحاولة</button></div>', 'err');
           bindRetry(openExam);
         }
       })
@@ -242,7 +242,7 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
     closeQuiz();
     S.exam.skipped = true;
     renderSummary();
-    toast('تخطيت الاختبار الآن — لازم تحلّه لحين ما يكتمل تفعيلك', false);
+    toast('تم التخطي مؤقتاً — الاختبار يبقى مطلوباً', false);
   }
 
   function toDone(arr) { var o = {}; (arr || []).forEach(function (x) { o[x.id || x] = true; }); return o; }
@@ -274,16 +274,19 @@ var ACADEMY_EXAM = {"passScore": 4, "questions": [{"q": "ما الذي يُثب�
   }
 
   function init() {
-    renderChips(); renderGrid(); renderSummary();
-    $('readerClose').addEventListener('click', closeReader);
-    $('quizClose').addEventListener('click', closeQuiz);
-    $('qzCheck').addEventListener('click', checkQuiz);
-    $('qzSkip').addEventListener('click', skipExam);
-    $('examBtn').addEventListener('click', function () { openExam(); });
-    $('examNoteBtn').addEventListener('click', function () { openExam(); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { if ($('quiz').classList.contains('open')) closeQuiz(); else closeReader(); } });
-    loadProgress();
+    // ربط الأزرار أولاً: أي خطأ بالرسم ما يعطّلش الإغلاق والتحقق
+    try {
+      $('readerClose').addEventListener('click', closeReader);
+      $('quizClose').addEventListener('click', closeQuiz);
+      $('qzCheck').addEventListener('click', checkQuiz);
+      $('qzSkip').addEventListener('click', skipExam);
+      $('examBtn').addEventListener('click', function () { openExam(); });
+      $('examNoteBtn').addEventListener('click', function () { openExam(); });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { if ($('quiz').classList.contains('open')) closeQuiz(); else closeReader(); } });
+    } catch (e) {}
+    try { renderChips(); renderGrid(); renderSummary(); } catch (e) {}
+    try { loadProgress(); } catch (e) {}
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
-  window.APEX_ACADEMY = { lessons: LESSONS, exam: EXAM, state: S, reload: loadProgress };
+  window.APEX_ACADEMY = { version: 'acad-3', lessons: LESSONS, exam: EXAM, state: S, reload: loadProgress };
 })();
