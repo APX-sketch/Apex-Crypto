@@ -127,13 +127,13 @@ body.lock{overflow:hidden}
       </div>
     </div>
     <div class="bar"><i id="barFill"></i></div>
-    <div class="heroMsg" id="heroMsg">أكمل الدروس واجتز اختباراتها القصيرة.</div>
-    <div class="examNote" id="examNote" style="display:none">⚠️ لازم تحل اختبار الأكاديمية <button type="button" id="examNoteBtn">ابدأ الاختبار</button></div>
+    <div class="heroMsg" id="heroMsg">أكمل الدروس ثم اجتز اختبار الأكاديمية.</div>
+    <div class="examNote" id="examNote" style="display:none">اختبار الأكاديمية مطلوب <button type="button" id="examNoteBtn">ابدأ الاختبار</button></div>
   </section>
 
   <section class="exam" id="examCard" style="display:none">
     <div class="examIco">🎓</div>
-    <div class="examTx"><b>اختبار الأكاديمية الإلزامي</b><span id="examSub"></span></div>
+    <div class="examTx"><b>اختبار الأكاديمية</b><span id="examSub"></span></div>
     <button type="button" class="examBtn" id="examBtn">ابدأ الاختبار</button>
   </section>
 
@@ -148,7 +148,7 @@ body.lock{overflow:hidden}
     <div class="ht"><b id="rdTitle"></b><span id="rdMeta"></span></div>
   </div>
   <div class="sheetBody" id="rdBody"></div>
-  <div class="sheetFoot"><button type="button" class="cta" id="startQuiz">ابدأ الاختبار السريع (Quiz)</button></div>
+  <div class="sheetFoot"><button type="button" class="cta" id="startQuiz">ابدأ الاختبار القصير</button></div>
 </div>
 
 <div class="sheet" id="quiz" aria-hidden="true" role="dialog" aria-label="اختبار">
@@ -167,6 +167,7 @@ body.lock{overflow:hidden}
 </div>
 
 <div class="toast" id="toast"></div>
-<script src="academy.js?v=acad-2"></script>
+<script src="academy.js?v=acad-3"></script>
+<script>(function(){try{var a=window.APEX_ACADEMY;if(!a||a.version!=='acad-3'){var d=document.createElement('div');d.setAttribute('style','position:fixed;left:10px;right:10px;bottom:10px;z-index:9999;background:#7a1d2b;color:#fff;padding:12px 14px;border-radius:12px;font:700 13px Tahoma,sans-serif;text-align:center');d.textContent='تعذّر تحميل نسخة الأكاديمية الجديدة — اضغط Ctrl+F5 أو ارفع ملف academy.js المحدّث.';document.body.appendChild(d);}}catch(e){}})();</script>
 </body>
 </html>

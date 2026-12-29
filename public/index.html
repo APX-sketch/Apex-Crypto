@@ -807,31 +807,16 @@ body #supFab{display:flex!important}body #supDot{display:none!important}
 </div>
 <div class="toast" id="toast"></div>
 <div id="mxBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:98;background:linear-gradient(90deg,#1b3a2b,#12251b);color:var(--txt);border-bottom:1px solid var(--green);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;font-size:13px;font-weight:700;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.5)"></div>
+<script src="account-balance-client.js?v=home-balance-1"></script>
 <script src="index-ui-main.js?v=home-visible-10s-20261214"></script>
 <!-- ===== السحب للتنقّل بين التبويبات (الأيقونات) ===== -->
 <script src="index-ui-events.js?v=home-news-en-20261212-2"></script><script src="passkeys-client.js?v=elegant-8"></script><script src="notification-toast.js?v=experience-12"></script><script src="home-market-layout.js?v=experience-12"></script>
-<script src="account-balance-client.js?v=total-stocks-20261226-1"></script>
 <link rel="stylesheet" href="market-change-badges.css?v=auth-brand-20261214-4">
 <script src="apex-pages-fix.js?v=pages-2"></script>
 
 <style>
 #eyeBtn{cursor:pointer;transition:opacity .15s}
 </style>
-<script>
-/* زر إخفاء/إظهار الرصيد: يحفظ الحالة في نفس المفتاح الذي تقرأه شريحة الرصيد (apex_hidebal) */
-(function(){
-  function apply(hide){try{var eb=document.getElementById('eyeBtn');if(eb)eb.style.opacity=hide?'.45':'';}catch(_){}}
-  document.addEventListener('click',function(e){
-    var el=e.target&&e.target.closest?e.target.closest('#eyeBtn'):null;if(!el)return;
-    var hide=false;try{hide=localStorage.getItem('apex_hidebal')!=='1';localStorage.setItem('apex_hidebal',hide?'1':'0');}catch(_){}
-    apply(hide);
-    var a=document.getElementById('balAmt'),u=document.getElementById('balUsd');
-    if(hide){if(a)a.textContent='∗∗∗∗∗∗';if(u)u.textContent='∗∗∗∗∗∗';}
-    else{if(a)a.textContent='';if(u)u.textContent='';}
-  },true);
-  try{if(localStorage.getItem('apex_hidebal')==='1')apply(true);}catch(_){}
-})();
-</script>
 <script>
 /* حارس: مفاتيح الترجمة الخام (catFav…) لا يجب أن تظهر كنص في الرئيسية إن فشلت ترجمتها */
 (function(){

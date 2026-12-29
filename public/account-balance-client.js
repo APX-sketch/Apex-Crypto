@@ -1,16 +1,77 @@
-/* Home uses the same authenticated server valuation as Wallet overview.
-   رصيد الرئيسية = الفوري + العقود (من /api/wallet/summary) + قيمة الأسهم (من /api/stocks/trade/portfolio).
-   يُنتظر الطلبان معاً قبل أول عرض حتى يظهر الرصيد كاملاً من أول مرة (بلا تحديث تدريجي). */
-(function(){'use strict';let value=null,asOf=0,flight=null,token='',timer=null;
-let stkUsd=null,stkAt=0;
-const readToken=()=>{try{const s=JSON.parse(localStorage.getItem('skygo_session')||'{}');return s.token||localStorage.getItem('apex_token')||'';}catch(_){return '';}};
-const hidden=()=>{try{return localStorage.getItem('apex_hidebal')==='1';}catch(_){return false;}};
-const guestMode=()=>new URLSearchParams(location.search).get('guest')==='1';
-function total(){if(value===null||!isFinite(Number(value)))return null;return Number(value)+(stkUsd!==null&&isFinite(stkUsd)?stkUsd:0);}
-function paint(){const status=document.getElementById('balStat');if(status){status.hidden=true;if(status.textContent)status.textContent='';}const guest=guestMode()||!readToken();const tv=total();const txt=guest?'—':hidden()?'∗∗∗∗∗∗':tv===null?'—':Number(tv).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});for(const id of ['balAmt','balUsd']){const el=document.getElementById(id);if(el&&el.textContent!==txt)el.textContent=txt;}const el=document.getElementById('balStat');if(el&&!guest){el.setAttribute('title',asOf?'آخر تحديث مؤكّد: '+new Date(asOf).toLocaleTimeString():'بانتظار رصيد الخادم');}}
-function jget(url,t,signal){return fetch(url,{headers:{Authorization:'Bearer '+t,Accept:'application/json'},cache:'no-store',signal}).then(r=>r.json().catch(()=>null).then(d=>{if(!r.ok||!d)throw Error('http_'+r.status);return d;}));}
-async function refresh(){const t=readToken();if(token!==t){token=t;value=null;asOf=0;stkUsd=null;stkAt=0;paint();}if(!t||document.hidden||guestMode())return;if(flight)return flight;flight=(async()=>{const ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),18000);try{const needStk=(stkUsd===null||Date.now()-stkAt>=15000);const pSum=jget('/api/wallet/summary',t,ctl.signal).catch(()=>null);const pStk=needStk?jget('/api/stocks/trade/portfolio',t,ctl.signal).catch(()=>null):Promise.resolve(null);const r=await Promise.all([pSum,pStk]);const d=r[0],sd=r[1];if(t!==readToken())return;if(d&&!(d.asOf<asOf)){value=Object.prototype.hasOwnProperty.call(d,'displayTotalUsd')?d.displayTotalUsd:d.totalUsd??(Number.isFinite(d.spotUsd)&&Number.isFinite(d.futuresWalletUsd)?d.spotUsd+d.futuresWalletUsd:null);asOf=d.asOf;}if(needStk&&sd&&sd.summary){const v=Number(sd.summary.holdingsValueUsd);if(isFinite(v)){stkUsd=v;stkAt=Date.now();}}paint();const status=document.getElementById('balStat');if(status){status.className='balstat';status.textContent='';status.hidden=true;}}catch(_){paint();const status=document.getElementById('balStat');if(status){status.className='balstat';status.textContent='';status.hidden=true;}}finally{clearTimeout(timeout);flight=null;}})();return flight;}
-function boot(){for(const id of ['balAmt','balUsd']){const el=document.getElementById(id);if(el)new MutationObserver(paint).observe(el,{childList:true,characterData:true,subtree:true});}document.getElementById('eyeBtn')?.addEventListener('click',()=>setTimeout(paint,0));paint();refresh();timer=setInterval(refresh,3000);}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
-window.addEventListener('online',refresh);window.addEventListener('pageshow',refresh);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});window.addEventListener('storage',e=>{if(['skygo_session','apex_token','apex_hidebal'].includes(e.key)){paint();refresh();}});window.addEventListener('apex:account-change',refresh);window.addEventListener('pagehide',()=>clearInterval(timer));
+/* رصيد الرئيسية — مصدر واحد فقط: /api/wallet/summary (نفس تقييم المحفظة).
+   - يظهر الرصيد المؤكَّد فوراً (آخر قيمة محفوظة) ثم يُحدَّث من الخادم بلا اختفاء.
+   - لا يُسمح لأي سكربت آخر (index-ui-main) بكتابة رقم آخر فوق الرصيد. */
+(function () {
+  'use strict';
+  var EL = ['balAmt', 'balUsd'];
+  var CACHE_KEY = 'apex_bal_last_v1';
+  var value = null, token = '', timer = null, flight = null, asOf = 0, reverting = false;
+
+  function readToken() { try { var s = JSON.parse(localStorage.getItem('skygo_session') || '{}'); return s.token || localStorage.getItem('apex_token') || ''; } catch (e) { return ''; } }
+  function hidden() { try { return localStorage.getItem('apex_hidebal') === '1'; } catch (e) { return false; } }
+  function guest() { try { return new URLSearchParams(location.search).get('guest') === '1'; } catch (e) { return false; } }
+  function keyOf(t) { var h = 0; for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return 'k' + h; }
+  function saveCache() { try { if (value !== null) localStorage.setItem(CACHE_KEY, JSON.stringify({ k: keyOf(token), v: value, at: Date.now() })); } catch (e) {} }
+  function loadCache(t) { try { var o = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); if (o && o.k === keyOf(t) && isFinite(o.v)) { value = Number(o.v); asOf = Number(o.at) || 0; } } catch (e) {} }
+  function fmt(v) { return Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function text() {
+    if (guest() || !readToken()) return '—';
+    if (hidden()) return '∗∗∗∗∗∗';
+    return value === null ? '—' : fmt(value);
+  }
+  function paint() {
+    var t = text();
+    for (var i = 0; i < EL.length; i++) {
+      var el = document.getElementById(EL[i]);
+      if (!el) continue;
+      if (el.textContent !== t) { reverting = true; el.textContent = t; reverting = false; }
+      if (el.classList.contains('apex-balance-skeleton') || el.classList.contains('sk')) el.classList.remove('apex-balance-skeleton', 'sk');
+      if (el.getAttribute('aria-busy') === 'true') el.setAttribute('aria-busy', 'false');
+    }
+  }
+  function refresh() {
+    var t = readToken();
+    if (t !== token) { token = t; value = null; asOf = 0; if (t) loadCache(t); paint(); }
+    if (!t || document.hidden || guest()) { paint(); return Promise.resolve(); }
+    if (flight) return flight;
+    flight = fetch('/api/wallet/summary', { headers: { Authorization: 'Bearer ' + t, Accept: 'application/json' }, cache: 'no-store', credentials: 'same-origin' })
+      .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { if (!r.ok || !d || d.ok !== true) throw new Error('summary_unavailable'); return d; }); })
+      .then(function (d) {
+        if (t !== readToken()) return;
+        var v = Object.prototype.hasOwnProperty.call(d, 'displayTotalUsd') ? d.displayTotalUsd : (d.totalUsd != null ? d.totalUsd : null);
+        if (v !== null && isFinite(Number(v)) && !(d.asOf && d.asOf < asOf)) { value = Number(v); asOf = Number(d.asOf) || Date.now(); saveCache(); }
+        paint();
+      })
+      .catch(function () { paint(); })
+      .then(function () { flight = null; });
+    return flight;
+  }
+  function boot() {
+    token = readToken(); if (token) loadCache(token);
+    paint();
+    var mo = new MutationObserver(function () { if (!reverting) paint(); });
+    for (var i = 0; i < EL.length; i++) {
+      var el = document.getElementById(EL[i]);
+      if (el) { mo.observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-busy'] }); }
+    }
+    var eye = document.getElementById('eyeBtn');
+    if (eye) {
+      eye.style.opacity = hidden() ? '.45' : '';
+      eye.addEventListener('click', function () {
+        var hide = !hidden();
+        try { localStorage.setItem('apex_hidebal', hide ? '1' : '0'); } catch (e) {}
+        eye.style.opacity = hide ? '.45' : '';
+        paint();
+      });
+    }
+    refresh();
+    timer = setInterval(refresh, 5000);
+  }
+  if (document.readyState === 'loading' && !document.getElementById('balAmt')) document.addEventListener('DOMContentLoaded', boot, { once: true }); else boot();
+  window.addEventListener('online', refresh);
+  window.addEventListener('pageshow', refresh);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  window.addEventListener('storage', function (e) { if (e && (e.key === 'skygo_session' || e.key === 'apex_token' || e.key === 'apex_hidebal')) { paint(); refresh(); } });
+  window.addEventListener('apex:account-change', refresh);
+  window.addEventListener('pagehide', function () { clearInterval(timer); });
 })();
