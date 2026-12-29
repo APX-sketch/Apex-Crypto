@@ -9733,7 +9733,6 @@ const ACADEMY_CATALOG = [
   { id: 'spot-vs-futures' },
   { id: 'security-scams' },
   { id: 'apex-guide' },
-  { id: 'apx-coin' },
   { id: 'risk-mgmt' }
 ];
 const ACADEMY_BY_ID = new Map(ACADEMY_CATALOG.map(function (l) { return [l.id, l]; }));
@@ -9742,7 +9741,6 @@ const ACADEMY_LESSON_ANSWERS = {
   'spot-vs-futures': [0, 1, 2],
   'security-scams': [2, 1],
   'apex-guide': [1, 0],
-  'apx-coin': [0, 1],
   'risk-mgmt': [2, 0, 1]
 };
 const ACADEMY_EXAM_ANSWERS = [1, 1, 2, 1, 1, 1];
@@ -9852,6 +9850,44 @@ app.post('/api/academy/exam/submit', strictLimiter, requireUser, async function 
     try { logOps(req, { category: 'academy', kind: 'exam_submit', status: passed ? 'ok' : 'info', detail: 'محاولة اختبار الأكاديمية', meta: { score: score, total: ACADEMY_EXAM_ANSWERS.length, attempts: attempts, passed: !!passed } }); } catch (_) {}
     res.json({ ok: true, score: score, total: ACADEMY_EXAM_ANSWERS.length, passed: !!passed, attempts: attempts, bestScore: best, passScore: ACADEMY_EXAM_PASS, required: String(req.user.status || '') === 'approved' && !passed });
   } catch (e) { console.warn('[academy/exam/submit]', e && e.message); res.status(503).json({ ok: false, error: 'academy_unavailable' }); }
+});
+
+/* ================= Apex Pay — تحويل فوري بين الأعضاء =================
+   - التحويل نفسه يمرّ عبر /api/wallet/withdraw (network = internal) بنفس دفتر المحفظة.
+   - هنا فقط: البحث عن المستلم بالبريد الإلكتروني أو رقم الحساب أو كود APX.
+   ======================================================================== */
+function payMaskEmail(e) { const s = String(e || ''); const i = s.indexOf('@'); if (i < 1) return ''; const n = s.slice(0, i); return (n.length <= 2 ? n.slice(0, 1) : n.slice(0, 2)) + '•••' + s.slice(i); }
+app.get('/api/pay/resolve', strictLimiter, requireUser, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const q = String((req.query && req.query.q) || '').trim();
+    if (!q || q.length > 190) return res.status(400).json({ ok: false, error: 'invalid_query' });
+    const me = String(req.user.id);
+    let row = null;
+    if (/^APX[0-9a-f]{32}$/i.test(q)) {
+      const code = normApexCode(q);
+      const all = (store && store.db && Array.isArray(store.db.users)) ? store.db.users : [];
+      const hit = all.find(function (u) { return normApexCode(u && u.depositAddress) === code; });
+      if (hit) row = await dbGetUserById(String(hit.id));
+    } else if (/^\d{1,12}$/.test(q)) {
+      row = await dbGetUserById(q);
+    } else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q)) {
+      const [rows] = await pool.query('SELECT id, username, name, email, status, frozen, frozen_until FROM users WHERE LOWER(email) = ? LIMIT 1', [q.toLowerCase()]);
+      row = (rows && rows[0]) || null;
+    } else {
+      return res.status(400).json({ ok: false, error: 'invalid_query' });
+    }
+    if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
+    if (String(row.id) === me) return res.status(400).json({ ok: false, error: 'self_recipient' });
+    if (row.status === 'banned') return res.status(400).json({ ok: false, error: 'recipient_unavailable' });
+    if (row.status !== 'approved') return res.status(400).json({ ok: false, error: 'recipient_not_verified' });
+    if (Number(row.frozen) && !(Number(row.frozen_until) && Number(row.frozen_until) < Date.now())) return res.status(400).json({ ok: false, error: 'recipient_unavailable' });
+    const su = store.findUserById(String(row.id)) || {};
+    const code = normApexCode(su.depositAddress);
+    if (!code) return res.status(404).json({ ok: false, error: 'not_found' });
+    const name = String(row.name || row.username || '').trim() || String(row.email || '').split('@')[0];
+    res.json({ ok: true, user: { id: String(row.id), name: name, code: code, email: payMaskEmail(row.email) } });
+  } catch (e) { console.warn('[pay/resolve]', e && e.message); res.status(503).json({ ok: false, error: 'pay_unavailable' }); }
 });
 
 /* ================= نظام الإحالات (Referral Program) ================= */
@@ -10655,7 +10691,7 @@ app.use(async (req, res, next) => {
 });
 
 // Arriving notification toast on authenticated platform pages, after page auth.
-const toastPages=new Set(['index.html','notifications.html','wallet.html','markets.html','trading.html','futures.html','assets.html','deposit.html','withdraw.html','transfer.html','convert.html','copy.html','square.html','profile.html','settings.html']);
+const toastPages=new Set(['index.html','pay.html','notifications.html','wallet.html','markets.html','trading.html','futures.html','assets.html','deposit.html','withdraw.html','transfer.html','convert.html','copy.html','square.html','profile.html','settings.html']);
 app.use((req,res,next)=>{
   if(req.method!=='GET'||String(req.query.guest||'')==='1')return next();
   const name=req.path==='/'?'index.html':String(req.path||'').replace(/^\//,'');

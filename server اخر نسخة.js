@@ -9722,102 +9722,136 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
 });
 
 app.get('/api/admin/users/:id/face-capture',strictLimiter,requireAdmin,async(req,res)=>{res.setHeader('Cache-Control','no-store');try{if(!/^\d{1,12}$/.test(String(req.params.id)))return res.status(400).json({error:'bad_user_id'});const capture=await authSecurity.readFace(req.params.id);if(!capture)return res.status(404).json({error:'face_capture_not_found'});try{logSecurity(req,{kind:'admin_face_view',severity:'info',detail:'قراءة صورة وجه لمراجعة الهوية',meta:{userId:req.params.id}});}catch(_){}res.json({ok:true,...capture});}catch(e){res.status(e.status||503).json({error:e.publicCode||'face_read_failed'});}});
-/* ================= أكاديمية Apex (Academy) — تعلّم واكسب =================
+/* ================= أكاديمية Apex (Academy) — تعليمية فقط =================
    - المحتوى التعليمي والأسئلة ثابتة في public/academy.js (بلا جدول محتوى).
-   - يُخزَّن فقط تقدّم المستخدم في جدول academy_progress (صف لكل درس مكتمل).
-   - الإجابات الصحيحة تبقى هنا على السيرفر فقط وتُتحقَّق قبل أي كتابة.
-   - المكافأة تُضاف لعملة APX عبر نفس بوابة الرصيد الرسمية store.addDeposit.
-   ========================================================================= */
+   - تقدّم الدروس: جدول academy_progress (صف لكل درس مكتمل لكل مستخدم).
+   - الاختبار الإلزامي بعد توثيق الحساب: جدول academy_exam (صف لكل مستخدم).
+   - الأكاديمية تعليمية فقط: لا مكافآت مالية ولا تعديل على أرصدة المستخدمين.
+   ======================================================================== */
 const ACADEMY_CATALOG = [
-  { id: 'crypto-basics', reward: 5, answers: [1, 2] },
-  { id: 'spot-vs-futures', reward: 5, answers: [0, 1, 2] },
-  { id: 'security-scams', reward: 8, answers: [2, 1] },
-  { id: 'apex-guide', reward: 5, answers: [1, 0] },
-  { id: 'apx-coin', reward: 5, answers: [0, 1] },
-  { id: 'risk-mgmt', reward: 8, answers: [2, 0, 1] }
+  { id: 'crypto-basics' },
+  { id: 'spot-vs-futures' },
+  { id: 'security-scams' },
+  { id: 'apex-guide' },
+  { id: 'apx-coin' },
+  { id: 'risk-mgmt' }
 ];
 const ACADEMY_BY_ID = new Map(ACADEMY_CATALOG.map(function (l) { return [l.id, l]; }));
+const ACADEMY_LESSON_ANSWERS = {
+  'crypto-basics': [1, 2],
+  'spot-vs-futures': [0, 1, 2],
+  'security-scams': [2, 1],
+  'apex-guide': [1, 0],
+  'apx-coin': [0, 1],
+  'risk-mgmt': [2, 0, 1]
+};
+const ACADEMY_EXAM_ANSWERS = [1, 1, 2, 1, 1, 1];
+const ACADEMY_EXAM_PASS = 4;
 let _academyInitP = null;
 function academyInit() {
   if (_academyInitP) return _academyInitP;
   _academyInitP = (async function () {
     await pool.query("CREATE TABLE IF NOT EXISTS academy_progress (user_id VARCHAR(64) NOT NULL, lesson_id VARCHAR(48) NOT NULL, reward DECIMAL(18,4) NOT NULL DEFAULT 0, completed_at BIGINT NOT NULL, PRIMARY KEY (user_id, lesson_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    await pool.query("CREATE TABLE IF NOT EXISTS academy_exam (user_id VARCHAR(64) NOT NULL, attempts INT NOT NULL DEFAULT 0, best_score INT NOT NULL DEFAULT 0, passed TINYINT NOT NULL DEFAULT 0, skipped_at BIGINT NOT NULL DEFAULT 0, passed_at BIGINT NOT NULL DEFAULT 0, updated_at BIGINT NOT NULL, PRIMARY KEY (user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   })().catch(function (e) { _academyInitP = null; throw e; });
   return _academyInitP;
 }
-// كاش قصير بالذاكرة (8 ثوانٍ) لتقليل استعلامات قاعدة البيانات عند فتح الصفحة
+// كاش قصير بالذاكرة (8 ثوانٍ) لتقليل استعلامات قاعدة البيانات
 const _academyCache = new Map();
 const ACADEMY_CACHE_MS = 8000;
-function _academyView(uid) {
-  let bal = 0;
-  try { bal = Math.max(0, Number((((store.findUserById(uid) || {}).balances) || {}).APX) || 0); } catch (_) {}
-  return bal;
-}
 async function academyLoad(uid) {
   const k = String(uid);
   const c = _academyCache.get(k);
   if (c && Date.now() - c.at < ACADEMY_CACHE_MS) return c.data;
-  const [rows] = await pool.query('SELECT lesson_id AS id, reward, completed_at AS at FROM academy_progress WHERE user_id = ?', [k]);
-  const completed = (rows || []).map(function (r) { return { id: String(r.id), reward: Number(r.reward) || 0, at: Number(r.at) || 0 }; });
-  const data = { completed: completed, totalReward: Math.round(completed.reduce(function (s, r) { return s + r.reward; }, 0) * 10000) / 10000 };
+  const [rows] = await pool.query('SELECT lesson_id AS id, completed_at AS at FROM academy_progress WHERE user_id = ?', [k]);
+  const completed = (rows || []).map(function (r) { return { id: String(r.id), at: Number(r.at) || 0 }; });
+  const [exRows] = await pool.query('SELECT attempts, best_score, passed, skipped_at, passed_at FROM academy_exam WHERE user_id = ? LIMIT 1', [k]);
+  const e = (exRows && exRows[0]) || {};
+  const data = { completed: completed, exam: { attempts: Number(e.attempts) || 0, bestScore: Number(e.best_score) || 0, passed: !!Number(e.passed), skippedAt: Number(e.skipped_at) || 0, passedAt: Number(e.passed_at) || 0 } };
   _academyCache.set(k, { at: Date.now(), data: data });
   if (_academyCache.size > 3000) { const now = Date.now(); _academyCache.forEach(function (v, kk) { if (now - v.at > ACADEMY_CACHE_MS * 8) _academyCache.delete(kk); }); }
   return data;
+}
+// الاختبار إلزامي فقط بعد توثيق الحساب (status = approved) وإذا لم يُجتَز بعد
+function academyExamView(user, ex) {
+  const verified = String((user && user.status) || '') === 'approved';
+  return { verified: verified, required: verified && !ex.passed, passed: !!ex.passed, attempts: ex.attempts, bestScore: ex.bestScore, skipped: ex.skippedAt > 0, passScore: ACADEMY_EXAM_PASS, total: ACADEMY_EXAM_ANSWERS.length };
+}
+function academyAnswersOk(expected, got) {
+  if (!Array.isArray(got) || got.length !== expected.length) return false;
+  for (let i = 0; i < expected.length; i++) { if (Number(got[i]) !== expected[i]) return false; }
+  return true;
 }
 app.get('/api/academy/progress', requireUser, async function (req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
     await academyInit();
-    const uid = String(req.user.id);
-    const d = await academyLoad(uid);
-    res.json({ ok: true, completed: d.completed, totalReward: d.totalReward, totalLessons: ACADEMY_CATALOG.length,
-      lessons: ACADEMY_CATALOG.map(function (l) { return { id: l.id, reward: l.reward }; }), apxBalance: _academyView(uid) });
+    const d = await academyLoad(req.user.id);
+    res.json({ ok: true, completed: d.completed, totalLessons: ACADEMY_CATALOG.length,
+      exam: academyExamView(req.user, d.exam), lessons: ACADEMY_CATALOG.map(function (l) { return { id: l.id }; }) });
   } catch (e) { console.warn('[academy/progress]', e && e.message); res.status(503).json({ ok: false, error: 'academy_unavailable' }); }
+});
+app.get('/api/academy/exam/status', requireUser, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await academyInit();
+    const d = await academyLoad(req.user.id);
+    res.json(Object.assign({ ok: true }, academyExamView(req.user, d.exam)));
+  } catch (e) { console.warn('[academy/exam/status]', e && e.message); res.status(503).json({ ok: false, error: 'academy_unavailable' }); }
 });
 app.post('/api/academy/complete', strictLimiter, requireUser, async function (req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const b = req.body || {};
     const id = String(b.lessonId || '').trim();
-    const lesson = ACADEMY_BY_ID.get(id);
-    if (!lesson) return res.status(400).json({ ok: false, error: 'bad_lesson' });
-    // 1) التحقق من الإجابات أولاً (بلا أي استعلام قاعدة بيانات عند الخطأ)
-    const ans = Array.isArray(b.answers) ? b.answers.map(function (v) { return Number(v); }) : null;
-    const correct = !!ans && ans.length === lesson.answers.length && lesson.answers.every(function (a, i) { return ans[i] === a; });
-    if (!correct) return res.status(400).json({ ok: false, error: 'wrong_answers' });
+    const expected = ACADEMY_LESSON_ANSWERS[id];
+    if (!ACADEMY_BY_ID.has(id) || !expected) return res.status(400).json({ ok: false, error: 'bad_lesson' });
+    if (!academyAnswersOk(expected, b.answers)) return res.status(400).json({ ok: false, error: 'wrong_answers' });
     await academyInit();
     const uid = String(req.user.id);
-    // 2) قيد الإكمال — المفتاح الأساسي (user_id, lesson_id) يمنع تكرار المكافأة نهائياً
     let inserted = false;
     try {
-      const [r] = await pool.query('INSERT INTO academy_progress (user_id, lesson_id, reward, completed_at) VALUES (?,?,?,?)', [uid, id, lesson.reward, Date.now()]);
+      const [r] = await pool.query('INSERT INTO academy_progress (user_id, lesson_id, reward, completed_at) VALUES (?,?,0,?)', [uid, id, Date.now()]);
       inserted = !!(r && r.affectedRows);
     } catch (e) { if (e && e.code === 'ER_DUP_ENTRY') inserted = false; else throw e; }
     _academyCache.delete(uid);
-    if (!inserted) {
-      const d0 = await academyLoad(uid);
-      return res.json({ ok: true, alreadyCompleted: true, reward: 0, lessonId: id, totalReward: d0.totalReward, completed: d0.completed, apxBalance: _academyView(uid) });
-    }
-    // 3) إضافة مكافأة APX عبر بوابة الرصيد الرسمية (تحدّث الدفتر + wallets + سجل المعاملات)
-    try {
-      try { store.ensureUser(uid, { uid: Number(uid), name: req.user.name, email: req.user.email, status: req.user.status }); } catch (_) {}
-      store.addDeposit(uid, { amount: lesson.reward, currency: 'APX', kind: 'academy_reward', from: 'ACADEMY', fromName: 'أكاديمية Apex', note: 'مكافأة إكمال درس في الأكاديمية (' + id + ')' });
-      store.addTransaction(uid, { type: 'academy_reward', amount: lesson.reward, currency: 'APX', counterparty: 'أكاديمية Apex', note: 'مكافأة إكمال درس في الأكاديمية' });
-      try { store.addNotification(uid, { title: '🎓 مكافأة الأكاديمية', kind: 'money', body: 'مبروك! أكملت درساً في أكاديمية Apex وحصلت على ' + lesson.reward + ' APX.' }); } catch (_) {}
-    } catch (ce) {
-      // فشل الإضافة → نتراجع عن قيد الإكمال حتى لا يضيع حق المستخدم
-      await pool.query('DELETE FROM academy_progress WHERE user_id=? AND lesson_id=?', [uid, id]).catch(function () {});
-      _academyCache.delete(uid);
-      throw ce;
-    }
-    try { logOps(req, { category: 'academy', kind: 'lesson_complete', status: 'ok', detail: 'إكمال درس أكاديمية', meta: { lessonId: id, reward: lesson.reward, currency: 'APX' } }); } catch (_) {}
+    const d = await academyLoad(uid);
+    res.json({ ok: true, lessonId: id, alreadyCompleted: !inserted, completed: d.completed, totalLessons: ACADEMY_CATALOG.length });
+  } catch (e) { console.warn('[academy/complete]', e && e.message); res.status(503).json({ ok: false, error: 'academy_unavailable' }); }
+});
+app.post('/api/academy/exam/skip', strictLimiter, requireUser, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await academyInit();
+    const uid = String(req.user.id), now = Date.now();
+    await pool.query('INSERT INTO academy_exam (user_id, attempts, best_score, passed, skipped_at, passed_at, updated_at) VALUES (?,0,0,0,?,0,?) ON DUPLICATE KEY UPDATE skipped_at=VALUES(skipped_at), updated_at=VALUES(updated_at)', [uid, now, now]);
     _academyCache.delete(uid);
-    const d1 = await academyLoad(uid);
-    res.json({ ok: true, reward: lesson.reward, lessonId: id, totalReward: d1.totalReward, completed: d1.completed, apxBalance: _academyView(uid) });
-  } catch (e) {
-    console.warn('[academy/complete]', e && e.message);
-    res.status(503).json({ ok: false, error: 'academy_unavailable' });
-  }
+    const d = await academyLoad(uid);
+    res.json(Object.assign({ ok: true }, academyExamView(req.user, d.exam)));
+  } catch (e) { console.warn('[academy/exam/skip]', e && e.message); res.status(503).json({ ok: false, error: 'academy_unavailable' }); }
+});
+app.post('/api/academy/exam/submit', strictLimiter, requireUser, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await academyInit();
+    const uid = String(req.user.id);
+    const b = req.body || {};
+    const ans = Array.isArray(b.answers) ? b.answers : null;
+    if (!ans || ans.length !== ACADEMY_EXAM_ANSWERS.length) return res.status(400).json({ ok: false, error: 'bad_answers' });
+    let score = 0;
+    for (let i = 0; i < ACADEMY_EXAM_ANSWERS.length; i++) { if (Number(ans[i]) === ACADEMY_EXAM_ANSWERS[i]) score++; }
+    const [rows] = await pool.query('SELECT attempts, best_score, passed, passed_at FROM academy_exam WHERE user_id=? LIMIT 1', [uid]);
+    const cur = (rows && rows[0]) || {};
+    const attempts = (Number(cur.attempts) || 0) + 1;
+    const best = Math.max(Number(cur.best_score) || 0, score);
+    const passed = (Number(cur.passed) || 0) || (score >= ACADEMY_EXAM_PASS ? 1 : 0);
+    const passedAt = passed ? (Number(cur.passed_at) || Date.now()) : 0;
+    const now = Date.now();
+    await pool.query('INSERT INTO academy_exam (user_id, attempts, best_score, passed, skipped_at, passed_at, updated_at) VALUES (?,?,?,?,0,?,?) ON DUPLICATE KEY UPDATE attempts=VALUES(attempts), best_score=VALUES(best_score), passed=VALUES(passed), passed_at=VALUES(passed_at), updated_at=VALUES(updated_at)', [uid, attempts, best, passed, passedAt, now]);
+    _academyCache.delete(uid);
+    try { logOps(req, { category: 'academy', kind: 'exam_submit', status: passed ? 'ok' : 'info', detail: 'محاولة اختبار الأكاديمية', meta: { score: score, total: ACADEMY_EXAM_ANSWERS.length, attempts: attempts, passed: !!passed } }); } catch (_) {}
+    res.json({ ok: true, score: score, total: ACADEMY_EXAM_ANSWERS.length, passed: !!passed, attempts: attempts, bestScore: best, passScore: ACADEMY_EXAM_PASS, required: String(req.user.status || '') === 'approved' && !passed });
+  } catch (e) { console.warn('[academy/exam/submit]', e && e.message); res.status(503).json({ ok: false, error: 'academy_unavailable' }); }
 });
 
 /* ================= نظام الإحالات (Referral Program) ================= */
@@ -10631,6 +10665,7 @@ app.use((req,res,next)=>{
     if(name==='index.html'&&!html.includes('account-balance-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="account-balance-client.js?v=final-20261211-3"></script></body>');
     if(!html.includes('notification-toast.js'))html=html.replace(/<\/body\s*>/i,'<link rel="stylesheet" href="notification-toast.css?v=console-2"><script src="notification-toast.js?v=console-2"></script></body>');
     if(!html.includes('platform-freeze.js'))html=html.replace(/<\/body\s*>/i,'<script src="platform-freeze.js?v=freeze-1"></script></body>');
+    if(!html.includes('academy-exam.js'))html=html.replace(/<\/body\s*>/i,'<script src="academy-exam.js?v=exam-1"></script></body>');
     if(['markets.html','trading.html'].includes(name)&&!html.includes('market-list-cleanup.js'))html=html.replace(/<\/body\s*>/i,'<script src="market-list-cleanup.js?v=catalog-5"></script></body>');
     if(name==='trading.html'){
       if(!html.includes('trading-pairs-client.js'))html=html.replace(/<\/body\s*>/i,'<script src="trading-pairs-client.js?v=pairs-7"></script></body>');
