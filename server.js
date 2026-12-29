@@ -5365,7 +5365,7 @@ app.get('/api/pnl/today', requireUser, async (req, res) => {
     }
     if (!base) base = { ts: now, value: equity };
     const since = Math.max(base.ts, dayStart);
-    const f = pnlFlowsSince(uid, since);
+    const f = await pnlFlowsSince(uid, since);
     const netFlow = +(f.inflow - f.outflow).toFixed(8);
     const pnl = (equity - base.value) - netFlow;
     const baseVal = base.value + netFlow;
