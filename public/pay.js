@@ -5,7 +5,7 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var SCALE = BigInt(100000000);
-  var S = { balances: {}, locked: {}, code: '', user: null, to: null, toBusy: false, coin: 'USDT', amount: '', busy: false, requestKey: '', result: null, step: 'form', scanStream: null, scanTimer: null };
+  var S = { balances: {}, locked: {}, code: '', user: null, to: null, toBusy: false, coin: 'USDT', amount: '', busy: false, requestKey: '', result: null, step: 'form', scanStream: null, scanTimer: null, invoice: false, invoiceCur: '' };
 
   var ERR = {
     invalid_query: 'أدخل بريداً إلكترونياً أو رقم حساب أو كود APX صحيحاً.',
@@ -87,6 +87,7 @@
   /* ---------- العملات والمبالغ ---------- */
   function coinList() {
     var out = ['USDT', 'APX'];
+    if (S.invoiceCur && out.indexOf(S.invoiceCur) < 0) out.push(S.invoiceCur);
     Object.keys(S.balances || {}).forEach(function (c) {
       if (/^[A-Z0-9]{2,12}$/.test(c) && Number(S.balances[c]) > 0 && out.indexOf(c) < 0) out.push(c);
     });
@@ -98,6 +99,7 @@
     sel.innerHTML = list.map(function (c) {
       return '<option value="' + esc(c) + '"' + (c === S.coin ? ' selected' : '') + '>' + esc(c) + ' — المتاح ' + nf(balOf(c), 8) + '</option>';
     }).join('');
+    sel.disabled = !!S.invoiceCur;
   }
   function amtInfo() {
     var u = units(S.amount); if (u === null || u <= 0n) return null;
@@ -111,6 +113,7 @@
     $('feeVal').textContent = info ? (dec(info.fee) + ' ' + S.coin) : '—';
     $('netVal').textContent = info ? (dec(info.net) + ' ' + S.coin) : '—';
     $('nextBtn').disabled = !(S.to && info && !info.over);
+    $('maxBtn').disabled = !!S.invoice;
     if (info && info.over) showErr('sendErr', 'المبلغ أكبر من الرصيد المتاح.'); else showErr('sendErr', '');
   }
 
@@ -132,9 +135,11 @@
       .then(function (d) {
         if (!d || d.ok !== true || !d.user) throw { code: 'not_found' };
         S.to = d.user; renderRcp(); renderForm();
+        if (S.invoice) $('invName').textContent = 'الدفع إلى: ' + (S.to.name || 'تاجر');
       })
       .catch(function (e) {
         S.to = null; renderRcp(); renderForm();
+        if (S.invoice) $('invName').textContent = 'تاجر غير معروف';
         showErr('toErr', msgOf(e));
       })
       .then(function () { S.toBusy = false; });
@@ -143,7 +148,7 @@
   /* ---------- الخطوات ---------- */
   function setStep(step) {
     S.step = step;
-    $('meCard').hidden = step === 'done';
+    $('meCard').hidden = step === 'done' || !!S.invoice;
     $('sendCard').hidden = step !== 'form';
     $('reviewCard').hidden = step !== 'review';
     $('doneCard').hidden = step !== 'done';
@@ -205,6 +210,7 @@
     refreshMe();
   }
   function again() {
+    if (S.invoice) { location.reload(); return; }
     S.to = null; S.amount = ''; S.requestKey = ''; S.result = null;
     $('toInp').value = ''; $('amtInp').value = ''; $('rcp').hidden = true; showErr('toErr', ''); showErr('sendErr', '');
     renderForm(); setStep('form');
@@ -256,6 +262,32 @@
       .catch(function () { stopScan(); toast('تعذّر فتح الكاميرا', false); });
   }
 
+  /* ---------- طلب دفع لتاجر: pay.html?to=CODE&amount=25&currency=USDT&note=... ---------- */
+  function setupInvoice() {
+    var q;
+    try { q = new URLSearchParams(location.search); } catch (e) { return; }
+    var to = (q.get('to') || '').trim();
+    if (!to) return;
+    var amt = (q.get('amount') || '').trim();
+    var cur = (q.get('currency') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    var note = (q.get('note') || '').trim().slice(0, 80);
+    $('toInp').value = to;
+    if (cur && /^[A-Z0-9]{2,12}$/.test(cur)) { S.invoiceCur = cur; S.coin = cur; }
+    if (amt && /^\d{1,13}(\.\d{1,8})?$/.test(amt)) { S.amount = amt; $('amtInp').value = amt; $('amtInp').readOnly = true; }
+    if (amt || note) {
+      S.invoice = true;
+      $('invCard').hidden = false;
+      $('invAmt').textContent = amt ? (amt + (cur ? ' ' + cur : '')) : '—';
+      $('invName').textContent = 'جارٍ التحقق من التاجر...';
+      if (note) { $('invNote').textContent = note; $('invNote').hidden = false; }
+      var sub = document.querySelector('.ttl span'); if (sub) sub.textContent = 'دفع مباشر لتاجر عبر Apex Pay';
+      $('nextBtn').textContent = 'متابعة الدفع';
+      $('meCard').hidden = true;
+    }
+    renderCoins(); renderForm();
+    resolveTo(to);
+  }
+
   /* ---------- تحميل البيانات ---------- */
   function applyMe(d) {
     if (!d || d.ok !== true) return;
@@ -304,13 +336,9 @@
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('scanOv').hidden) stopScan(); });
 
-    // pay.html?to=<code|id|email> — تعبئة المستلم تلقائياً (رابط QR)
-    try {
-      var to = new URLSearchParams(location.search).get('to') || '';
-      if (to) { $('toInp').value = to; resolveTo(to); }
-    } catch (e) {}
+    setupInvoice();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else init();
-  window.APEX_PAY = { state: S, version: 'pay-1' };
+  window.APEX_PAY = { state: S, version: 'pay-2' };
 })();

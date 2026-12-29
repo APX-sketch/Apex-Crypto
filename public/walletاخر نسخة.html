@@ -290,8 +290,10 @@ html[data-theme=light] .tagpc.dn{color:#d92d45}
 #view-stocks .stk-row{display:grid;grid-template-columns:auto 1fr auto;gap:11px;align-items:center;padding:13px 14px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .15s}
 #view-stocks .stk-row:last-child{border-bottom:0}
 #view-stocks .stk-row:active{background:var(--panel2)}
-#view-stocks .stk-logo{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:11.5px;font-weight:900;color:var(--gold2);
+#view-stocks .stk-logo{position:relative;overflow:hidden;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:11.5px;font-weight:900;color:var(--gold2);
   background:linear-gradient(135deg,rgba(224,166,21,.18),rgba(224,166,21,.04));border:1px solid rgba(224,166,21,.28);direction:ltr}
+#view-stocks .stk-logo .stk-ini{position:relative;z-index:0}
+#view-stocks .stk-logo img{position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:cover;display:block;border-radius:12px;background:#fff}
 #view-stocks .stk-mid{min-width:0;display:flex;flex-direction:column;gap:3px}
 #view-stocks .stk-l1{display:flex;align-items:center;gap:6px;min-width:0}
 #view-stocks .stk-l1 b{font-size:14.5px;font-weight:900;direction:ltr}
@@ -581,7 +583,6 @@ html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
 </div>
 <div class="lsthead"><span class="h1">أسهمي</span><span class="h2" id="stkAsOf">—</span></div>
 <div aria-busy="true" class="list" id="stkList"></div>
-<p class="stk-note" id="stkNote"></p>
 </div>
 <!-- ===== FUNDING / TRANSFER VIEW ===== -->
 <div class="accview" id="view-funding">
@@ -648,10 +649,10 @@ html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
 </div>
 </div>
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-<script src="wallet.js?v=w2w-20261226-1"></script>
+<script src="wallet.js?v=w2w-20261227-1"></script>
 <script src="wallet-qr.js?v=w2w-20261226-1"></script>
 <script src="wallet-transfer.js?v=w2w4-20261226-2"></script>
-<script src="wallet-stocks-tradfi.js?v=tradfi-3"></script>
+<script src="wallet-stocks-tradfi.js?v=tradfi-4"></script>
 <script src="futures-fix-4.js?v=fx4-3"></script>
 <style id="w2w-fp-pro">
 /* ===== بصمة الإصبع — حداثة واحترافية أعلى ===== */

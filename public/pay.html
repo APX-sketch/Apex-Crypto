@@ -76,6 +76,13 @@ body.lock{overflow:hidden}
 .scanHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .scanHead b{font-size:14px;font-weight:900}
 #scanVideo{width:100%;border-radius:14px;background:#000;aspect-ratio:1/1;object-fit:cover}
+.inv{border-color:rgba(224,166,21,.45);background:linear-gradient(135deg,rgba(224,166,21,.12),rgba(20,25,32,.5));box-shadow:0 10px 30px rgba(0,0,0,.22)}
+.inv[hidden]{display:none}
+.invTop{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);font-weight:800}
+.invTag{font-size:10px;font-weight:900;color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2));border-radius:7px;padding:2px 7px}
+.invAmt{font-size:27px;font-weight:900;margin:8px 0 4px;direction:ltr;text-align:start}
+.invName{font-size:13px;font-weight:900}
+.invNote{font-size:12.5px;color:var(--muted);font-weight:700;line-height:1.7;margin-top:4px}
 .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:#1c232c;border:1px solid var(--border);color:var(--txt);padding:11px 16px;border-radius:12px;font-size:12.5px;font-weight:800;opacity:0;pointer-events:none;transition:.25s;z-index:90;max-width:88%;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast.ok{border-color:rgba(14,203,129,.5);color:#5be0a8}
@@ -88,6 +95,13 @@ body.lock{overflow:hidden}
   <div class="ttl"><b>Apex Pay</b><span>تحويل فوري بين أعضاء المنصة</span></div>
 </header>
 <main class="wrap">
+
+  <section class="card inv" id="invCard" hidden>
+    <div class="invTop"><span class="invTag">طلب دفع</span><span>دفع مباشر لتاجر عبر Apex Pay</span></div>
+    <div class="invAmt" id="invAmt" dir="ltr">—</div>
+    <div class="invName" id="invName">—</div>
+    <div class="invNote" id="invNote" hidden></div>
+  </section>
 
   <section class="card" id="meCard">
     <div class="meTop">
@@ -181,6 +195,6 @@ body.lock{overflow:hidden}
 
 <div class="toast" id="toast"></div>
 <script src="wallet-qr.js?v=w2w-20261226-1"></script>
-<script src="pay.js?v=pay-1"></script>
+<script src="pay.js?v=pay-2"></script>
 </body>
 </html>

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Apex Pay — للمتاجر: استلم مدفوعاتك فوراً</title>
+<style>
+:root{--bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;--txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;--green:#0ecb81;--red:#f6465d}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);color:var(--txt);min-height:100vh;padding-bottom:40px;background-image:radial-gradient(900px 380px at 85% -80px,rgba(224,166,21,.16),transparent 60%),radial-gradient(700px 340px at 0% 0%,rgba(224,166,21,.07),transparent 55%);background-repeat:no-repeat}
+.hdr{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;padding:12px 14px;background:linear-gradient(180deg,rgba(11,14,17,.97),rgba(11,14,17,.82));backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.back{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--border);color:var(--txt);text-decoration:none;flex:0 0 auto}
+.back svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ttl{flex:1;min-width:0}
+.ttl b{display:block;font-size:16px;font-weight:900;line-height:1.2}
+.ttl span{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+.wrap{max-width:520px;margin:0 auto;padding:14px 14px 8px;display:flex;flex-direction:column;gap:12px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.22)}
+.card h2{margin:0 0 12px;font-size:15px;font-weight:900}
+.meTop{display:flex;align-items:center;gap:11px}
+.av{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:17px;font-weight:900;color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2));flex:0 0 auto}
+.meTx{flex:1;min-width:0}
+.meTx b{display:block;font-size:14.5px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meTx span{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;direction:ltr;text-align:start}
+.codeRow{display:flex;align-items:center;gap:10px;margin-top:14px;padding:11px 12px;border-radius:14px;background:var(--panel2);border:1px solid var(--border)}
+.codeTx{flex:1;min-width:0}
+.codeTx span{display:block;font-size:11px;color:var(--muted);font-weight:700;margin-bottom:3px}
+.codeTx code{display:block;font-size:12.5px;font-weight:800;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini{flex:0 0 auto;border:1px solid var(--border);background:var(--panel);color:var(--txt);border-radius:11px;padding:9px 13px;font-family:inherit;font-weight:800;font-size:12px;cursor:pointer}
+.mini:active{transform:scale(.97)}
+.lbl{display:block;font-size:12px;color:var(--muted);font-weight:800;margin:14px 2px 7px}
+.lbl:first-of-type{margin-top:0}
+.inp{width:100%;height:50px;border-radius:13px;border:1px solid var(--border);background:var(--bg);color:var(--txt);padding:0 14px;font-family:inherit;font-size:14px;font-weight:700;outline:none}
+.inp:focus{border-color:var(--gold2)}
+.inp::placeholder{color:var(--muted);opacity:.6;font-weight:500;font-size:12.5px}
+.sel{appearance:none;-webkit-appearance:none}
+.note{font-size:11.5px;color:var(--muted);line-height:1.75;margin:12px 2px 0}
+.err{margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(246,70,93,.1);border:1px solid rgba(246,70,93,.4);color:#ff9aa6;font-size:12.5px;font-weight:800;line-height:1.7}
+.err[hidden]{display:none}
+.primary{width:100%;margin-top:14px;height:52px;border:0;border-radius:14px;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;font-family:inherit;font-weight:900;font-size:14.5px;cursor:pointer}
+.primary:disabled{opacity:.45;cursor:default}
+.primary:active:not(:disabled){transform:scale(.99)}
+.qrBox{display:flex;justify-content:center;margin-top:6px}
+.qrBox svg{border-radius:14px;border:1px solid var(--border);padding:8px;background:#fff}
+.linkBox{margin-top:14px;padding:12px;border-radius:16px;background:var(--panel2);border:1px solid var(--border)}
+.linkBox[hidden]{display:none}
+.linkTxt{font-size:11.5px;color:var(--muted);word-break:break-all;direction:ltr;text-align:start;line-height:1.7;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:9px 10px;margin-top:8px;max-height:76px;overflow:auto}
+.linkActs{display:flex;gap:8px;margin-top:10px}
+.linkActs .mini,.linkActs a.mini{flex:1;text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 2px;border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px}
+.li:last-child{border-bottom:0}
+.liTx{flex:1;min-width:0}
+.liTx b{display:block;font-weight:900;font-size:12.5px}
+.liTx span{display:block;font-size:10.5px;color:var(--muted);font-weight:700;margin-top:2px}
+.liAmt{flex:0 0 auto;font-weight:900;direction:ltr;color:var(--green)}
+.empty{text-align:center;color:var(--muted);font-size:12.5px;padding:14px 0 6px;line-height:1.8}
+.empty[hidden]{display:none}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:#1c232c;border:1px solid var(--border);color:var(--txt);padding:11px 16px;border-radius:12px;font-size:12.5px;font-weight:800;opacity:0;pointer-events:none;transition:.25s;z-index:90;max-width:88%;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.ok{border-color:rgba(14,203,129,.5);color:#5be0a8}
+.toast.err{border-color:rgba(246,70,93,.5);color:#ff9aa6}
+</style>
+</head>
+<body>
+<header class="hdr">
+  <a class="back" href="pay.html" aria-label="رجوع لـ Apex Pay"><svg viewbox="0 0 24 24"><path d="M15 5l-7 7 7 7"></path></svg></a>
+  <div class="ttl"><b>Apex Pay للمتاجر</b><span>أنشئ رابط دفع واستلم المبلغ فوراً على كودك</span></div>
+</header>
+<main class="wrap">
+
+  <section class="card" id="meCard">
+    <div class="meTop">
+      <div class="av" id="meAv">A</div>
+      <div class="meTx"><b id="meName">—</b><span id="meId">—</span></div>
+    </div>
+    <div class="codeRow">
+      <div class="codeTx"><span>كود الدفع الخاص بمتجرك (APX)</span><code id="meCode" dir="ltr">—</code></div>
+      <button type="button" class="mini" id="copyCode">نسخ</button>
+    </div>
+    <div class="qrBox" id="qrBox"></div>
+  </section>
+
+  <section class="card" id="invCard">
+    <h2>إنشاء طلب دفع</h2>
+    <label class="lbl" for="coinSel">العملة</label>
+    <select id="coinSel" class="inp sel"></select>
+    <label class="lbl" for="amtInp">المبلغ</label>
+    <input id="amtInp" class="inp" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" dir="ltr">
+    <label class="lbl" for="noteInp">ملاحظة الزبون (اختياري)</label>
+    <input id="noteInp" class="inp" type="text" maxlength="80" autocomplete="off" placeholder="مثال: فاتورة 125">
+    <div class="err" id="invErr" hidden></div>
+    <button type="button" class="primary" id="makeBtn" disabled>إنشاء رابط الدفع</button>
+    <div class="linkBox" id="linkBox" hidden>
+      <div class="qrBox" id="invQr"></div>
+      <div class="linkTxt" id="linkTxt"></div>
+      <div class="linkActs">
+        <button type="button" class="mini" id="copyLink">نسخ الرابط</button>
+        <button type="button" class="mini" id="shareLink">مشاركة</button>
+        <a class="mini" id="openLink" href="#" target="_blank" rel="noopener">فتح</a>
+      </div>
+    </div>
+    <p class="note">الزبون يمسح الكود أو يفتح الرابط، يكتب كلمة سر حسابه ويؤكّد — المبلغ يوصل لحسابك فوراً بدون رسوم شبكة.</p>
+  </section>
+
+  <section class="card">
+    <h2>آخر المدفوعات المستلمة</h2>
+    <div id="payList"></div>
+    <div class="empty" id="payEmpty">ما في مدفوعات واردة بعد.</div>
+  </section>
+
+  <p class="note">‏Apex Pay للمتاجر — روابط الدفع تعمل لحساب عضو موثّق واحد ولا تحتاج تسجيل الزبون في متجر منفصل.</p>
+</main>
+<div class="toast" id="toast"></div>
+<script src="wallet-qr.js?v=w2w-20261226-1"></script>
+<script src="merchant.js?v=merchant-1"></script>
+</body>
+</html>

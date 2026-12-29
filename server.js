@@ -9890,6 +9890,249 @@ app.get('/api/pay/resolve', strictLimiter, requireUser, async function (req, res
   } catch (e) { console.warn('[pay/resolve]', e && e.message); res.status(503).json({ ok: false, error: 'pay_unavailable' }); }
 });
 
+/* ================= Apex Earn — الادخار المرن والتجميد بعوائد =================
+   - خطة «مرن»: عائد يومي متجدد وسحب في أي وقت.
+   - خطة «مجمّد»: 7 / 30 / 90 يوماً بعائد أعلى، التحرير المبكر يعيد رأس المال فقط بدون أرباح.
+   - المال يخرج من الرصيد المتاح ويُسجَّل في جدول earn_positions + دفتر wx_ledger (earn_lock).
+   - عند التحرير يعود رأس المال + الأرباح المحتسبة إلى المحفظة (earn_redeem).
+   ============================================================================ */
+const EARN_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const EARN_BASE = {
+  USDT: { flex: 500, d7: 650, d30: 800, d90: 1000, min: '10' },
+  APX: { flex: 1200, d7: 1500, d30: 2000, d90: 2800, min: '10' },
+  BTC: { flex: 150, d7: 200, d30: 300, d90: 450, min: '0.001' },
+  ETH: { flex: 250, d7: 300, d30: 400, d90: 600, min: '0.01' },
+  BNB: { flex: 350, d7: 450, d30: 600, d90: 800, min: '0.05' },
+  SOL: { flex: 450, d7: 550, d30: 700, d90: 950, min: '0.1' }
+};
+const EARN_PLANS = [];
+Object.keys(EARN_BASE).forEach(function (c) {
+  const b = EARN_BASE[c];
+  EARN_PLANS.push({ id: c.toLowerCase() + '-flex', currency: c, kind: 'flex', termDays: 0, apyBps: b.flex, minAmount: b.min });
+  [7, 30, 90].forEach(function (d) {
+    EARN_PLANS.push({ id: c.toLowerCase() + '-lock' + d, currency: c, kind: 'lock', termDays: d, apyBps: b['d' + d], minAmount: b.min });
+  });
+});
+function earnPlanById(id) { const k = String(id || '').toLowerCase(); return EARN_PLANS.find(function (p) { return p.id === k; }) || null; }
+function earnPlanLabel(p) { return p.kind === 'flex' ? 'ادخار مرن' : 'تجميد ' + p.termDays + ' يوم'; }
+function earnPlanJson(p) { return { id: p.id, currency: p.currency, kind: p.kind, termDays: p.termDays, apyBps: p.apyBps, apyPct: p.apyBps / 100, minAmount: p.minAmount, label: earnPlanLabel(p) }; }
+function earnInterestUnits(principalUnits, apyBps, elapsedMs) {
+  if (principalUnits <= 0n || elapsedMs <= 0) return 0n;
+  return (principalUnits * BigInt(apyBps) * BigInt(elapsedMs)) / (10000n * BigInt(EARN_YEAR_MS));
+}
+let earnInitP = null;
+function earnInit() {
+  if (earnInitP) return earnInitP;
+  earnInitP = pool.query("CREATE TABLE IF NOT EXISTS earn_positions (id VARCHAR(48) NOT NULL, user_id VARCHAR(64) NOT NULL, currency VARCHAR(16) NOT NULL, plan VARCHAR(12) NOT NULL, term_days INT NOT NULL DEFAULT 0, apy_bps INT NOT NULL, principal DECIMAL(30,8) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'active', request_key VARCHAR(96) NOT NULL, redeem_key VARCHAR(96) NULL, started_at BIGINT NOT NULL, ends_at BIGINT NULL, redeemed_at BIGINT NULL, payout DECIMAL(30,8) NOT NULL DEFAULT 0, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (id), UNIQUE KEY uq_earn_request (user_id, request_key), KEY idx_earn_user (user_id, status), KEY idx_earn_redeem (user_id, redeem_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4")
+    .then(function () { return true; })
+    .catch(function (e) { earnInitP = null; throw e; });
+  return earnInitP;
+}
+function earnFinancialSig(x) { return JSON.stringify((x.users || []).map(function (u) { return [String(u.id), u.balances || {}, u.transactions || []]; })); }
+function earnLockedUnits(uid, cur) { try { return walletUnits(Number(((lockedBalances(uid) || {})[cur]) || 0)); } catch (_) { return 0n; } }
+async function earnLedgerWrite(conn, uid, cur, beforeUnits, afterUnits, lockedUnits, ref, at) {
+  const [sums] = await conn.query('SELECT COALESCE(SUM(amount),0) AS balance FROM wx_ledger WHERE user_id=? AND currency=?', [uid, cur]);
+  const existing = walletUnitsSigned(String((sums[0] && sums[0].balance != null) ? sums[0].balance : '0'));
+  const adjustment = beforeUnits - existing;
+  if (adjustment !== 0n) await walletFinancialService.writeLedger(conn, uid, cur, adjustment, 'wallet_baseline', ref, 'توحيد رصيد المحفظة الحالي', at);
+  await conn.query('INSERT INTO wx_balances (user_id,currency,balance,updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE balance=VALUES(balance),updated_at=VALUES(updated_at)', [uid, cur, walletDecimal(afterUnits), at]);
+  await conn.query('INSERT INTO wallets (user_id,currency,balance,locked_balance,updated_at) VALUES (?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE balance=VALUES(balance),locked_balance=VALUES(locked_balance),updated_at=NOW()', [uid, cur, walletDecimal(afterUnits), walletDecimal(lockedUnits || 0n)]);
+}
+function earnPosJson(row, now) {
+  const principal = walletUnits(String(row.principal));
+  const apyBps = Number(row.apy_bps) || 0;
+  const started = Number(row.started_at) || 0;
+  const ends = row.ends_at ? Number(row.ends_at) : 0;
+  const active = String(row.status) === 'active';
+  const matured = !ends || now >= ends;
+  let accrued = 0n;
+  let redeemAccrued = 0n;
+  if (active) {
+    const until = ends ? Math.min(now, ends) : now;
+    accrued = earnInterestUnits(principal, apyBps, Math.max(0, until - started));
+    redeemAccrued = matured ? accrued : 0n;
+  }
+  const payoutUnits = active ? principal + redeemAccrued : walletUnits(String(row.payout || '0'));
+  return {
+    id: String(row.id), currency: String(row.currency), plan: String(row.plan), termDays: Number(row.term_days) || 0,
+    apyBps: apyBps, apyPct: apyBps / 100, principal: walletNumber(principal),
+    accrued: walletNumber(accrued), redeemAccrued: walletNumber(redeemAccrued), redeemTotal: walletNumber(payoutUnits),
+    status: String(row.status), startedAt: started, endsAt: ends, matured: matured,
+    early: active && !matured, canRedeem: active, redeemedAt: row.redeemed_at ? Number(row.redeemed_at) : 0
+  };
+}
+
+/* ---------- الاشتراك: خصم من الرصيد المتاح + فتح مركز ---------- */
+async function earnSubscribeTx(uid, planId, amountStr, key) {
+  return walletFinancialQueue(async function () {
+    let conn, committed = false, commitAttempted = false;
+    try {
+      conn = await pool.getConnection();
+      await conn.beginTransaction();
+      const [prev] = await conn.query('SELECT * FROM earn_positions WHERE user_id=? AND request_key=? LIMIT 1', [uid, key]);
+      if (prev.length) { await conn.rollback(); return { ok: true, replay: true, position: earnPosJson(prev[0], Date.now()) }; }
+      const plan = earnPlanById(planId);
+      if (!plan) throw Error('bad_plan');
+      let units = 0n;
+      try { units = walletUnits(String(amountStr == null ? '' : amountStr).trim()); } catch (_) { throw Error('invalid_amount'); }
+      if (units <= 0n) throw Error('invalid_amount');
+      if (units < walletUnits(plan.minAmount)) throw Error('amount_too_small');
+      const cur = plan.currency;
+      const [snap] = await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE', ['apex-data.json']);
+      if (!snap.length) throw Error('wallet_snapshot_missing');
+      const data = JSON.parse(String(snap[0].v));
+      if (earnFinancialSig(data) !== earnFinancialSig(store.db)) throw Error('wallet_reconciliation_required');
+      const u = (data.users || []).find(function (x) { return String(x.id) === uid; });
+      if (!u) throw Error('account_not_found');
+      const bal = walletUnits(Number((u.balances || {})[cur] || 0));
+      const lockedU = earnLockedUnits(uid, cur);
+      if (bal < units + lockedU) throw Error('insufficient_balance');
+      const at = Date.now();
+      const pid = 'ern_' + randomBytes(8).toString('hex');
+      const after = bal - units;
+      const label = earnPlanLabel(plan);
+      const nb = {}; nb[cur] = walletNumber(after);
+      u.balances = Object.assign({}, u.balances || {}, nb);
+      u.transactions = Array.isArray(u.transactions) ? u.transactions : [];
+      u.transactions.push({ id: pid, type: 'earn_subscribe', amount: -walletNumber(units), currency: cur, at: at, status: 'completed', requestKey: key, note: 'إيداع Earn — ' + label });
+      await earnLedgerWrite(conn, uid, cur, bal, after, lockedU, pid, at);
+      await walletFinancialService.writeLedger(conn, uid, cur, -units, 'earn_lock', pid, 'إيداع Earn — ' + label, at);
+      const endsAt = plan.termDays ? at + plan.termDays * 86400000 : 0;
+      await conn.query('INSERT INTO earn_positions (id,user_id,currency,plan,term_days,apy_bps,principal,status,request_key,started_at,ends_at,payout,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,?)', [pid, uid, cur, plan.kind, plan.termDays, plan.apyBps, walletDecimal(units), 'active', key, at, endsAt || null, at, at]);
+      await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)', ['apex-data.json', JSON.stringify(data), at]);
+      commitAttempted = true; await conn.commit(); committed = true;
+      walletFinancialService.mirror(data);
+      return { ok: true, position: earnPosJson({ id: pid, currency: cur, plan: plan.kind, term_days: plan.termDays, apy_bps: plan.apyBps, principal: walletDecimal(units), status: 'active', started_at: at, ends_at: endsAt || null }, at), balance: walletNumber(after) };
+    } catch (e) {
+      if (conn && !committed) { try { await conn.rollback(); } catch (_) {} }
+      if (commitAttempted && !committed) {
+        try {
+          const [rows] = await pool.query('SELECT * FROM earn_positions WHERE user_id=? AND request_key=? LIMIT 1', [uid, key]);
+          if (rows.length) {
+            const [s2] = await pool.query('SELECT v FROM kv_store WHERE k=? LIMIT 1', ['apex-data.json']);
+            if (s2.length) { walletFinancialService.mirror(JSON.parse(String(s2[0].v))); return { ok: true, replay: true, position: earnPosJson(rows[0], Date.now()) }; }
+          }
+        } catch (_) {}
+        throw Error('operation_uncertain');
+      }
+      throw e;
+    } finally { if (conn) conn.release(); }
+  });
+}
+
+/* ---------- التحرير: إعادة رأس المال + الأرباح إلى الرصيد ---------- */
+async function earnRedeemTx(uid, positionId, key) {
+  return walletFinancialQueue(async function () {
+    let conn, committed = false, commitAttempted = false;
+    try {
+      conn = await pool.getConnection();
+      await conn.beginTransaction();
+      const [prev] = await conn.query('SELECT * FROM earn_positions WHERE user_id=? AND redeem_key=? LIMIT 1', [uid, key]);
+      if (prev.length) { await conn.rollback(); return { ok: true, replay: true, position: earnPosJson(prev[0], Date.now()) }; }
+      const [rows] = await conn.query('SELECT * FROM earn_positions WHERE id=? AND user_id=? FOR UPDATE', [String(positionId || ''), uid]);
+      if (!rows.length) throw Error('position_not_found');
+      const p = rows[0];
+      if (String(p.status) !== 'active') throw Error('already_redeemed');
+      const at = Date.now();
+      const cur = String(p.currency);
+      const principal = walletUnits(String(p.principal));
+      const ends = p.ends_at ? Number(p.ends_at) : 0;
+      const matured = !ends || at >= ends;
+      const started = Number(p.started_at) || 0;
+      const elapsed = Math.max(0, (ends ? Math.min(at, ends) : at) - started);
+      const accrued = matured ? earnInterestUnits(principal, Number(p.apy_bps) || 0, elapsed) : 0n;
+      const payout = principal + accrued;
+      const [snap] = await conn.query('SELECT v FROM kv_store WHERE k=? FOR UPDATE', ['apex-data.json']);
+      if (!snap.length) throw Error('wallet_snapshot_missing');
+      const data = JSON.parse(String(snap[0].v));
+      if (earnFinancialSig(data) !== earnFinancialSig(store.db)) throw Error('wallet_reconciliation_required');
+      const u = (data.users || []).find(function (x) { return String(x.id) === uid; });
+      if (!u) throw Error('account_not_found');
+      const bal = walletUnits(Number((u.balances || {})[cur] || 0));
+      const lockedU = earnLockedUnits(uid, cur);
+      const after = bal + payout;
+      const nb = {}; nb[cur] = walletNumber(after);
+      u.balances = Object.assign({}, u.balances || {}, nb);
+      u.transactions = Array.isArray(u.transactions) ? u.transactions : [];
+      u.transactions.push({ id: 'ernr_' + randomBytes(6).toString('hex'), type: 'earn_redeem', amount: walletNumber(payout), currency: cur, at: at, status: 'completed', requestKey: key, positionId: String(p.id), note: 'تحرير Earn — رأس المال ' + walletDecimal(principal) + ' + أرباح ' + walletDecimal(accrued) + ' ' + cur });
+      await earnLedgerWrite(conn, uid, cur, bal, after, lockedU, String(p.id), at);
+      await walletFinancialService.writeLedger(conn, uid, cur, payout, 'earn_redeem', String(p.id), 'تحرير Earn — رأس المال ' + walletDecimal(principal) + ' + أرباح ' + walletDecimal(accrued), at);
+      const [upd] = await conn.query("UPDATE earn_positions SET status='redeemed', redeem_key=?, redeemed_at=?, payout=?, updated_at=? WHERE id=? AND status='active'", [key, at, walletDecimal(payout), at, String(p.id)]);
+      if (upd && upd.affectedRows === 0) throw Error('already_redeemed');
+      await conn.query('INSERT INTO kv_store (k,v,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE v=VALUES(v),updated_at=VALUES(updated_at)', ['apex-data.json', JSON.stringify(data), at]);
+      commitAttempted = true; await conn.commit(); committed = true;
+      walletFinancialService.mirror(data);
+      return { ok: true, early: !matured, accrued: walletNumber(accrued), payout: walletNumber(payout), balance: walletNumber(after), position: earnPosJson({ id: p.id, currency: cur, plan: p.plan, term_days: p.term_days, apy_bps: p.apy_bps, principal: p.principal, status: 'redeemed', started_at: p.started_at, ends_at: p.ends_at, redeemed_at: at, payout: walletDecimal(payout) }, at) };
+    } catch (e) {
+      if (conn && !committed) { try { await conn.rollback(); } catch (_) {} }
+      if (commitAttempted && !committed) {
+        try {
+          const [rows] = await pool.query('SELECT * FROM earn_positions WHERE user_id=? AND redeem_key=? LIMIT 1', [uid, key]);
+          if (rows.length) {
+            const [s2] = await pool.query('SELECT v FROM kv_store WHERE k=? LIMIT 1', ['apex-data.json']);
+            if (s2.length) { walletFinancialService.mirror(JSON.parse(String(s2[0].v))); return { ok: true, replay: true, position: earnPosJson(rows[0], Date.now()) }; }
+          }
+        } catch (_) {}
+        throw Error('operation_uncertain');
+      }
+      throw e;
+    } finally { if (conn) conn.release(); }
+  });
+}
+
+function earnFail(res, e) {
+  const m = String((e && e.message) || e || '');
+  const map = {
+    bad_plan: 400, invalid_amount: 400, amount_too_small: 400, request_key_required: 400, position_not_found: 404,
+    already_redeemed: 409, insufficient_balance: 409, account_not_found: 404, account_not_approved: 403, account_restricted: 403,
+    balance_frozen: 403, wallet_storage_unavailable: 503, wallet_reconciliation_required: 503, wallet_snapshot_missing: 503,
+    operation_uncertain: 503, wallet_operation_in_progress: 409
+  };
+  const code = map[m] || 500;
+  if (code === 500) console.error('[earn]', m);
+  res.status(code).json({ ok: false, error: map[m] ? m : 'server_error' });
+}
+
+app.get('/api/earn/plans', requireUser, function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, plans: EARN_PLANS.map(earnPlanJson) });
+});
+
+app.get('/api/earn/me', strictLimiter, requireUser, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await earnInit();
+    const [rows] = await pool.query('SELECT * FROM earn_positions WHERE user_id=? ORDER BY created_at DESC LIMIT 100', [String(req.user.id)]);
+    const now = Date.now();
+    const positions = (rows || []).map(function (r) { return earnPosJson(r, now); });
+    res.json({ ok: true, now: now, plans: EARN_PLANS.map(earnPlanJson), positions: positions, balances: req.user.balances || {}, locked: lockedBalances(req.user.id) });
+  } catch (e) { console.warn('[earn/me]', e && e.message); res.status(503).json({ ok: false, error: 'earn_unavailable' }); }
+});
+
+app.post('/api/earn/subscribe', walletFinancialLimiter, requireUser, requireApproved, async function (req, res) {
+  try {
+    await earnInit();
+    const b = req.body || {};
+    const key = String(b.requestKey || '').trim();
+    if (!key || key.length > 90) return res.status(400).json({ ok: false, error: 'request_key_required' });
+    const out = await earnSubscribeTx(String(req.user.id), String(b.planId || ''), b.amount == null ? '' : String(b.amount), key);
+    try { logOps(req, { category: 'earn', kind: 'subscribe', status: 'ok', detail: 'إيداع في Earn', meta: { planId: String(b.planId || ''), amount: String(b.amount || '') } }); } catch (_) {}
+    res.json(out);
+  } catch (e) { earnFail(res, e); }
+});
+
+app.post('/api/earn/redeem', walletFinancialLimiter, requireUser, requireApproved, async function (req, res) {
+  try {
+    await earnInit();
+    const b = req.body || {};
+    const key = String(b.requestKey || '').trim();
+    if (!key || key.length > 90) return res.status(400).json({ ok: false, error: 'request_key_required' });
+    const out = await earnRedeemTx(String(req.user.id), String(b.positionId || ''), key);
+    try { logOps(req, { category: 'earn', kind: 'redeem', status: 'ok', detail: 'تحرير مركز Earn', meta: { positionId: String(b.positionId || '') } }); } catch (_) {}
+    res.json(out);
+  } catch (e) { earnFail(res, e); }
+});
+
 /* ================= نظام الإحالات (Referral Program) ================= */
 const REFERRAL_CURRENCY = 'USDT';
 // جائزة السحب على الإحالات = 100 USDT. تُمنح يدوياً من لوحة الإدارة لفائز واحد فقط لكل إحالة.
@@ -10691,7 +10934,7 @@ app.use(async (req, res, next) => {
 });
 
 // Arriving notification toast on authenticated platform pages, after page auth.
-const toastPages=new Set(['index.html','pay.html','notifications.html','wallet.html','markets.html','trading.html','futures.html','assets.html','deposit.html','withdraw.html','transfer.html','convert.html','copy.html','square.html','profile.html','settings.html']);
+const toastPages=new Set(['index.html','pay.html','earn.html','merchant.html','notifications.html','wallet.html','markets.html','trading.html','futures.html','assets.html','deposit.html','withdraw.html','transfer.html','convert.html','copy.html','square.html','profile.html','settings.html']);
 app.use((req,res,next)=>{
   if(req.method!=='GET'||String(req.query.guest||'')==='1')return next();
   const name=req.path==='/'?'index.html':String(req.path||'').replace(/^\//,'');
