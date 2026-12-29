@@ -5207,7 +5207,7 @@ app.get('/api/futures/reconciliation', requireUser, async (req, res) => {
       recordedFuturesBalances:summaryBalances(futuresBalances(req.user.id)),
       legacyState:{trusted:false,positions:row?parse(row.positions):[],pending:row?parse(row.pending):[],
         history:row?parse(row.history):[],updatedAt:row?Number(row.updated_at)||0:null},
-      transactions:(store.getTransactions(req.user.id)||[]).filter(x=>!isAdministrativeRecord(x)),
+      transactions:(store.getTransactions(req.user.id)||[]).filter(x=>!hiddenFromUserRecord(x)),
       warning:'Browser-authored positions are evidence only. Do not credit profits or re-debit margin from this response.'});
   } catch(e) {
     console.error('[futures-reconciliation]',e.message);
@@ -5224,7 +5224,7 @@ app.get('/api/wallet/me', requireUser, (req, res) => {
   res.json({
     ok: true,
     depositAddress: req.user.depositAddress || '',
-    deposits: (store.getDeposits(req.user.id)||[]).filter(x=>!isAdministrativeRecord(x)),
+    deposits: (store.getDeposits(req.user.id)||[]).filter(x=>!hiddenFromUserRecord(x)),
     balances: req.user.balances || {},
     locked: lockedBalances(req.user.id),
   });
@@ -5244,6 +5244,26 @@ function equityNow(uid) {
   const t = spot + fut;
   return isFinite(t) ? +t.toFixed(8) : 0;
 }
+async function pnlPrune(uid) {
+  // سجلّ اللقطات على مستويين: لقطة كل دقيقتين لآخر 14 يوماً، ثم لقطة واحدة (آخر اليوم) لكل يوم حتى 400 يوم.
+  try {
+    const now = Date.now();
+    const cut = now - 14 * 86400000, keepMax = now - 400 * 86400000;
+    await pool.query('DELETE FROM pnl_snapshots WHERE user_id = ? AND ts < ?', [uid, keepMax]);
+    const tzOff = -new Date().getTimezoneOffset() * 60000;
+    const [rows] = await pool.query(
+      'SELECT MAX(ts) AS ts FROM pnl_snapshots WHERE user_id = ? AND ts >= ? AND ts < ? GROUP BY FLOOR((ts + ?) / 86400000)',
+      [uid, keepMax, cut, tzOff]);
+    const keep = (rows || []).map(function (r) { return Number(r.ts); }).filter(function (n) { return isFinite(n) && n > 0; });
+    if (keep.length) {
+      const ph = keep.map(function () { return '?'; }).join(',');
+      await pool.query(
+        'DELETE FROM pnl_snapshots WHERE user_id = ? AND ts >= ? AND ts < ? AND ts NOT IN (' + ph + ')',
+        [uid, keepMax, cut].concat(keep));
+    }
+  } catch (e) {}
+}
+const PNL_PRUNE_AT = {};
 async function pnlTouch(uid) {
   try {
     const [[last]] = await pool.query('SELECT ts FROM pnl_snapshots WHERE user_id = ? ORDER BY ts DESC LIMIT 1', [uid]);
@@ -5263,10 +5283,11 @@ function pnlRecTs(o) {
   if (t < 1e11) t *= 1000; // طابع زمني بالثواني → مللي ثانية
   return t;
 }
-async function pnlFlowsSince(uid, since) {
+async function pnlFlowsSince(uid, since, ev) {
   let inflow = 0, outflow = 0;
   const counted = [];
   const mark = (cur, amt, ts) => counted.push({ cur: cur, amt: amt, ts: ts || 0 });
+  const emit = (ts, dir, val) => { if (Array.isArray(ev) && ts > 0 && val > 0) ev.push({ ts: ts, dir: dir, val: val }); };
   const already = (cur, amt, ts) => {
     for (let i = 0; i < counted.length; i++) {
       const c = counted[i];
@@ -5283,7 +5304,7 @@ async function pnlFlowsSince(uid, since) {
       const ts = pnlRecTs(d); if (!ts || ts < since) continue;
       const cur = String(d.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(d.amount) || 0);
       if (!(amt > 0)) continue;
-      inflow += pnlFlowVal(cur, amt); mark(cur, amt, ts);
+      const fvIn = pnlFlowVal(cur, amt); inflow += fvIn; mark(cur, amt, ts); emit(ts, 'in', fvIn);
     }
   } catch (e) {}
   // 2) معاملات المخزن: سحب / تحويل خارجي / خصم إدارة → خارجة
@@ -5294,7 +5315,7 @@ async function pnlFlowsSince(uid, since) {
       if (!/^(withdraw|withdrawal|withdraw_ok|withdraw_request|transfer_out|transfer_external|admin_debit|debit|debit_balance)$/.test(ty)) continue;
       const cur = String(t.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(t.amount) || 0);
       if (!(amt > 0)) continue;
-      outflow += pnlFlowVal(cur, amt); mark(cur, amt, ts);
+      const fvOut = pnlFlowVal(cur, amt); outflow += fvOut; mark(cur, amt, ts); emit(ts, 'out', fvOut);
     }
   } catch (e) {}
   // 3) دفتر الأستاذ: أي إيداع/سحب/شحن إدارة لم يُحسب أعلاه
@@ -5311,8 +5332,9 @@ async function pnlFlowsSince(uid, since) {
       const cur = String(l.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(l.amount) || 0);
       if (!(amt > 0)) continue;
       if (already(cur, amt, ts)) continue;
-      if (isIn) inflow += pnlFlowVal(cur, amt); else outflow += pnlFlowVal(cur, amt);
-      mark(cur, amt, ts);
+      const fvL = pnlFlowVal(cur, amt);
+      if (isIn) inflow += fvL; else outflow += fvL;
+      mark(cur, amt, ts); emit(ts, isIn ? 'in' : 'out', fvL);
     }
   } catch (e) {}
   return { inflow, outflow };
@@ -5365,30 +5387,133 @@ app.get('/api/pnl/today', requireUser, async (req, res) => {
     }
     if (!base) base = { ts: now, value: equity };
     const since = Math.max(base.ts, dayStart);
-    const f = await pnlFlowsSince(uid, since);
+    const ev = [];
+    const f = await pnlFlowsSince(uid, since, ev);
     const netFlow = +(f.inflow - f.outflow).toFixed(8);
     const pnl = (equity - base.value) - netFlow;
     const baseVal = base.value + netFlow;
     const pct = baseVal > 0 ? (pnl / baseVal) * 100 : 0;
-    let spark = [];
+    let spark = [], sparkTs = [], sparkPnl = [];
     try {
       const [rows] = await pool.query(
-        'SELECT value FROM pnl_snapshots WHERE user_id = ? AND ts >= ? ORDER BY ts ASC LIMIT 160', [uid, dayStart]);
-      spark = rows.map(function (r) { return +Number(r.value).toFixed(4); });
+        'SELECT ts, value FROM pnl_snapshots WHERE user_id = ? AND ts >= ? ORDER BY ts ASC LIMIT 1000', [uid, since]);
+      for (const r of rows) {
+        const rts = Number(r.ts), rv = Number(r.value);
+        let fl = 0;
+        for (const e of ev) { if (e.ts <= rts) fl += (e.dir === 'in' ? e.val : -e.val); }
+        sparkTs.push(rts);
+        spark.push(+rv.toFixed(4));
+        sparkPnl.push(+((rv - base.value) - fl).toFixed(4));
+      }
     } catch (e) {}
-    if (spark.length < 2) spark = [base.value, equity];
+    if (spark.length > 160) {
+      const step = Math.ceil(spark.length / 160), sp = [], st2 = [], pn2 = [];
+      for (let i = 0; i < spark.length; i += step) { sp.push(spark[i]); st2.push(sparkTs[i]); pn2.push(sparkPnl[i]); }
+      const lastI = spark.length - 1;
+      if (st2[st2.length - 1] !== sparkTs[lastI]) { sp.push(spark[lastI]); st2.push(sparkTs[lastI]); pn2.push(sparkPnl[lastI]); }
+      spark = sp; sparkTs = st2; sparkPnl = pn2;
+    }
+    if (spark.length < 2) { sparkTs = [since, now]; spark = [base.value, equity]; sparkPnl = [0, +pnl.toFixed(4)]; }
     pnlTouch(uid);
-    // تنظيف اللقطات الأقدم من 14 يوماً (مرة كل فتح تقريباً — استعلام رخيص)
-    pool.query('DELETE FROM pnl_snapshots WHERE user_id = ? AND ts < ?', [uid, now - 14 * 86400000]).catch(function () {});
+    // تنظيف اللقطات: آخر 14 يوماً بكل التفاصيل، والأقدم لقطة واحدة لكل يوم (حتى 400 يوم)
+    if (!PNL_PRUNE_AT[uid] || now - PNL_PRUNE_AT[uid] > 3600000) { PNL_PRUNE_AT[uid] = now; pnlPrune(uid); }
     res.json({
       ok: true,
       pnl: +pnl.toFixed(2), pnlUsd: +pnl.toFixed(2), pnlPct: +pct.toFixed(2),
       equity: +equity.toFixed(2), startValue: +base.value.toFixed(2),
       inflow: +f.inflow.toFixed(2), outflow: +f.outflow.toFixed(2), netFlow: +netFlow.toFixed(2),
-      dayStart, since, baseline, spark
+      dayStart, since, baseline, spark, sparkTs, sparkPnl
     });
   } catch (e) {
     console.error('[pnl/today]', e.message);
+    res.status(500).json({ error: 'server_error' });
+  }
+});
+
+// ---- نطاق الأرباح اليومية (7 / 30 / 90 يوماً) — رسم تطور الأرباح والبطاقة المشاركة ----
+app.get('/api/pnl/range', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const uid = req.user.id;
+    let days = parseInt(req.query.days, 10);
+    if (!isFinite(days) || days < 2) days = 7;
+    if (days > 90) days = 90;
+    const now = Date.now();
+    const d = new Date();
+    const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const rangeStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (days - 1)).getTime();
+    const equity = equityNow(uid);
+    const dayKey = function (ts) {
+      const x = new Date(ts);
+      return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+    };
+    // قيمة البداية: آخر لقطة قبل بداية الفترة
+    let base = null;
+    try {
+      const [[b]] = await pool.query(
+        'SELECT ts, value FROM pnl_snapshots WHERE user_id = ? AND ts < ? ORDER BY ts DESC LIMIT 1', [uid, rangeStart]);
+      if (b) base = Number(b.value);
+    } catch (e) {}
+    let rows = [];
+    try {
+      const [rr] = await pool.query(
+        'SELECT ts, value FROM pnl_snapshots WHERE user_id = ? AND ts >= ? ORDER BY ts ASC', [uid, rangeStart]);
+      rows = rr || [];
+    } catch (e) {}
+    const ev = [];
+    try { await pnlFlowsSince(uid, rangeStart, ev); } catch (e) {}
+    const snapsByDay = {}, flowByDay = {};
+    for (const r of rows) {
+      const k = dayKey(Number(r.ts));
+      (snapsByDay[k] = snapsByDay[k] || []).push({ ts: Number(r.ts), value: Number(r.value) });
+    }
+    for (const e of ev) {
+      const k = dayKey(e.ts);
+      const fl = flowByDay[k] = flowByDay[k] || { in: 0, out: 0 };
+      if (e.dir === 'in') fl.in += e.val; else fl.out += e.val;
+    }
+    const series = [];
+    let prev = base, prevSet = base !== null;
+    for (let i = 0; i < days; i++) {
+      const dd = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (days - 1 - i));
+      const dayStart = dd.getTime();
+      const key = dayKey(dayStart + 3600000);
+      const isToday = i === days - 1;
+      const sArr = snapsByDay[key] || [];
+      const fl = flowByDay[key] || { in: 0, out: 0 };
+      let endVal = isToday ? equity : (sArr.length ? sArr[sArr.length - 1].value : (prevSet ? prev : null));
+      let startVal = prevSet ? prev : null;
+      if (startVal === null && isToday && sArr.length && Number(sArr[0].ts) < now - 60000) startVal = sArr[0].value;
+      let pnl = null, pct = null;
+      if (startVal !== null && endVal !== null) {
+        const net = fl.in - fl.out;
+        const raw = (endVal - startVal) - net;
+        pnl = +raw.toFixed(2);
+        const bVal = startVal + fl.in;
+        pct = bVal > 0 ? +((raw / bVal) * 100).toFixed(2) : 0;
+      }
+      series.push({ d: key, ts: dayStart, pnl: pnl, pct: pct, end: endVal === null ? null : +Number(endVal).toFixed(2), hasData: !!sArr.length || isToday });
+      if (endVal !== null) { prev = endVal; prevSet = true; }
+    }
+    const valid = series.filter(function (x) { return x.pnl !== null; });
+    const total = valid.reduce(function (a, x) { return a + x.pnl; }, 0);
+    let best = null, worst = null, upDays = 0, downDays = 0;
+    for (const x of valid) {
+      if (!best || x.pnl > best.pnl) best = x;
+      if (!worst || x.pnl < worst.pnl) worst = x;
+      if (x.pnl > 0) upDays++; else if (x.pnl < 0) downDays++;
+    }
+    res.json({
+      ok: true, days: days, rangeStart: rangeStart, todayStart: todayStart,
+      series: series,
+      total: +total.toFixed(2),
+      totalPct: (base !== null && base > 0) ? +((total / base) * 100).toFixed(2) : 0,
+      bestDay: best ? { d: best.d, pnl: best.pnl } : null,
+      worstDay: worst ? { d: worst.d, pnl: worst.pnl } : null,
+      upDays: upDays, downDays: downDays, daysWithData: valid.length
+    });
+  } catch (e) {
+    console.error('[pnl/range]', e.message);
     res.status(500).json({ error: 'server_error' });
   }
 });
@@ -5431,7 +5556,7 @@ app.get('/api/wallet/transactions', requireUser, (req, res) => {
   let rows = [];
   try { rows = store.getTransactions(req.user.id) || []; } catch (e) { rows = []; }
   res.setHeader('Cache-Control','no-store');
-  res.json({ok:true,transactions:rows.filter(x=>!isAdministrativeRecord(x))});
+  res.json({ok:true,transactions:rows.filter(x=>!hiddenFromUserRecord(x))});
 });
 
 // ============================================================
@@ -6401,7 +6526,6 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
       mi = i; break;
     }
     if (mi >= 0) used.add(mi);
-    if(isAdministrativeRecord(t))continue;
     out.push({
       id: 'T' + (t.id != null ? t.id : ts + cur),
       type: String(t.type || 'other'),
@@ -6432,7 +6556,7 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
   }
   out.sort((a, b) => b.time - a.time);
   res.setHeader('Cache-Control','no-store');
-  res.json({ok:true,activity:out.filter(x=>!isAdministrativeRecord(x)).slice(0,limit),limit});
+  res.json({ok:true,activity:out.filter(x=>!hiddenFromUserRecord(x)).slice(0,limit),limit});
 });
 
 // ---- Convert one currency to another (server-computed, money-safe) ----
@@ -6546,10 +6670,41 @@ async function cleanupAdminNotifications(){
 }
 const adminCleanupTimer=setInterval(cleanupAdminNotifications,60*60*1000);adminCleanupTimer.unref();
 setTimeout(cleanupAdminNotifications,1500).unref();
+// ---- الإدارة تظهر للمستخدم: سجلّاتها وإشعاراتها صارت تُعرض كاملة ----
+// (كان isAdministrativeRecord/userNotifications يُسقطها من واجهة المستخدم)
+function hiddenFromUserRecord(x) {
+  if (!x || typeof x !== 'object') return false;
+  if (x.userVisible === false) return true;
+  if (x.hidden === true) return true;
+  const vis = String(x.visibility || '').toLowerCase();
+  if (vis === 'internal' || vis === 'hidden') return true;
+  return false;
+}
+function userNotificationList(uid, now) {
+  const t = now || Date.now();
+  let raw = [];
+  try { raw = store.getNotifications(uid) || []; } catch (e) { raw = []; }
+  let base = [];
+  try { base = userNotifications(raw, t) || []; } catch (e) { base = []; }
+  const have = {};
+  for (const n of base) if (n && n.id != null) have[String(n.id)] = 1;
+  const out = base.slice();
+  for (const n of raw) {
+    if (!n) continue;
+    if (n.id != null && have[String(n.id)]) continue;
+    if (n.expiresAt != null && Number(n.expiresAt) <= t) continue;
+    let isAdminNotice = (n.kind === 'admin');
+    try { if (!isAdminNotice && typeof isAdministrativeNotice === 'function') isAdminNotice = !!isAdministrativeNotice(n); } catch (e) {}
+    if (!isAdminNotice) continue;
+    out.push(Object.assign({}, n, { at: Number(n.at) || Number(n.receivedAt) || Number(n.ts) || t, read: !!n.read }));
+  }
+  out.sort(function (a, b) { return (Number(b.at) || 0) - (Number(a.at) || 0); });
+  return out;
+}
 app.get('/api/notifications', requireUser, (req,res)=>{
   res.setHeader('Cache-Control','no-store');
   try {
-    const now=Date.now(),list=userNotifications(store.getNotifications(req.user.id)||[],now);
+    const now=Date.now(),list=userNotificationList(req.user.id,now);
     res.json({ok:true,notifications:list,unread:list.filter(n=>!n.read).length,serverTime:now,retentionDays:30});
     void cleanupAdminNotifications();
   } catch (e) {
@@ -6559,7 +6714,7 @@ app.get('/api/notifications', requireUser, (req,res)=>{
 });
 app.post('/api/notifications/read', requireUser, (req,res)=>{
   const id=(req.body||{}).id?String(req.body.id):'';
-  const list=userNotifications(store.getNotifications(req.user.id)||[]);
+  const list=userNotificationList(req.user.id);
   if(id&&!list.some(n=>String(n.id)===id))return res.status(404).json({ok:false,error:'notification_not_found'});
   // Only visible notifications of this authenticated user may be marked read.
   for(const n of list)if(n.id!=null&&(!id||String(n.id)===id))store.markNotifRead(req.user.id,String(n.id));
@@ -6798,6 +6953,16 @@ async function adminSetStatus(id, status, reason, action, res, req) {
             ? 'تم حظر حسابك نهائياً بقرار من الإدارة' + (reason ? (': ' + reason) : '') + '. لن تتمكّن من الدخول أو التداول.'
             : 'تم رفع الحظر عن حسابك؛ يمكنك الدخول والتداول من جديد.',
         });
+      } else if (u && action === 'approve') {
+        store.addNotification && store.addNotification(String(id), {
+          title: '\u2705 تم توثيق حسابك', kind: 'admin',
+          body: 'وافقت الإدارة على توثيق حسابك؛ يمكنك الآن استخدام كل خدمات المحفظة.',
+        });
+      } else if (u && action === 'reject') {
+        store.addNotification && store.addNotification(String(id), {
+          title: '\u26a0\ufe0f لم يتم توثيق الحساب', kind: 'admin',
+          body: 'رفضت الإدارة طلب التوثيق' + (reason ? (': ' + reason) : '') + '. يمكنك إعادة الإرسال بعد تصحيح البيانات.',
+        });
       }
     } catch (e) {}
     res.json({ ok: true, user: dbPublicUser(u) });
@@ -6835,6 +7000,7 @@ app.post('/api/admin/users/:id/ban-temp', requireAdmin, async (req, res) => {
       ['banned', until, req.params.id]);
     if (!r.affectedRows) return res.status(404).json({ error: 'not_found' });
     const u = await dbGetUserById(req.params.id);
+    try { store.addNotification && store.addNotification(String(req.params.id), { title: '\u23f8\ufe0f حظر مؤقّت للحساب', kind: 'admin', body: 'تم إيقاف حسابك مؤقتاً من الإدارة لمدة ' + mins + ' دقيقة. سيعود تلقائياً بعد انتهاء المدة.' }); } catch (e) {}
     try { store.logAdmin && store.logAdmin({ admin: 'admin', action: 'ban_temp', targetId: String(req.params.id), targetEmail: u && u.email, targetName: u && (u.name || u.username), note: 'حظر مؤقّت ' + mins + ' دقيقة' }); } catch (e) {}
     try { logOps(req, { user: u ? { id: String(u.id), uid: u.id, name: u.name || u.username || u.email, email: u.email } : { id: String(req.params.id) }, category: 'kyc', kind: 'account_banned_temp', status: 'rejected', detail: 'حظر مؤقّت حتى ' + new Date(until).toISOString(), meta: { minutes: mins, banUntil: until } }); } catch (e) {}
     res.json({ ok: true, banUntil: until, minutes: mins, user: dbPublicUser(u) });
@@ -7112,6 +7278,21 @@ app.post('/api/admin/users/:id/portfolio', requireAdmin, async (req, res) => {
       }
     }
   } catch (e) {}
+  try {
+    const changed = [];
+    const afterMap = (store.findUserById(u.id) || {}).balances || {};
+    const keys = new Set([].concat(Object.keys(before), Object.keys(afterMap)));
+    for (const cur of keys) {
+      const d = +(Number(afterMap[cur]) || 0) - (Number(before[cur]) || 0);
+      if (Math.abs(d) > 1e-10) changed.push(cur + ': ' + (Number(before[cur]) || 0) + ' ← ' + (Number(afterMap[cur]) || 0));
+    }
+    if (changed.length) {
+      store.addNotification(u.id, {
+        title: 'تصحيح المحفظة من الإدارة', kind: 'admin',
+        body: 'عدّلت الإدارة أرصدتك: ' + changed.slice(0, 6).join(' · ') + (changed.length > 6 ? ' …' : '') + '.',
+      });
+    }
+  } catch (e) {}
   store.logAdmin({
     admin: 'admin', action: 'portfolio_set', targetId: u.id, targetEmail: u.email, targetName: u.name,
     amount: null, currency: '', note: String((b.reason || 'تصحيح محفظة').slice(0, 200)),
@@ -7186,6 +7367,15 @@ app.post('/api/admin/users/:id/balance', requireAdmin, async (req, res) => {
     type: delta >= 0 ? 'admin_credit' : 'admin_debit', amount: Math.abs(delta), currency: cur,
     counterparty: 'الإدارة', note: 'تعديل رصيد يدوي من الإدارة',
   });
+  try {
+    const dn = Math.abs(delta), sg = delta > 0 ? '+' : (delta < 0 ? '-' : '');
+    store.addNotification(u.id, {
+      title: delta >= 0 ? 'إضافة رصيد من الإدارة' : 'خصم رصيد من الإدارة',
+      kind: 'admin',
+      body: 'تم تعديل رصيدك من الإدارة: ' + sg + dn.toFixed(6).replace(/0+$/, '').replace(/\.$/, '') + ' ' + cur
+        + '. الرصيد الجديد: ' + Number(target).toFixed(6).replace(/0+$/, '').replace(/\.$/, '') + ' ' + cur + '.',
+    });
+  } catch (e) {}
   store.logAdmin({
     admin: 'admin', action: 'balance_adjust', targetId: u.id, targetEmail: u.email, targetName: u.name,
     amount: delta, currency: cur, note,
@@ -7691,7 +7881,7 @@ app.get('/api/wallet/ledger', requireUser, async (req, res) => {
     await ledger.ensure();
     const items = await ledger.historyOf(req.user.id, Math.min(Number(req.query.limit) || 50, 200));
     res.setHeader('Cache-Control','no-store');
-    res.json({ok:true,items:items.filter(x=>!isAdministrativeRecord(x))});
+    res.json({ok:true,items:items.filter(x=>!hiddenFromUserRecord(x))});
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 

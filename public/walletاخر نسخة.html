@@ -67,12 +67,12 @@ html[data-theme=light] .hero .lbl,html[data-theme=light] .hero .ovloc{color:#637
 .hero .pnl.up{color:var(--green)} .hero .pnl.dn{color:var(--red)}
 .hero .pnl .cur{color:var(--muted);font-weight:700}
 /* action circles */
-.acts{display:flex;justify-content:space-around;margin:4px 10px 14px;padding:0 6px}
-.acts .act{display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer;background:none;border:0;font-family:inherit}
+.acts{display:flex;justify-content:space-between;margin:4px 10px 14px;padding:0 10px;gap:6px}
+.acts .act{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer;background:none;border:0;font-family:inherit}
 .acts .act .circ{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;
   background:linear-gradient(135deg,var(--panel2),#161c24);border:1px solid var(--border)}
 .acts .act .circ svg{width:22px;height:22px;stroke:var(--gold2);fill:none;stroke-width:1.9}
-.acts .act span{font-size:11.5px;font-weight:700;color:var(--txt)}
+.acts .act span{font-size:11.5px;font-weight:700;color:var(--txt);text-align:center;line-height:1.25}
 .acts .act:active .circ{background:var(--panel)}
 /* tabs */
 .tabs{display:flex;gap:4px;margin:0 14px 10px;border-bottom:1px solid var(--border)}
@@ -488,8 +488,8 @@ html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
 <div id="ovFrozen" style="display:none;margin-top:10px;background:rgba(246,70,93,.14);border:1px solid rgba(246,70,93,.5);color:#f6465d;font-weight:900;font-size:13px;padding:9px 12px;border-radius:12px">⛔ الرصيد مجمّد</div>
 </div>
 <!-- today's PnL + mini chart -->
-<div class="todaypnl">
-<div class="tl up" id="ovPnlBox"><small>أرباح وخسائر اليوم</small><b id="ovPnlAmt">—</b><span class="pc" id="ovPnlPct">—</span></div>
+<div class="todaypnl" data-w-click="a39" role="button" tabindex="0" aria-label="تفاصيل الأرباح والخسائر">
+<div class="tl up" id="ovPnlBox"><small><span>أرباح وخسائر اليوم</span><button aria-label="تفاصيل الأرباح والخسائر" class="pinfo" data-w-click="a39" type="button">!</button></small><b id="ovPnlAmt">—</b><span class="pc" id="ovPnlPct">—</span></div>
 <svg class="spark" id="ovSpark" preserveaspectratio="none" viewbox="0 0 92 40"><path d=""></path></svg>
 </div>
 <!-- action circles -->
@@ -528,8 +528,7 @@ html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
 <button class="act" data-w-click="a10"><span class="circ"><svg viewbox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"></path></svg></span><span data-i18n="aSend">إرسال</span></button>
 <button class="act" data-w-click="a9"><span class="circ"><svg viewbox="0 0 24 24"><path d="M12 3v14M6 11l6 6 6-6M4 21h16"></path></svg></span><span data-i18n="aReceive">استلام</span></button>
 <button class="act" type="button" data-w2w="send"><span class="circ"><svg viewbox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"></path></svg></span><span data-i18n="aTransfer">تحويل</span></button>
-<button class="act" data-w-click="a12"><span class="circ"><svg viewbox="0 0 24 24"><path d="M7 8h10l-2.6-2.6M17 16H7l2.6 2.6"></path></svg></span><span>تحويل عملة</span></button>
-<button class="act" data-w-click="a13"><span class="circ"><svg viewbox="0 0 24 24"><circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle></svg></span><span data-i18n="aMore">المزيد</span></button>
+<button class="act" data-w-click="a12"><span class="circ"><svg viewbox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path><path d="M12 8.2v7.6"></path><path d="M14.2 10c-.4-.6-1.2-.9-2.2-.9-1.3 0-2.2.6-2.2 1.4 0 1.9 4.4 1 4.4 2.9 0 .8-.9 1.4-2.2 1.4-.9 0-1.7-.3-2.2-.9"></path></svg></span><span>تحويل عملة</span></button>
 </div>
 <!-- TABS -->
 <div class="tabs">
@@ -631,6 +630,33 @@ html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
 <div class="rdbody" id="rdBody"></div>
 </div>
 </div>
+<!-- ===== صفحة الأرباح والخسائر ===== -->
+<div class="pnlpage" id="pnlPage" aria-hidden="true">
+<div class="pphead">
+<button aria-label="رجوع" class="icobtn" data-w-click="a40" type="button"><svg viewbox="0 0 24 24"><path d="M9 6l6 6-6 6"></path></svg></button>
+<b>الأرباح والخسائر</b>
+<span class="pplive"><i></i>مباشر</span>
+</div>
+<div class="ppbody">
+<div class="pphero" id="ppHero">
+<small id="ppLbl">أرباح اليوم</small>
+<div class="ppbig"><b id="ppVal">—</b><span class="pppct" id="ppPct">—</span></div>
+<div class="ppsub" id="ppSub">—</div>
+</div>
+<div class="ppranges" id="ppRanges">
+<button type="button" data-w-click="a41" data-pr="1">اليوم</button>
+<button type="button" data-w-click="a41" data-pr="7" class="on">7 أيام</button>
+<button type="button" data-w-click="a41" data-pr="30">30 يوم</button>
+<button type="button" data-w-click="a41" data-pr="90">90 يوم</button>
+</div>
+<div class="ppcard">
+<div class="ppchart" id="ppChart"><svg id="ppSvg" viewbox="0 0 320 168"></svg><div class="pempty" id="ppEmpty" hidden>لا توجد بيانات كافية للفترة المختارة بعد</div></div>
+<div class="ppstats" id="ppStats"></div>
+</div>
+<div class="ppnote" id="ppNote">نحسب الربح والخسارة من تغيّر قيمة محفظتك فعلياً مع استثناء الإيداعات والسحوبات، فلا يظهر إيداعك ربحاً ولا سحبك خسارة.</div>
+<button class="ppshare" id="ppShare" type="button" data-w-click="a42"><svg viewbox="0 0 24 24"><path d="M12 16V4M8 8l4-4 4 4M5 14v4a2 2 0 002 2h10a2 2 0 002-2v-4"></path></svg>مشاركة الأرباح</button>
+</div>
+</div>
 <div class="toast" id="toast"></div>
 <!-- ===== لوحة الإشعارات (جرس المحفظة) ===== -->
 <div id="notifSheet" style="position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.55);display:none;justify-content:center;align-items:flex-start">
@@ -649,7 +675,7 @@ html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
 </div>
 </div>
 <style>html.sq-leaving body{opacity:.35;transform:translateY(-12px);transition:opacity .16s ease,transform .2s ease;pointer-events:none}</style>
-<script src="wallet.js?v=w2w-20261229-1"></script>
+<script src="wallet.js?v=pnl-20261229-1"></script>
 <script src="wallet-qr.js?v=w2w-20261226-1"></script>
 <script src="wallet-transfer.js?v=w2w4-20261226-2"></script>
 <script src="wallet-stocks-tradfi.js?v=tradfi-4"></script>
@@ -671,6 +697,67 @@ html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
 html[data-theme="light"] #w2wSheet .w2w-info{color:#0b8a54;background:rgba(11,138,84,.07)}
 html[data-theme="light"] #w2wSheet .w2w-fpen{background:#fffaf0}
 html[data-theme="light"] #w2wSheet .w2w-fpico{background:linear-gradient(145deg,#fff1c9,#ffe6a3);border-color:rgba(180,130,10,.45)}
+/* ===== زر «!» بجانب أرباح وخسائر اليوم ===== */
+.todaypnl{cursor:pointer}
+.todaypnl .tl{min-width:0}
+.todaypnl .tl small{display:flex;align-items:center;gap:6px}
+.todaypnl .tl b,.todaypnl .tl .pc{unicode-bidi:isolate}
+.todaypnl .tl .pc{direction:ltr;display:inline-block}
+.pinfo{position:relative;width:17px;height:17px;flex:0 0 auto;padding:0;border-radius:50%;border:1px solid var(--border);background:var(--panel2);
+  color:var(--muted);font-family:inherit;font-size:10px;font-weight:900;line-height:1;display:inline-flex;align-items:center;justify-content:center;
+  opacity:.5;cursor:pointer;transition:opacity .15s,color .15s,border-color .15s}
+.pinfo:hover,.pinfo:active{opacity:1;color:var(--gold2);border-color:var(--gold2)}
+.pinfo::after{content:'';position:absolute;inset:-12px}
+/* ===== صفحة الأرباح والخسائر ===== */
+.pnlpage{position:fixed;top:0;left:50%;transform:translateX(-50%) translateY(100%);width:100%;max-width:480px;height:100%;
+  background:var(--bg);z-index:80;transition:.3s cubic-bezier(.2,.7,.2,1);display:flex;flex-direction:column;visibility:hidden;opacity:0}
+.pnlpage.show{transform:translateX(-50%) translateY(0);visibility:visible;opacity:1}
+.pphead{display:flex;align-items:center;gap:12px;padding:calc(14px + env(safe-area-inset-top)) 14px 12px;
+  background:linear-gradient(135deg,#1b1f24,#0f1216);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:2}
+.pphead b{font-size:16px;font-weight:900;flex:1}
+.pplive{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:var(--green);background:rgba(14,203,129,.1);
+  border:1px solid rgba(14,203,129,.28);border-radius:999px;padding:5px 10px}
+.pplive i{width:6px;height:6px;border-radius:50%;background:var(--green);animation:ppPulse 1.8s infinite}
+@keyframes ppPulse{0%,100%{opacity:1}50%{opacity:.25}}
+.ppbody{flex:1;overflow-y:auto;padding:14px 14px calc(28px + env(safe-area-inset-bottom))}
+.pphero{border-radius:18px;padding:18px;background:linear-gradient(135deg,var(--panel2),var(--panel));border:1px solid var(--border)}
+.pphero small{display:block;color:var(--muted);font-size:12px;font-weight:700}
+.ppbig{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:6px}
+.ppbig b{font-size:30px;font-weight:900;direction:ltr;letter-spacing:-.3px}
+.pppct{font-size:13px;font-weight:800;direction:ltr;padding:4px 9px;border-radius:999px}
+.pphero.up .ppbig b{color:var(--green)} .pphero.up .pppct{color:var(--green);background:rgba(14,203,129,.12)}
+.pphero.dn .ppbig b{color:var(--red)} .pphero.dn .pppct{color:var(--red);background:rgba(246,70,93,.12)}
+.ppsub{margin-top:8px;font-size:11.5px;color:var(--muted);font-weight:700;line-height:1.8}
+.ppranges{display:flex;gap:8px;margin:12px 0}
+.ppranges button{flex:1;background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:9px 6px;color:var(--muted);
+  font-family:inherit;font-size:12.5px;font-weight:800;cursor:pointer;white-space:nowrap;transition:.15s}
+.ppranges button.on{color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2));border-color:transparent}
+.ppcard{background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:14px 12px 6px}
+.ppchart{position:relative;height:182px}
+.ppchart svg{width:100%;height:100%;display:block;overflow:visible}
+.ppchart .pempty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12.5px;font-weight:700;text-align:center;padding:0 22px}
+.ppchart .pempty[hidden]{display:none}
+.ppstats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 8px}
+.ppstats .st{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:10px}
+.ppstats .st small{display:block;color:var(--muted);font-size:10.5px;font-weight:700;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ppstats .st b{font-size:13px;font-weight:900;direction:ltr;display:block;white-space:nowrap}
+.ppstats .st span{display:block;font-size:10.5px;color:var(--muted);margin-top:2px;direction:ltr}
+.ppstats .st.up b{color:var(--green)} .ppstats .st.dn b{color:var(--red)}
+.ppnote{font-size:11.5px;color:var(--muted);line-height:1.8;font-weight:600;margin:12px 4px 14px}
+.ppshare{width:100%;display:flex;align-items:center;justify-content:center;gap:9px;border:0;border-radius:14px;padding:15px;
+  background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;font-family:inherit;font-size:15px;font-weight:900;cursor:pointer;
+  box-shadow:0 10px 24px rgba(224,166,21,.22)}
+.ppshare:active{transform:translateY(1px)}
+.ppshare svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* ===== توافق البطاقات مع الوضعين الداكن/الفاتح ===== */
+.lsthead .h2{direction:rtl;text-align:end}
+html[data-theme=light] .hdr{background:linear-gradient(135deg,#ffffff,#eef2f7)}
+html[data-theme=light] .pphead,html[data-theme=light] .recsheet .rhead{background:linear-gradient(135deg,#ffffff,#eef2f7)}
+html[data-theme=light] .pphero{background:linear-gradient(135deg,#ffffff,#f3f6fa);box-shadow:0 6px 18px rgba(13,20,33,.06)}
+html[data-theme=light] .ppstats .st,html[data-theme=light] .todaypnl,html[data-theme=light] .ovchips .chip{background:#ffffff;box-shadow:0 2px 10px rgba(13,20,33,.05)}
+html[data-theme=light] .sumcard .ic{background:linear-gradient(135deg,#fff7e2,#ffefc2);border-color:#f0dfb2}
+html[data-theme=light] .bnav{background:#ffffff}
+html[data-theme=light] .toast{background:#1b2026;color:#fff}
 </style>
 <script id="w2w-autopen">
 /* فتح شاشة «تحويل إلى حساب Apex» تلقائياً عند الوصول إليها من زر «تحويل» في الرئيسية (wallet.html?w2w=send) */
