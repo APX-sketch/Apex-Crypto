@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>أكاديمية Apex — تعلّم واكسب APX</title>
+<title>أكاديمية Apex — تعلّم أساسيات التداول والأمان</title>
 <style>
 :root{--bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;--txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;--green:#0ecb81;--red:#f6465d}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -16,22 +16,33 @@ body.lock{overflow:hidden}
 .ttl{flex:1;min-width:0}
 .ttl b{display:block;font-size:16px;font-weight:900;line-height:1.2}
 .ttl span{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
-.apxchip{display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:6px 11px;border-radius:12px;background:linear-gradient(135deg,rgba(248,217,121,.16),rgba(224,166,21,.06));border:1px solid rgba(224,166,21,.4);flex:0 0 auto}
-.apxchip span{font-size:10px;color:var(--muted);font-weight:700}
-.apxchip b{font-size:13.5px;color:var(--gold1);font-weight:900;font-variant-numeric:tabular-nums}
+.exchip{font-size:11px;font-weight:900;padding:7px 11px;border-radius:99px;background:var(--panel);border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+.exchip.need{background:rgba(246,70,93,.12);border-color:rgba(246,70,93,.45);color:#ff9aa6}
+.exchip.ok{background:rgba(14,203,129,.12);border-color:rgba(14,203,129,.45);color:#5be0a8}
 .wrap{max-width:1080px;margin:0 auto;padding:14px 14px 8px}
 .hero{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--border);border-radius:20px;padding:16px 16px 14px;box-shadow:0 10px 30px rgba(0,0,0,.22);position:relative;overflow:hidden}
 .hero:before{content:'';position:absolute;inset-inline-end:-40px;top:-60px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,rgba(224,166,21,.22),transparent 70%);pointer-events:none}
 .heroTop{display:flex;justify-content:space-between;gap:12px;align-items:flex-end}
 .hlbl{font-size:11.5px;color:var(--muted);font-weight:700;margin-bottom:4px}
 .hnum{font-size:26px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
-.hnum small{font-size:13px;font-weight:800;color:var(--gold1)}
-.hnum.gold{color:var(--gold1)}
+.hnum.small{font-size:17px}
+.hnum.small.ok{color:#5be0a8}
+.hnum.small.need{color:#ff9aa6}
 .bar{height:10px;border-radius:99px;background:rgba(255,255,255,.07);border:1px solid var(--border);margin:14px 0 10px;overflow:hidden}
 .bar i{display:block;height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,var(--gold2),var(--gold1));transition:width .5s ease;box-shadow:0 0 14px rgba(248,217,121,.45)}
 .heroMsg{font-size:12px;color:var(--muted);line-height:1.7}
 .loginNote{margin:0 0 10px;padding:10px 12px;border-radius:12px;background:rgba(246,70,93,.1);border:1px solid rgba(246,70,93,.35);font-size:12.5px;color:#ff9aa6}
 .loginNote a{color:var(--gold1);font-weight:800;text-decoration:none}
+.examNote{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 0;padding:11px 13px;border-radius:14px;background:rgba(246,70,93,.1);border:1px solid rgba(246,70,93,.4);font-size:12.5px;color:#ff9aa6;font-weight:800}
+.examNote button{margin-inline-start:auto;border:0;border-radius:10px;padding:8px 14px;font-family:inherit;font-weight:900;font-size:12px;cursor:pointer;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02}
+.exam{display:flex;align-items:center;gap:12px;margin:14px 0 2px;padding:14px;border-radius:18px;background:var(--panel);border:1px solid var(--border)}
+.exam.need{border-color:rgba(246,70,93,.45);background:linear-gradient(135deg,rgba(246,70,93,.09),var(--panel))}
+.exam.ok{border-color:rgba(14,203,129,.4);background:linear-gradient(135deg,rgba(14,203,129,.08),var(--panel))}
+.examIco{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:21px;background:var(--panel2);border:1px solid var(--border);flex:0 0 auto}
+.examTx{flex:1;min-width:0}
+.examTx b{display:block;font-size:14px;font-weight:900;margin-bottom:3px}
+.examTx span{display:block;font-size:11.5px;color:var(--muted);line-height:1.7}
+.examBtn{flex:0 0 auto;border:0;border-radius:12px;padding:11px 15px;font-family:inherit;font-weight:900;font-size:12.5px;cursor:pointer;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;white-space:nowrap}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:14px 2px 12px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:0 0 auto;padding:9px 15px;border-radius:99px;background:var(--panel);border:1px solid var(--border);color:var(--muted);font-family:inherit;font-size:12.5px;font-weight:800;cursor:pointer;transition:.15s}
@@ -50,13 +61,11 @@ body.lock{overflow:hidden}
 .cdesc{font-size:12px;color:var(--muted);line-height:1.75;margin:0;flex:1}
 .cardFoot{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:9px;border-top:1px dashed var(--border)}
 .meta{font-size:11.5px;color:var(--muted);font-weight:700}
-.rew{font-size:12px;font-weight:900;color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2));padding:4px 9px;border-radius:9px;white-space:nowrap}
+.quiztag{font-size:11px;font-weight:800;color:var(--gold1);background:rgba(224,166,21,.12);border:1px solid rgba(224,166,21,.3);padding:4px 9px;border-radius:9px;white-space:nowrap}
 .empty{grid-column:1/-1;text-align:center;color:var(--muted);font-size:13px;padding:26px 0}
 .note{margin-top:16px;text-align:center;font-size:11px;color:#5c6674}
-/* ==== sheets (reader / quiz) ==== */
-.sheet{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;transform:translateY(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);visibility:hidden}
+.sheet{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;transform:translateY(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);visibility:hidden;box-shadow:0 -18px 50px rgba(0,0,0,.5)}
 .sheet.open{transform:none;visibility:visible}
-.sheet{box-shadow:0 -18px 50px rgba(0,0,0,.5)}
 .sheetHead{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border);background:var(--panel)}
 .sheetHead .x{width:36px;height:36px;border-radius:11px;border:1px solid var(--border);background:var(--panel2);color:var(--txt);font-size:17px;font-weight:900;cursor:pointer;flex:0 0 auto}
 .sheetHead .ht{flex:1;min-width:0}
@@ -70,10 +79,10 @@ body.lock{overflow:hidden}
 .sheetBody ul{margin:0 0 10px;padding:0;list-style:none}
 .sheetBody li{position:relative;font-size:13px;line-height:1.9;color:#c9d2dc;padding-inline-start:20px;margin-bottom:6px}
 .sheetBody li:before{content:'';position:absolute;inset-inline-start:6px;top:12px;width:6px;height:6px;border-radius:50%;background:var(--gold2)}
-.sheetFoot{padding:12px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--border);background:linear-gradient(180deg,rgba(20,25,32,.6),var(--panel))}
+.sheetFoot{padding:12px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--border);background:linear-gradient(180deg,rgba(20,25,32,.6),var(--panel));display:flex;flex-direction:column;gap:8px}
 .cta{width:100%;padding:14px;border:0;border-radius:14px;font-family:inherit;font-weight:900;font-size:14.5px;cursor:pointer;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;box-shadow:0 8px 22px rgba(224,166,21,.22)}
 .cta:disabled{opacity:.55;cursor:default;box-shadow:none;background:var(--panel2);color:var(--muted)}
-/* quiz */
+.cta.ghost{background:transparent;border:1px solid var(--border);color:var(--muted);box-shadow:none;padding:11px;font-size:13px}
 .qq{margin:0 0 18px;padding:14px;border-radius:16px;background:var(--panel);border:1px solid var(--border)}
 .qh{font-size:13.5px;font-weight:800;line-height:1.8;margin-bottom:10px}
 .qh b{color:var(--gold1);font-size:11.5px;display:block;margin-bottom:3px}
@@ -86,8 +95,7 @@ body.lock{overflow:hidden}
 .qzres.ok .rz b{color:var(--gold1)}
 .qzres.err .rz{color:#ff9aa6}
 .rzbtns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
-.rzbtn,.rzbtn2{display:inline-block;padding:12px 22px;border-radius:12px;font-family:inherit;font-weight:900;font-size:13.5px;text-decoration:none;cursor:pointer}
-.rzbtn,.rzbtn2{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;border:0}
+.rzbtn,.rzbtn2{display:inline-block;padding:12px 22px;border-radius:12px;font-family:inherit;font-weight:900;font-size:13.5px;text-decoration:none;cursor:pointer;background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;border:0}
 .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,26px);opacity:0;pointer-events:none;z-index:90;padding:11px 16px;border-radius:12px;font-size:12.5px;font-weight:800;transition:.25s;max-width:90vw;text-align:center}
 .toast.show{transform:translate(-50%,0);opacity:1}
 .toast.ok{background:#0c2b22;border:1px solid rgba(14,203,129,.55);color:#5be0a8}
@@ -96,17 +104,17 @@ body.lock{overflow:hidden}
   .sheet{inset:auto;top:50%;left:50%;transform:translate(-50%,-46%);width:min(760px,94vw);height:min(86vh,820px);border-radius:22px;border:1px solid var(--border);opacity:0;transition:transform .25s ease,opacity .2s ease}
   .sheet.open{transform:translate(-50%,-50%);opacity:1}
 }
-@media (max-width:420px){.hnum{font-size:22px}.grid{grid-template-columns:1fr}}
+@media (max-width:420px){.hnum{font-size:22px}.grid{grid-template-columns:1fr}.exam{flex-wrap:wrap}.examBtn{width:100%}}
 </style>
 </head>
 <body>
 <header class="hdr">
   <a class="back" href="index.html" aria-label="رجوع للرئيسية"><svg viewbox="0 0 24 24"><path d="M15 5l-7 7 7 7"></path></svg></a>
-  <div class="ttl"><b>أكاديمية Apex</b><span>تعلّم واكسب APX</span></div>
-  <div class="apxchip"><span>رصيد APX</span><b id="apxBal">—</b></div>
+  <div class="ttl"><b>أكاديمية Apex</b><span>تعلّم أساسيات التداول والأمان</span></div>
+  <span class="exchip" id="examChip">—</span>
 </header>
 <main class="wrap">
-  <div class="loginNote" id="loginNote" style="display:none">سجّل الدخول ليُحفظ تقدّمك وتُضاف مكافآت APX لرصيدك. <a href="login.html?next=academy.html">تسجيل الدخول</a></div>
+  <div class="loginNote" id="loginNote" style="display:none">سجّل الدخول ليُحفظ تقدّمك. <a href="login.html?next=academy.html">تسجيل الدخول</a></div>
   <section class="hero">
     <div class="heroTop">
       <div>
@@ -114,19 +122,26 @@ body.lock{overflow:hidden}
         <div class="hnum"><span id="doneN">0</span>/<span id="totalN">6</span></div>
       </div>
       <div style="text-align:end">
-        <div class="hlbl">إجمالي مكافآت APX</div>
-        <div class="hnum gold"><span id="rewN">0</span> <small>APX</small></div>
+        <div class="hlbl">اختبار الأكاديمية</div>
+        <div class="hnum small" id="examState">—</div>
       </div>
     </div>
     <div class="bar"><i id="barFill"></i></div>
-    <div class="heroMsg" id="heroMsg">أكمل درساً واجتز اختباره لتكسب مكافأة APX فوراً.</div>
+    <div class="heroMsg" id="heroMsg">أكمل الدروس واجتز اختباراتها القصيرة.</div>
+    <div class="examNote" id="examNote" style="display:none">⚠️ لازم تحل اختبار الأكاديمية <button type="button" id="examNoteBtn">ابدأ الاختبار</button></div>
   </section>
+
+  <section class="exam" id="examCard" style="display:none">
+    <div class="examIco">🎓</div>
+    <div class="examTx"><b>اختبار الأكاديمية الإلزامي</b><span id="examSub"></span></div>
+    <button type="button" class="examBtn" id="examBtn">ابدأ الاختبار</button>
+  </section>
+
   <div class="chips" id="chips"></div>
   <div class="grid" id="grid"></div>
   <div class="note">المحتوى تعليمي فقط ولا يُعدّ نصيحة استثمارية. التداول بالعملات الرقمية ينطوي على مخاطر.</div>
 </main>
 
-<!-- قارئ الدرس -->
 <div class="sheet" id="reader" aria-hidden="true" role="dialog" aria-label="الدرس">
   <div class="sheetHead">
     <button type="button" class="x" id="readerClose" aria-label="إغلاق">✕</button>
@@ -136,8 +151,7 @@ body.lock{overflow:hidden}
   <div class="sheetFoot"><button type="button" class="cta" id="startQuiz">ابدأ الاختبار السريع (Quiz)</button></div>
 </div>
 
-<!-- الاختبار -->
-<div class="sheet" id="quiz" aria-hidden="true" role="dialog" aria-label="اختبار سريع">
+<div class="sheet" id="quiz" aria-hidden="true" role="dialog" aria-label="اختبار">
   <div class="sheetHead">
     <button type="button" class="x" id="quizClose" aria-label="إغلاق">✕</button>
     <div class="ht"><b id="qzTitle">اختبار سريع</b><span id="qzSub"></span></div>
@@ -146,10 +160,13 @@ body.lock{overflow:hidden}
     <div id="qzBody"></div>
     <div class="qzres" id="qzResult" style="display:none"></div>
   </div>
-  <div class="sheetFoot" id="qzFoot"><button type="button" class="cta" id="qzCheck">تحقق من الإجابات</button></div>
+  <div class="sheetFoot" id="qzFoot">
+    <button type="button" class="cta" id="qzCheck">تحقق من الإجابات</button>
+    <button type="button" class="cta ghost" id="qzSkip" style="display:none">تخطي الآن</button>
+  </div>
 </div>
 
 <div class="toast" id="toast"></div>
-<script src="academy.js?v=acad-1"></script>
+<script src="academy.js?v=acad-2"></script>
 </body>
 </html>

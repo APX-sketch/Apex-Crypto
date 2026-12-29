@@ -9685,19 +9685,12 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
     const hasArabic=/[\u0621-\u064A]/.test(password),hasLatin=/[A-Za-z]/.test(password);
     if(!(hasArabic&&!hasLatin)&&(!/[A-Z]/.test(password)||!/[a-z]/.test(password)))return res.status(400).json({error:'weak_password'});
     if(!/[0-9]/.test(password)||!/[^A-Za-z0-9\u0621-\u064A\s]/.test(password))return res.status(400).json({error:'weak_password'});
-    {const _bt=v=>v===true||v==='true'||v===1||v==='1';const _rb=req.body||{};const _legal=_bt(_rb.legalAccepted)||_bt(_rb.termsAccepted)||_bt(_rb.acceptTerms)||_bt(_rb.agreeTerms)||_bt(_rb.consentAccepted)||_bt(_rb.agree)||_bt(_rb.legal);const _risk=_bt(_rb.riskAccepted)||_bt(_rb.riskAck)||_bt(_rb.acceptRisk)||_bt(_rb.riskAgreed)||_bt(_rb.risk);const _ver=String(_rb.legalVersion||_rb.termsVersion||'1.2').trim()||'1.2';if(!_legal||!_risk||_ver!=='1.2')return res.status(400).json({error:'consent_required'});}
+    if(req.body.legalAccepted!==true||req.body.riskAccepted!==true||req.body.legalVersion!=='1.2')return res.status(400).json({error:'consent_required'});
     const emailNorm=email.trim().toLowerCase(),cleanName=name.trim(),cleanCountry=String(country||'').trim().slice(0,80);
     const docType=ID_DOC_TYPES.has(idDocType)?idDocType:null;
     const img=await validIdImage(idImage);if(!img||!docType)return res.status(400).json({error:'bad_id_image'});
     const existing=await dbGetUserByEmail(emailNorm);if(existing)return res.status(409).json({error:'email_exists'});
-    // صورة الوجه (سيلفي): auth-security يطلبها فقط إذا الصفحة أرسلت موافقة/صورة وجه.
-    // الصفحات التي لا ترسلها (أو نسخة قديمة محفوظة في المتصفح) لا تُرفض بـ400:
-    // يُسجَّل الحساب وتُحفظ حالته faceStatus='not_submitted' للمراجعة اليدوية.
-    let face=null,faceSkipped=false;
-    try{face=await authSecurity.prepareFace(req.body,img);}
-    catch(fe){const _fc=String((fe&&(fe.publicCode||fe.code))||'').toLowerCase();
-      if(fe&&Number(fe.status)===400&&/face/.test(_fc)){faceSkipped=true;face={status:'not_submitted'};console.warn('[register/face-skip]',_fc);}
-      else throw fe;}
+    const face=await authSecurity.prepareFace(req.body,img);
     // Face capture or a provider score never grants financial approval.
     const status='pending';const passwordHash=hashPassword(password);
     conn=await pool.getConnection();await conn.beginTransaction();
@@ -9715,7 +9708,7 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
       if(referrerId)await conn.query("INSERT INTO referrals (referrer_id,referred_id,code,status,created_at) VALUES (?,?,?,?,?)",[referrerId,uid,refCode,'pending',Date.now()]);
     }catch(e){console.warn('[register/referral]',e&&e.message);}
     await conn.query('INSERT INTO id_documents (user_id,doc_type,image) VALUES (?,?,?)',[uid,docType,img]);
-    if(!faceSkipped){try{await authSecurity.storeFace(conn,uid,face);}catch(sf){console.warn('[register/storeFace]',sf&&sf.message);}}
+    await authSecurity.storeFace(conn,uid,face);
     await conn.query('INSERT INTO wallets(user_id,currency,balance,locked_balance) VALUES (?,?,0,0) ON DUPLICATE KEY UPDATE balance=balance',[uid,'USDT']);
     await conn.commit();conn.release();conn=null;
     try{if(refApplied)res.append('Set-Cookie','apex_ref=; Path=/; SameSite=Lax; Max-Age=0');}catch(_){}
@@ -9729,6 +9722,104 @@ app.post('/api/auth/register', strictLimiter, captchaGuard('register'), async (r
 });
 
 app.get('/api/admin/users/:id/face-capture',strictLimiter,requireAdmin,async(req,res)=>{res.setHeader('Cache-Control','no-store');try{if(!/^\d{1,12}$/.test(String(req.params.id)))return res.status(400).json({error:'bad_user_id'});const capture=await authSecurity.readFace(req.params.id);if(!capture)return res.status(404).json({error:'face_capture_not_found'});try{logSecurity(req,{kind:'admin_face_view',severity:'info',detail:'قراءة صورة وجه لمراجعة الهوية',meta:{userId:req.params.id}});}catch(_){}res.json({ok:true,...capture});}catch(e){res.status(e.status||503).json({error:e.publicCode||'face_read_failed'});}});
+/* ================= أكاديمية Apex (Academy) — تعلّم واكسب =================
+   - المحتوى التعليمي والأسئلة ثابتة في public/academy.js (بلا جدول محتوى).
+   - يُخزَّن فقط تقدّم المستخدم في جدول academy_progress (صف لكل درس مكتمل).
+   - الإجابات الصحيحة تبقى هنا على السيرفر فقط وتُتحقَّق قبل أي كتابة.
+   - المكافأة تُضاف لعملة APX عبر نفس بوابة الرصيد الرسمية store.addDeposit.
+   ========================================================================= */
+const ACADEMY_CATALOG = [
+  { id: 'crypto-basics', reward: 5, answers: [1, 2] },
+  { id: 'spot-vs-futures', reward: 5, answers: [0, 1, 2] },
+  { id: 'security-scams', reward: 8, answers: [2, 1] },
+  { id: 'apex-guide', reward: 5, answers: [1, 0] },
+  { id: 'apx-coin', reward: 5, answers: [0, 1] },
+  { id: 'risk-mgmt', reward: 8, answers: [2, 0, 1] }
+];
+const ACADEMY_BY_ID = new Map(ACADEMY_CATALOG.map(function (l) { return [l.id, l]; }));
+let _academyInitP = null;
+function academyInit() {
+  if (_academyInitP) return _academyInitP;
+  _academyInitP = (async function () {
+    await pool.query("CREATE TABLE IF NOT EXISTS academy_progress (user_id VARCHAR(64) NOT NULL, lesson_id VARCHAR(48) NOT NULL, reward DECIMAL(18,4) NOT NULL DEFAULT 0, completed_at BIGINT NOT NULL, PRIMARY KEY (user_id, lesson_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  })().catch(function (e) { _academyInitP = null; throw e; });
+  return _academyInitP;
+}
+// كاش قصير بالذاكرة (8 ثوانٍ) لتقليل استعلامات قاعدة البيانات عند فتح الصفحة
+const _academyCache = new Map();
+const ACADEMY_CACHE_MS = 8000;
+function _academyView(uid) {
+  let bal = 0;
+  try { bal = Math.max(0, Number((((store.findUserById(uid) || {}).balances) || {}).APX) || 0); } catch (_) {}
+  return bal;
+}
+async function academyLoad(uid) {
+  const k = String(uid);
+  const c = _academyCache.get(k);
+  if (c && Date.now() - c.at < ACADEMY_CACHE_MS) return c.data;
+  const [rows] = await pool.query('SELECT lesson_id AS id, reward, completed_at AS at FROM academy_progress WHERE user_id = ?', [k]);
+  const completed = (rows || []).map(function (r) { return { id: String(r.id), reward: Number(r.reward) || 0, at: Number(r.at) || 0 }; });
+  const data = { completed: completed, totalReward: Math.round(completed.reduce(function (s, r) { return s + r.reward; }, 0) * 10000) / 10000 };
+  _academyCache.set(k, { at: Date.now(), data: data });
+  if (_academyCache.size > 3000) { const now = Date.now(); _academyCache.forEach(function (v, kk) { if (now - v.at > ACADEMY_CACHE_MS * 8) _academyCache.delete(kk); }); }
+  return data;
+}
+app.get('/api/academy/progress', requireUser, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await academyInit();
+    const uid = String(req.user.id);
+    const d = await academyLoad(uid);
+    res.json({ ok: true, completed: d.completed, totalReward: d.totalReward, totalLessons: ACADEMY_CATALOG.length,
+      lessons: ACADEMY_CATALOG.map(function (l) { return { id: l.id, reward: l.reward }; }), apxBalance: _academyView(uid) });
+  } catch (e) { console.warn('[academy/progress]', e && e.message); res.status(503).json({ ok: false, error: 'academy_unavailable' }); }
+});
+app.post('/api/academy/complete', strictLimiter, requireUser, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const b = req.body || {};
+    const id = String(b.lessonId || '').trim();
+    const lesson = ACADEMY_BY_ID.get(id);
+    if (!lesson) return res.status(400).json({ ok: false, error: 'bad_lesson' });
+    // 1) التحقق من الإجابات أولاً (بلا أي استعلام قاعدة بيانات عند الخطأ)
+    const ans = Array.isArray(b.answers) ? b.answers.map(function (v) { return Number(v); }) : null;
+    const correct = !!ans && ans.length === lesson.answers.length && lesson.answers.every(function (a, i) { return ans[i] === a; });
+    if (!correct) return res.status(400).json({ ok: false, error: 'wrong_answers' });
+    await academyInit();
+    const uid = String(req.user.id);
+    // 2) قيد الإكمال — المفتاح الأساسي (user_id, lesson_id) يمنع تكرار المكافأة نهائياً
+    let inserted = false;
+    try {
+      const [r] = await pool.query('INSERT INTO academy_progress (user_id, lesson_id, reward, completed_at) VALUES (?,?,?,?)', [uid, id, lesson.reward, Date.now()]);
+      inserted = !!(r && r.affectedRows);
+    } catch (e) { if (e && e.code === 'ER_DUP_ENTRY') inserted = false; else throw e; }
+    _academyCache.delete(uid);
+    if (!inserted) {
+      const d0 = await academyLoad(uid);
+      return res.json({ ok: true, alreadyCompleted: true, reward: 0, lessonId: id, totalReward: d0.totalReward, completed: d0.completed, apxBalance: _academyView(uid) });
+    }
+    // 3) إضافة مكافأة APX عبر بوابة الرصيد الرسمية (تحدّث الدفتر + wallets + سجل المعاملات)
+    try {
+      try { store.ensureUser(uid, { uid: Number(uid), name: req.user.name, email: req.user.email, status: req.user.status }); } catch (_) {}
+      store.addDeposit(uid, { amount: lesson.reward, currency: 'APX', kind: 'academy_reward', from: 'ACADEMY', fromName: 'أكاديمية Apex', note: 'مكافأة إكمال درس في الأكاديمية (' + id + ')' });
+      store.addTransaction(uid, { type: 'academy_reward', amount: lesson.reward, currency: 'APX', counterparty: 'أكاديمية Apex', note: 'مكافأة إكمال درس في الأكاديمية' });
+      try { store.addNotification(uid, { title: '🎓 مكافأة الأكاديمية', kind: 'money', body: 'مبروك! أكملت درساً في أكاديمية Apex وحصلت على ' + lesson.reward + ' APX.' }); } catch (_) {}
+    } catch (ce) {
+      // فشل الإضافة → نتراجع عن قيد الإكمال حتى لا يضيع حق المستخدم
+      await pool.query('DELETE FROM academy_progress WHERE user_id=? AND lesson_id=?', [uid, id]).catch(function () {});
+      _academyCache.delete(uid);
+      throw ce;
+    }
+    try { logOps(req, { category: 'academy', kind: 'lesson_complete', status: 'ok', detail: 'إكمال درس أكاديمية', meta: { lessonId: id, reward: lesson.reward, currency: 'APX' } }); } catch (_) {}
+    _academyCache.delete(uid);
+    const d1 = await academyLoad(uid);
+    res.json({ ok: true, reward: lesson.reward, lessonId: id, totalReward: d1.totalReward, completed: d1.completed, apxBalance: _academyView(uid) });
+  } catch (e) {
+    console.warn('[academy/complete]', e && e.message);
+    res.status(503).json({ ok: false, error: 'academy_unavailable' });
+  }
+});
+
 /* ================= نظام الإحالات (Referral Program) ================= */
 const REFERRAL_CURRENCY = 'USDT';
 // جائزة السحب على الإحالات = 100 USDT. تُمنح يدوياً من لوحة الإدارة لفائز واحد فقط لكل إحالة.
