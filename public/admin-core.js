@@ -659,13 +659,15 @@ var AX_ENABLED=true, AX_HIST=[], AX_RANGE='24h', AX_PREV_PRICE=null, AX_PREV_CHG
 async function axLoad(){
   if(!window.APX)return;
   var cfg=null, hist=null;
-  try{ var d=await api('/api/admin/apx'); cfg=d.config; hist=d.history; }catch(e){}
+  var ramping=false;
+  try{ var d=await api('/api/admin/apx'); cfg=d.config; hist=d.history; ramping=!!(d&&d.ramping); }catch(e){}
   if(!cfg){ cfg=APX.cfg(); try{hist=await APX.history(500);}catch(e2){hist=[];} }
   AX_ENABLED=cfg.enabled!==false;
   $('axInPrice').value=cfg.price; $('axInChg').value=cfg.chg; $('axInVol').value=cfg.vol; $('axInSupply').value=cfg.supply;
   AX_PREV_PRICE=Number(cfg.price); AX_PREV_CHG=Number(cfg.chg);
   AX_HIST=Array.isArray(hist)?hist:[];
-  axSyncToggle(); axRenderFrom(cfg); axDrawChart(); axLoadNotif(); axLoadHoldings();
+  axSyncToggle(); axRenderFrom(cfg); axRampNote(cfg,ramping); axDrawChart(); axLoadNotif(); axLoadHoldings();
+  if(ramping)axLiveStart(90000);
 }
 /* ---- أرصدة المستخدمين من APX (مركزية على السيرفر) ---- */
 async function axLoadHoldings(){
@@ -704,38 +706,93 @@ async function axSetHold(mode){
 }
 function axSyncToggle(){ var b=$('axToggle'); if(!b)return; b.textContent=AX_ENABLED?'مفعّلة ✓':'موقوفة'; b.className='btn sm '+(AX_ENABLED?'green':'red'); }
 function axFlip(){ AX_ENABLED=!AX_ENABLED; axSyncToggle(); }
-function axRenderFrom(c){ if(!c)return; $('axPrice').textContent='$'+Number(c.price).toLocaleString('en-US',{minimumFractionDigits:4,maximumFractionDigits:4}); $('axChg').textContent=(c.chg>=0?'+':'')+Number(c.chg).toFixed(2)+'%'; $('axChg').style.color=c.chg>=0?'var(--green)':'var(--red)'; $('axCap').textContent='$'+Math.round(c.price*c.supply).toLocaleString('en-US'); $('axState').textContent=c.enabled!==false?'مفعّلة':'موقوفة'; }
+function axRenderFrom(c){ if(!c)return;
+  /* أثناء حركة السعر: البطاقات تعرض السعر اللحظي الحقيقي (والهدف يظهر في سطر «يتحرّك الآن») */
+  var lp=(c.ramping&&Number(c.livePrice)>0)?Number(c.livePrice):Number(c.price);
+  var lc=(c.ramping&&c.liveChg!=null&&isFinite(Number(c.liveChg)))?Number(c.liveChg):Number(c.chg);
+  $('axPrice').textContent='$'+lp.toLocaleString('en-US',{minimumFractionDigits:4,maximumFractionDigits:4});
+  $('axChg').textContent=(lc>=0?'+':'')+lc.toFixed(2)+'%';
+  $('axChg').style.color=lc>=0?'var(--green)':'var(--red)';
+  $('axCap').textContent='$'+Math.round(lp*(Number(c.supply)||0)).toLocaleString('en-US');
+  $('axState').textContent=c.enabled!==false?'مفعّلة':'موقوفة';
+}
 function axRender(){ axRenderFrom(window.APX?APX.cfg():null); }
+var AX_LIVE=null, AX_SAVING=false;
+function axLiveStop(){ if(AX_LIVE){clearInterval(AX_LIVE);AX_LIVE=null;} }
+function axRampNote(c,ramping){
+  var el=$('axRampNote'); if(!el)return;
+  if(ramping&&c){ el.style.display='block'; el.textContent='\u27F3 السعر يتحرّك الآن نحو $'+Number(c.price).toFixed(4)+' — الشارت يحدّث لحظة بلحظة'; }
+  else el.style.display='none';
+}
+async function axLiveTick(){
+  try{
+    var d=await api('/api/admin/apx'); var cfg=(d&&d.config)||{};
+    if(Array.isArray(d&&d.history)&&d.history.length)AX_HIST=d.history;
+    axRenderFrom(cfg); axRampNote(cfg,!!(d&&d.ramping)); axDrawChart();
+    if(!(d&&d.ramping)){ axLiveStop(); AX_PREV_PRICE=Number(cfg.price); AX_PREV_CHG=Number(cfg.chg); }
+  }catch(e){ axLiveStop(); }
+}
+function axLiveStart(ms){
+  axLiveStop();
+  var until=Date.now()+Math.max(4000,Math.min(Number(ms)||60000,30*60000))+3000;
+  AX_LIVE=setInterval(function(){
+    var pg=document.getElementById('pg-apx');
+    if(Date.now()>until||!pg||!pg.classList.contains('on')){axLiveStop();axLoad();return;}
+    if(!document.hidden)axLiveTick();
+  },2000);
+}
 async function axSave(){
-  if(!window.APX){toast('تعذّر تحميل وحدة APX');return;}
+  if(AX_SAVING)return;
   var price=parseFloat($('axInPrice').value); if(!(price>0)){toast('أدخل سعراً صالحاً');return;}
   var chg=parseFloat($('axInChg').value)||0;
   /* إذا غيّر الأدمن السعر ولم يلمس حقل التغيّر → احسب النسبة تلقائياً من حركة السعر
      حتّى يرتفع السهم مع الصعود وينزل مع الهبوط */
-  if(AX_PREV_PRICE!=null && price!==AX_PREV_PRICE && chg===AX_PREV_CHG && AX_PREV_PRICE>0){
+  if(AX_PREV_PRICE>0 && Math.abs(price-AX_PREV_PRICE)>1e-9 && chg===AX_PREV_CHG){
     chg=+(((price/AX_PREV_PRICE)-1)*100).toFixed(2);
     $('axInChg').value=chg;
   }
   var vol=parseFloat($('axInVol').value); if(!(vol>=0))vol=0;
   var supply=parseFloat($('axInSupply').value); if(!(supply>=0))supply=0;
-  var patch={price:price,chg:chg,vol:vol,supply:supply,enabled:AX_ENABLED};
+  var rampEl=$('axInRamp');
+  var rampMs=(rampEl&&rampEl.value!=='')?parseInt(rampEl.value,10):60000;
+  if(!isFinite(rampMs)||rampMs<0)rampMs=60000;
+  var patch={price:price,chg:chg,vol:vol,supply:supply,enabled:AX_ENABLED,rampMs:rampMs};
+  AX_SAVING=true;
   try{
-    var c=await APX.saveRemote(patch, TOKEN);
-    axRenderFrom(c); toast('تم الحفظ مركزياً على السيرفر وطُبّق على كل المستخدمين');
-    setTimeout(axLoad,500);
+    var d=await api('/api/admin/apx',{method:'POST',body:JSON.stringify(patch)});
+    var c=(d&&d.config)||patch;
+    AX_PREV_PRICE=Number(price); AX_PREV_CHG=Number(chg);
+    axRenderFrom(c); axRampNote(c,!!(d&&d.ramping));
+    toast((d&&d.ramping)?('تم الحفظ — السعر يتحرّك الآن نحو $'+Number(price).toFixed(4)+' والاتجاه '+(chg>=0?'صاعد \u25B2':'هابط \u25BC')):'تم الحفظ وتطبيق الإعدادات على كل المستخدمين');
+    if(d&&d.ramping)axLiveStart(rampMs);
+    setTimeout(axLoad,800);
   }catch(e){
-    APX.save(patch); axRender(); axDrawChart();
-    AX_PREV_PRICE=price; AX_PREV_CHG=chg;
-    toast('حُفظ محلياً فقط — مخزن السيرفر غير مُركّب بعد');
-  }
+    toast(e&&e.message==='unauthorized'?'انتهت جلسة الأدمن — سجّل الدخول من جديد':'تعذّر الحفظ على السيرفر — تأكد أن السيرفر يعمل');
+  }finally{ AX_SAVING=false; }
 }
 function axQuick(){ $('axInPrice').value='1.00'; $('axInChg').value='0'; AX_ENABLED=true; axSyncToggle(); axSave(); }
 function axRange(r){ AX_RANGE=r; document.querySelectorAll('.axrg').forEach(function(b){b.classList.toggle('on',b.dataset.r===r);}); axDrawChart(); }
+function axChartData(){
+  var now=Date.now(), span= AX_RANGE==='24h'?864e5 : AX_RANGE==='7d'?6048e5 : Infinity;
+  /* 24س/7أيام: نرسم من نفس شموع المنصة (دقة 15د/1س) حتّى تنبان حركة السعر لحظة بلحظة */
+  if(span!==Infinity && window.APX && typeof APX.klines==='function'){
+    try{
+      var iv=AX_RANGE==='24h'?'15m':'1h';
+      var kb=APX.klines(iv,500);
+      if(Array.isArray(kb)&&kb.length>4){
+        var pts=kb.filter(function(k){var t=Number(k[0]);return now-t<=span;}).map(function(k){return {t:Number(k[0]),price:Number(k[4])};});
+        if(pts.length>=4)return pts;
+      }
+    }catch(e){}
+  }
+  var data=AX_HIST.slice();
+  if(span!==Infinity) data=data.filter(function(p){return now-p.t<=span;});
+  return data;
+}
 function axDrawChart(){
   var el=$('axChart'); if(!el)return;
-  var data=AX_HIST.slice(); if(!data.length){el.innerHTML='<div style="color:var(--muted);text-align:center;padding:40px">لا توجد بيانات تاريخ بعد</div>';return;}
-  var now=Date.now(), span= AX_RANGE==='24h'?864e5 : AX_RANGE==='7d'?6048e5 : Infinity;
-  if(span!==Infinity) data=data.filter(function(p){return now-p.t<=span;});
+  var data=axChartData(); if(!data.length){el.innerHTML='<div style="color:var(--muted);text-align:center;padding:40px">لا توجد بيانات تاريخ بعد</div>';return;}
+  var span= AX_RANGE==='24h'?864e5 : AX_RANGE==='7d'?6048e5 : Infinity;
   if(data.length<2) data=AX_HIST.slice(-2);
   var W=840,H=250,pL=58,pR=14,pT=14,pB=26;
   var xs=data.map(function(p){return p.t;}), ys=data.map(function(p){return p.price;});

@@ -334,9 +334,19 @@ tr:last-child td{border-bottom:0}
 </div>
 <div class="psub" style="margin-top:6px">اختر ▲ أو ▼: تُحفظ النسبة ويصير شكل شموع APX صاعد أو هابط على آخر ٢٤ ساعة — نفس حركة BTC.</div>
 </div>
+<div class="fld"><label>مدة الحركة — كيف يوصل السعر للهدف</label>
+<select id="axInRamp" style="width:100%;background:var(--panel2,#1c232c);color:var(--txt);border:1px solid var(--border,#252d38);border-radius:10px;padding:9px 10px">
+<option value="30000">سريع — ٣٠ ثانية</option>
+<option value="60000" selected>عادي — دقيقة</option>
+<option value="300000">هادئ — ٥ دقائق</option>
+<option value="900000">بطيء — ١٥ دقيقة</option>
+<option value="3600000">تدريجي — ساعة</option>
+<option value="0">فوري — بدون تدرّج</option>
+</select></div>
 <div class="fld"><label>حجم التداول 24س (USDT)</label><input id="axInVol" step="1000" type="number" value="1850000"/></div>
 <div class="fld"><label>المعروض المتداول (APX)</label><input id="axInSupply" step="1000000" type="number" value="100000000"/></div>
 <div class="fld"><label>الحالة</label><div><button class="btn sm green" data-admin-event="a314" id="axToggle">مفعّلة ✓</button></div></div>
+<div id="axRampNote" style="display:none;color:var(--gold1,#e0a615);font-size:12.5px;font-weight:700;margin:4px 0 8px">⟳ السعر يتحرّك الآن…</div>
 <button class="btn full" data-admin-event="a315">حفظ وتطبيق على المنصة</button>
 <button class="btn ghost full" data-admin-event="a316" style="margin-top:8px">ضبط سريع على 1.00$</button>
 <div class="psub" style="margin-top:14px;line-height:1.7">ملاحظة: عند تركيب مخزن السيرفر تُحفظ الإعدادات مركزياً وتظهر لكل المستخدمين على كل الأجهزة. افتح الصفحات عبر السيرفر لا عبر file://.</div>
@@ -725,7 +735,7 @@ tr:last-child td{border-bottom:0}
 </div>
 </div>
 <!--JS-->
-<script src="admin-core.js?v=live-manual-20261216-1"></script>
+<script src="admin-core.js?v=apx-live-20261230-1"></script>
 
 </div><script src="admin-notifications.js?v=console-2"></script><script src="admin-events.js?v=console-2"></script><script src="admin-actions.js?v=console-2"></script>
 

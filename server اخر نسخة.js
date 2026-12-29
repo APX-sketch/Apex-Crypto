@@ -451,17 +451,31 @@ function _apxRampG(r,t){if(t<=r.startAt)return 1;if(t>=r.endAt)return r.f;const 
 function _apxRampAt(now){if(!_apxRamp)return null;const r=_apxRamp,u=Math.min(1,Math.max(0,(now-r.startAt)/Math.max(1,r.endAt-r.startAt))),e=u*u*(3-2*u);return {price:+(r.from*Math.pow(r.to/r.from,e)).toFixed(6),chg:+(r.chgFrom+(r.chgTo-r.chgFrom)*e).toFixed(2),done:u>=1,u:e};}
 function _apxRampScale(t,now){if(!_apxRamps.length)return 1;const tt=Math.min(t,now);let s=1;for(const r of _apxRamps){const g=_apxRampG(r,tt),gn=_apxRampG(r,now);if(gn>0)s*=g/gn;}return s;}
 let _apxChgSyncUntil=0;
+// وضع «اتجاه الشارت»: عندما يحدّد الأدمن نسبة التغيّر 24س بنفسه تبقى ثابتة
+// (وتتحكّم باتجاه آخر 24 ساعة على الشارت)؛ وإلا تُزامَن تلقائياً مع تغيّر الشارت الفعلي.
+let _apxChgManual=false;
+const _APX_CHG_MODE_FILE=join(__dirname,'data','apx-chg-mode.json');
+try{const _cm=JSON.parse(readFileSync(_APX_CHG_MODE_FILE,'utf8'));_apxChgManual=!!(_cm&&_cm.manual);}catch(_){}
+function _apxSetChgManual(v){
+  _apxChgManual=!!v;
+  try{mkdirSync(join(__dirname,'data'),{recursive:true});writeFileSync(_APX_CHG_MODE_FILE,JSON.stringify({manual:_apxChgManual,at:Date.now()}));}catch(_){}
+}
 function _apxChartChg(){const sh=_apxShape;if(!sh||!sh.bars)return null;const now=Date.now(),t24=now-_APX_DAY,bars=sh.bars;let r=null;for(let i=bars.length-1;i>=0;i--){if(bars[i].t<=t24){r=bars[i].c;break;}}if(r==null)return null;const ratio=r*_apxRampScale(t24,now);if(!(ratio>0))return null;return +((1/ratio-1)*100).toFixed(2);}
 function _apxVolatilize(bars,k){if(!(k>1.001)||!Array.isArray(bars)||!bars.length)return bars;const out=[];let prev=bars[0].o;for(const b of bars){const r=Math.log(b.c/Math.max(1e-12,b.o)),c=prev*Math.exp(r*k),up=Math.max(0,b.h-Math.max(b.o,b.c))/Math.max(1e-12,b.c),dn=Math.max(0,Math.min(b.o,b.c)-b.l)/Math.max(1e-12,b.c);out.push({t:b.t,o:prev,h:Math.max(prev,c)*(1+up*k),l:Math.min(prev,c)*(1-dn*k),c,v:b.v});prev=c;}return out;}
 function apxMonthSeries(shape,interval,limit,endTime){
   const ivMs=_APX_IV_MS[interval]||900000,all=apxRatioBars(shape,interval),cfg=apx.config()||{};
   const P=Number(cfg.price)>0?Number(cfg.price):1,chg=Number(cfg.chg)||0,now=Date.now();
-  const t24=now-_APX_DAY;
-  let r24=1,tPeak=now-_APX_DAY;const _hb=shape.bars;
-  for(let i=_hb.length-1;i>=0;i--){if(_hb[i].t<=t24){r24=_hb[i].c*_apxRampScale(_hb[i].t,now);tPeak=Math.min(now,_hb[i].t+_APX_HOUR);break;}}
-  const D=Math.log((1/(1+chg/100))/Math.max(1e-9,r24));
-  const tA=tPeak-7*_APX_DAY,tSpan=Math.max(1,now-tA),tP=Math.min(0.95,Math.max(0.05,(tPeak-tA)/tSpan));
-  const fac=t=>{if(!(Math.abs(D)>1e-6)||t<=tA||t>=now)return 1;const u=(t-tA)/tSpan,w=u<=tP?u/tP:(1-u)/(1-tP);return Math.exp(D*w);};
+  const t24=now-_APX_DAY,_hb=shape.bars,tLast=_hb.length?_hb[_hb.length-1].t:now;
+  let iRef=-1;for(let i=_hb.length-1;i>=0;i--){if(_hb[i].t<=t24){iRef=i;break;}}
+  const refT=iRef>=0?_hb[iRef].t:tLast;
+  const baseLast=_hb.length?_hb[_hb.length-1].c*_apxRampScale(tLast,now):1;
+  const baseRef=iRef>=0?_hb[iRef].c*_apxRampScale(refT,now):baseLast;
+  // نضبط مضاعف الشكل بحيث يكون (سعر آخر شمعة / سعر شمعة المرجع) - 1 = chg بالضبط
+  const D=Math.log((baseRef>1e-12&&baseLast>0)?(baseLast/(baseRef*(1+chg/100))):1);
+  const refE=refT+ivMs; // إغلاق شمعة المرجع = نقطة «قبل 24 ساعة» اللي يقيس عليها الشارت
+  const tA=refE-7*_APX_DAY,riseSpan=Math.max(1,refE-tA),decSpan=Math.max(1,tLast-refE);
+  // آخر 24 ساعة: يذوب من exp(D) عند إغلاق شمعة المرجع إلى 1 بالضبط عند آخر شمعة، قبلها يصعد على 7 أيام
+  const fac=t=>{if(!(Math.abs(D)>1e-6)||t<=tA||t>=tLast)return 1;const w=t<refE?(t-tA)/riseSpan:(tLast-t)/decSpan;return Math.exp(D*Math.max(0,Math.min(1,w)));};
   let v24=0;for(let i=all.length-1;i>=0;i--){if(all[i].t>=t24)v24+=all[i].v;else break;}
   const volUsd=Number(cfg.vol)>0?Number(cfg.vol):1850000,vScale=v24>0?(volUsd/P)/v24:1;
   let sel=endTime!=null?all.filter(b=>b.t<=endTime):all;
@@ -3414,7 +3428,7 @@ setInterval(_apxSampleBtc, 5000).unref();
 try{const _c0=apx.config();if(Math.abs((Number(_c0.beta)||1)-APX_VOL)>0.01)apx.update({beta:APX_VOL});
   if(!_apxRamp&&_apxRamps.length){const lr=_apxRamps[_apxRamps.length-1],n0=Date.now();
     if(lr.endAt>n0){const g=_apxRampG(lr,n0),p0=(Number(_c0.price)||0)/g;
-      if(p0>0){_apxRamp={from:p0,to:p0*lr.f,startAt:lr.startAt,endAt:lr.endAt,chgFrom:Number(_c0.chg)||0,chgTo:Number(_c0.chg)||0};_apxChgSyncUntil=lr.endAt+86400000;}
+      if(p0>0){_apxRamp={from:p0,to:p0*lr.f,startAt:lr.startAt,endAt:lr.endAt,chgFrom:Number(_c0.chg)||0,chgTo:Number(_c0.chg)||0};_apxChgSyncUntil=lr.endAt+86400000;_apxSetChgManual(false);}
     }}
 }catch(_){}
 setInterval(()=>{
@@ -3430,7 +3444,7 @@ setInterval(()=>{
     }
     return;
   }
-  if(now<_apxChgSyncUntil){
+  if(!_apxChgManual){
     const c=_apxChartChg();
     if(c!=null){const cur=Number(apx.config().chg)||0;if(Math.abs(c-cur)>0.05){try{apx.update({chg:c});}catch(_){}}}
     persistApxSnapshot({background:true}).catch(()=>{});
@@ -8176,7 +8190,7 @@ app.post('/api/admin/apx', requireAdmin, async (req, res) => {
       if (sameTarget) {
         if (wantChg != null && Math.abs(wantChg - _apxRamp.chgTo) > 0.005) { const e0 = _apxRampAt(now); _apxRamp.chgFrom = e0 ? e0.chg : _apxRamp.chgFrom; _apxRamp.chgTo = wantChg; }
         delete patch.price; delete patch.chg;
-      } else if (eff > 0 && Math.abs(wantP / eff - 1) > 0.0005) {
+      } else if (eff > 0 && Math.abs(wantP / eff - 1) > (wantChg != null ? 0.01 : 0.0005)) { // مع إرسال نسبة: إشارة سعر أقل من 1% تُعتبر لمسة اتجاه لا تغيير سعر
         const rampMs = (b.rampMs != null && isFinite(Number(b.rampMs))) ? Math.max(0, Math.min(7 * 86400000, Number(b.rampMs))) : APX_RAMP_MS;
         if (rampMs > 0) {
           if (_apxRamp) { const e0 = _apxRampAt(now); _apxRamps.push({ startAt: _apxRamp.startAt, endAt: now, f: Math.pow(_apxRamp.to / _apxRamp.from, e0 ? e0.u : 1) }); }
@@ -8185,10 +8199,13 @@ app.post('/api/admin/apx', requireAdmin, async (req, res) => {
           _apxRamps = _apxRamps.filter(r => r.endAt > now - 40 * 86400000).slice(-80);
           _apxSaveRamps();
           _apxChgSyncUntil = now + rampMs + 86400000;
+          _apxSetChgManual(false); // تعديل السعر: النسبة تُشتق من الشارت الفعلي
           delete patch.price; delete patch.chg;
         }
       }
     }
+    // الأدمن حدّد النسبة (اتجاه الشارت) دون تغيير السعر → تبقى ثابتة وتقود اتجاه آخر 24 ساعة
+    if (wantChg != null && Object.prototype.hasOwnProperty.call(patch, 'chg')) _apxSetChgManual(true);
     const config = Object.keys(patch).length ? apx.update(patch) : cur;
     await persistApxSnapshot();
     const out = _apxRamp ? { ...config, price: _apxRamp.to, chg: _apxRamp.chgTo, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : config;
