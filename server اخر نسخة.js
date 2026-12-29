@@ -6670,14 +6670,36 @@ async function cleanupAdminNotifications(){
 }
 const adminCleanupTimer=setInterval(cleanupAdminNotifications,60*60*1000);adminCleanupTimer.unref();
 setTimeout(cleanupAdminNotifications,1500).unref();
-// ---- الإدارة تظهر للمستخدم: سجلّاتها وإشعاراتها صارت تُعرض كاملة ----
-// (كان isAdministrativeRecord/userNotifications يُسقطها من واجهة المستخدم)
+// ---- سياسة ظهور أعمال الإدارة للمستخدم ----
+// أي إجراء من لوحة الإدارة (إضافة/تعديل رصيد، توثيق، حظر، تصحيح محفظة...) لا يظهر
+// في سجلات المستخدم ولا يوصله إشعارًا. الاستثناء الوحيد: تجميد الرصيد (شريطه + إشعاره)
+// والإشعار الذي ترسله الإدارة يدويًا.
 function hiddenFromUserRecord(x) {
   if (!x || typeof x !== 'object') return false;
   if (x.userVisible === false) return true;
   if (x.hidden === true) return true;
   const vis = String(x.visibility || '').toLowerCase();
   if (vis === 'internal' || vis === 'hidden') return true;
+  let admin = false;
+  try { admin = (typeof isAdministrativeRecord === 'function') && !!isAdministrativeRecord(x); } catch (e) { admin = false; }
+  if (!admin) {
+    const s = [x.type, x.rawType, x.kind, x.rawKind, x.category, x.action].filter(Boolean).join(' ').toLowerCase();
+    if (/(^|[\s_])admin([\s_]|$)|^adm_[cd]$|balance_adjust|wallet_correct|setbalances|applydeltas|manual_adjust/.test(s)) admin = true;
+  }
+  if (!admin) {
+    const from = String(x.from || x.source || '').toLowerCase();
+    if (from === 'admin' || from === 'commission') admin = true;
+  }
+  return !!admin;
+}
+// إشعارات الإدارة: تظهر للمستخدم فقط إن كانت رسالة إدارية مرسلة له يدويًا
+// أو إشعارًا معلَّمًا بـ userVisible:true (تجميد الرصيد / فكّه).
+function adminNoticeVisibleToUser(n) {
+  if (!n || typeof n !== 'object') return false;
+  if (n.userVisible === false) return false;
+  if (n.userVisible === true || n.manual === true || String(n.source || '') === 'admin_message') return true;
+  // رسائل «إرسال إشعار» تحمل receivedAt + expiresAt
+  if (n.receivedAt != null && n.expiresAt != null) return true;
   return false;
 }
 function userNotificationList(uid, now) {
@@ -6696,10 +6718,19 @@ function userNotificationList(uid, now) {
     let isAdminNotice = (n.kind === 'admin');
     try { if (!isAdminNotice && typeof isAdministrativeNotice === 'function') isAdminNotice = !!isAdministrativeNotice(n); } catch (e) {}
     if (!isAdminNotice) continue;
+    if (!adminNoticeVisibleToUser(n)) continue;
     out.push(Object.assign({}, n, { at: Number(n.at) || Number(n.receivedAt) || Number(n.ts) || t, read: !!n.read }));
   }
   out.sort(function (a, b) { return (Number(b.at) || 0) - (Number(a.at) || 0); });
-  return out;
+  // إشعارات قديمة سبق أن أُرسلت من تعديل/إضافة الرصيد لا تظهر بعد الآن
+  // (رسائل الإدارة اليدوية مستثناة لأنها تحمل manual/receivedAt+expiresAt).
+  const oldAdjustTitle = /^(إضافة رصيد من الإدارة|خصم رصيد من الإدارة|تصحيح المحفظة من الإدارة)$/;
+  return out.filter(function (n) {
+    if (n.manual === true || (n.receivedAt != null && n.expiresAt != null)) return true;
+    if (oldAdjustTitle.test(String(n.title || ''))) return false;
+    if (String(n.kind || '') === 'money' && /إلى رصيدك من الإدارة/.test(String(n.body || ''))) return false;
+    return true;
+  });
 }
 app.get('/api/notifications', requireUser, (req,res)=>{
   res.setHeader('Cache-Control','no-store');
@@ -6953,16 +6984,6 @@ async function adminSetStatus(id, status, reason, action, res, req) {
             ? 'تم حظر حسابك نهائياً بقرار من الإدارة' + (reason ? (': ' + reason) : '') + '. لن تتمكّن من الدخول أو التداول.'
             : 'تم رفع الحظر عن حسابك؛ يمكنك الدخول والتداول من جديد.',
         });
-      } else if (u && action === 'approve') {
-        store.addNotification && store.addNotification(String(id), {
-          title: '\u2705 تم توثيق حسابك', kind: 'admin',
-          body: 'وافقت الإدارة على توثيق حسابك؛ يمكنك الآن استخدام كل خدمات المحفظة.',
-        });
-      } else if (u && action === 'reject') {
-        store.addNotification && store.addNotification(String(id), {
-          title: '\u26a0\ufe0f لم يتم توثيق الحساب', kind: 'admin',
-          body: 'رفضت الإدارة طلب التوثيق' + (reason ? (': ' + reason) : '') + '. يمكنك إعادة الإرسال بعد تصحيح البيانات.',
-        });
       }
     } catch (e) {}
     res.json({ ok: true, user: dbPublicUser(u) });
@@ -7000,7 +7021,6 @@ app.post('/api/admin/users/:id/ban-temp', requireAdmin, async (req, res) => {
       ['banned', until, req.params.id]);
     if (!r.affectedRows) return res.status(404).json({ error: 'not_found' });
     const u = await dbGetUserById(req.params.id);
-    try { store.addNotification && store.addNotification(String(req.params.id), { title: '\u23f8\ufe0f حظر مؤقّت للحساب', kind: 'admin', body: 'تم إيقاف حسابك مؤقتاً من الإدارة لمدة ' + mins + ' دقيقة. سيعود تلقائياً بعد انتهاء المدة.' }); } catch (e) {}
     try { store.logAdmin && store.logAdmin({ admin: 'admin', action: 'ban_temp', targetId: String(req.params.id), targetEmail: u && u.email, targetName: u && (u.name || u.username), note: 'حظر مؤقّت ' + mins + ' دقيقة' }); } catch (e) {}
     try { logOps(req, { user: u ? { id: String(u.id), uid: u.id, name: u.name || u.username || u.email, email: u.email } : { id: String(req.params.id) }, category: 'kyc', kind: 'account_banned_temp', status: 'rejected', detail: 'حظر مؤقّت حتى ' + new Date(until).toISOString(), meta: { minutes: mins, banUntil: until } }); } catch (e) {}
     res.json({ ok: true, banUntil: until, minutes: mins, user: dbPublicUser(u) });
@@ -7023,7 +7043,7 @@ async function adminSetFrozen(id, frozen, res, req, until) {
     try { store.logAdmin && store.logAdmin({ admin: 'admin', action: frozen ? 'freeze' : 'unfreeze', targetId: String(id), targetEmail: u && u.email, targetName: u && (u.name || u.username), note: noteTxt }); } catch (e) {}
     try {
       store.addNotification && u && store.addNotification(String(id), {
-        title: frozen ? 'تجميد الرصيد' : 'رفع تجميد الرصيد', kind: 'admin',
+        title: frozen ? 'تجميد الرصيد' : 'رفع تجميد الرصيد', kind: 'admin', userVisible: true,
         body: frozen ? (temp ? 'تم تجميد رصيدك مؤقتاً؛ لا يمكن السحب أو التحويل حتى انتهاء المدة.' : 'تم تجميد رصيدك؛ لا يمكن السحب أو التحويل .') : 'تم رفع التجميد عن رصيدك؛ يمكنك السحب والتحويل الآن.',
       });
     } catch (e) {}
@@ -7201,7 +7221,7 @@ app.post('/api/admin/users/:id/notify', requireAdmin, async (req,res)=>{
     const n=await notificationWrite(()=>{
       const previous=key&&(store.getNotifications(u.id)||[]).find(n=>n.kind==='admin'&&n.requestKey===String(key));
       if(previous){if(previous.title!==t||previous.body!==b)throw Error('notification_key_conflict');return previous;}
-      const receivedAt=Date.now();const n=store.addNotification(u.id,{title:t,body:b,kind:'admin',receivedAt});
+      const receivedAt=Date.now();const n=store.addNotification(u.id,{title:t,body:b,kind:'admin',receivedAt,userVisible:true,manual:true});
       if(!n)throw Error('notification_save_failed');n.receivedAt=receivedAt;n.expiresAt=receivedAt+ADMIN_NOTIFICATION_TTL;if(key)n.requestKey=String(key);
       store.logAdmin({admin:'admin',action:'notify',targetId:u.id,targetEmail:u.email,targetName:u.name,note:(t||b).slice(0,200)});return n;
     });res.json({ok:true,notification:n});
@@ -7230,11 +7250,6 @@ app.post('/api/admin/users/:id/credit', requireAdmin, async (req, res) => {
   const dep = store.addDeposit(u.id, {
     amount: amt, currency: cur, kind: 'admin', from: 'ADMIN', fromName: 'الإدارة',
     note: String(note || 'شحن رصيد من الإدارة').slice(0, 200),
-  });
-  store.addNotification(u.id, {
-    title: 'شحن رصيد',
-    kind: 'money',
-    body: 'تمت إضافة ' + amt + ' ' + cur + ' إلى رصيدك من الإدارة.',
   });
   store.addTransaction(u.id, {
     type: 'admin_credit', amount: amt, currency: cur,
@@ -7276,21 +7291,6 @@ app.post('/api/admin/users/:id/portfolio', requireAdmin, async (req, res) => {
         store.addTransaction(u.id, { type: d >= 0 ? 'admin_credit' : 'admin_debit', amount: Math.abs(d),
           currency: cur, counterparty: 'الإدارة', note: 'تصحيح محفظة من الإدارة' });
       }
-    }
-  } catch (e) {}
-  try {
-    const changed = [];
-    const afterMap = (store.findUserById(u.id) || {}).balances || {};
-    const keys = new Set([].concat(Object.keys(before), Object.keys(afterMap)));
-    for (const cur of keys) {
-      const d = +(Number(afterMap[cur]) || 0) - (Number(before[cur]) || 0);
-      if (Math.abs(d) > 1e-10) changed.push(cur + ': ' + (Number(before[cur]) || 0) + ' ← ' + (Number(afterMap[cur]) || 0));
-    }
-    if (changed.length) {
-      store.addNotification(u.id, {
-        title: 'تصحيح المحفظة من الإدارة', kind: 'admin',
-        body: 'عدّلت الإدارة أرصدتك: ' + changed.slice(0, 6).join(' · ') + (changed.length > 6 ? ' …' : '') + '.',
-      });
     }
   } catch (e) {}
   store.logAdmin({
@@ -7367,15 +7367,6 @@ app.post('/api/admin/users/:id/balance', requireAdmin, async (req, res) => {
     type: delta >= 0 ? 'admin_credit' : 'admin_debit', amount: Math.abs(delta), currency: cur,
     counterparty: 'الإدارة', note: 'تعديل رصيد يدوي من الإدارة',
   });
-  try {
-    const dn = Math.abs(delta), sg = delta > 0 ? '+' : (delta < 0 ? '-' : '');
-    store.addNotification(u.id, {
-      title: delta >= 0 ? 'إضافة رصيد من الإدارة' : 'خصم رصيد من الإدارة',
-      kind: 'admin',
-      body: 'تم تعديل رصيدك من الإدارة: ' + sg + dn.toFixed(6).replace(/0+$/, '').replace(/\.$/, '') + ' ' + cur
-        + '. الرصيد الجديد: ' + Number(target).toFixed(6).replace(/0+$/, '').replace(/\.$/, '') + ' ' + cur + '.',
-    });
-  } catch (e) {}
   store.logAdmin({
     admin: 'admin', action: 'balance_adjust', targetId: u.id, targetEmail: u.email, targetName: u.name,
     amount: delta, currency: cur, note,

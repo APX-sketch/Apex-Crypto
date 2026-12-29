@@ -635,7 +635,6 @@ html[data-theme="light"] #w2wSheet .w2w-fptxt b{color:#8a6200}
 <div class="pphead">
 <button aria-label="رجوع" class="icobtn" data-w-click="a40" type="button"><svg viewbox="0 0 24 24"><path d="M9 6l6 6-6 6"></path></svg></button>
 <b>الأرباح والخسائر</b>
-<span class="pplive"><i></i>مباشر</span>
 </div>
 <div class="ppbody">
 <div class="pphero" id="ppHero">
@@ -712,13 +711,10 @@ html[data-theme="light"] #w2wSheet .w2w-fpico{background:linear-gradient(145deg,
 .pnlpage{position:fixed;top:0;left:50%;transform:translateX(-50%) translateY(100%);width:100%;max-width:480px;height:100%;
   background:var(--bg);z-index:80;transition:.3s cubic-bezier(.2,.7,.2,1);display:flex;flex-direction:column;visibility:hidden;opacity:0}
 .pnlpage.show{transform:translateX(-50%) translateY(0);visibility:visible;opacity:1}
+@supports (height:100dvh){.pnlpage{height:100dvh}}
 .pphead{display:flex;align-items:center;gap:12px;padding:calc(14px + env(safe-area-inset-top)) 14px 12px;
   background:linear-gradient(135deg,#1b1f24,#0f1216);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:2}
 .pphead b{font-size:16px;font-weight:900;flex:1}
-.pplive{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:var(--green);background:rgba(14,203,129,.1);
-  border:1px solid rgba(14,203,129,.28);border-radius:999px;padding:5px 10px}
-.pplive i{width:6px;height:6px;border-radius:50%;background:var(--green);animation:ppPulse 1.8s infinite}
-@keyframes ppPulse{0%,100%{opacity:1}50%{opacity:.25}}
 .ppbody{flex:1;overflow-y:auto;padding:14px 14px calc(28px + env(safe-area-inset-bottom))}
 .pphero{border-radius:18px;padding:18px;background:linear-gradient(135deg,var(--panel2),var(--panel));border:1px solid var(--border)}
 .pphero small{display:block;color:var(--muted);font-size:12px;font-weight:700}
