@@ -60,7 +60,28 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast.ok{border-color:rgba(14,203,129,.5);color:#5be0a8}
 .toast.err{border-color:rgba(246,70,93,.5);color:#ff9aa6}
+/* ===== الوضع الفاتح (يعمل مع مفتاح المظهر في i18n.js) ===== */
+html,body{overflow-x:hidden}
+.card{min-width:0}
+.wrap{min-width:0}
+body,.hdr,.card,.inp,.toast,.codeRow,.linkBox,.li{transition:background .2s,color .2s,border-color .2s,box-shadow .2s}
+html[data-theme=light] body{background-image:radial-gradient(900px 380px at 85% -80px,rgba(224,166,21,.13),transparent 60%),radial-gradient(700px 340px at 0% 0%,rgba(224,166,21,.06),transparent 55%)}
+html[data-theme=light] .hdr{background:linear-gradient(180deg,rgba(255,255,255,.97),rgba(255,255,255,.86));box-shadow:0 1px 12px rgba(13,20,33,.06)}
+html[data-theme=light] .card{box-shadow:0 6px 22px rgba(13,20,33,.07);border-color:#e5e9ef}
+html[data-theme=light] .back{background:#ffffff;border-color:#e2e8f0}
+html[data-theme=light] .codeRow,html[data-theme=light] .linkBox{background:#f7f9fc;border-color:#e2e8f0}
+html[data-theme=light] .inp{background:#ffffff;border-color:#dfe5ee}
+html[data-theme=light] .inp::placeholder{color:#9aa4b2}
+html[data-theme=light] .mini{background:#ffffff;border-color:#dfe5ee}
+html[data-theme=light] .linkTxt{background:#ffffff;border-color:#e2e8f0}
+html[data-theme=light] .li{border-bottom-color:#e8ecf2}
+html[data-theme=light] .err{color:#c62840;background:rgba(226,59,82,.07);border-color:rgba(226,59,82,.28)}
+html[data-theme=light] .toast{background:#1b2026;color:#fff}
+html[data-theme=light] .toast.ok{color:#c8f7e3}
+html[data-theme=light] .toast.err{color:#ffd7dd}
+html[data-theme=light] .qrBox svg{border-color:#e2e8f0}
 </style>
+<script src="i18n.js"></script>
 </head>
 <body>
 <header class="hdr">

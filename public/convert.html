@@ -32,7 +32,7 @@ input{font-size:16px;font-family:inherit}
 .amt::placeholder{color:#3c4553}
 .amt.out{color:var(--gold1)}
 .picker{flex:0 0 auto;display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--border);border-radius:999px;padding:7px 11px 7px 9px;color:var(--txt);font-family:inherit;font-size:14.5px;font-weight:900;cursor:pointer;transition:border-color .15s,background .15s}
-.picker:active{background:#232b36}
+.picker:active{background:var(--panel2)}
 .picker .chev{width:14px;height:14px;stroke:var(--muted);fill:none;stroke-width:2.4;flex:0 0 auto}
 .picker .pico{width:26px;height:26px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:50%;overflow:hidden}
 .pfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
@@ -105,6 +105,32 @@ input{font-size:16px;font-family:inherit}
 .toast.ok{border-color:var(--green);color:#c8f7e3}
 .fbi{display:flex;align-items:center;justify-content:center;border-radius:50%;background:linear-gradient(135deg,#2a3340,#1a2129);color:#c9d3df;font-weight:900;font-size:12px}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+/* ===== توافق كامل مع الوضع الفاتح/الداكن (الشريط العلوي والسفلي والبطاقات) ===== */
+body,.hdr,.bnav,.panel,.meta,.recent,.picker,.icobtn,.toast,.sheet .pn{transition:background .2s,color .2s,border-color .2s,box-shadow .2s}
+html[data-theme=light] body{background:#f4f6f9;color:#1b2026}
+html[data-theme=light] .hdr{background:linear-gradient(135deg,#ffffff,#eef2f7);border-bottom-color:#e5e9ef;box-shadow:0 1px 12px rgba(13,20,33,.06)}
+html[data-theme=light] .hdr h1{color:#1b2026}
+html[data-theme=light] .icobtn{background:#ffffff;border-color:#e2e8f0;color:#1b2026}
+html[data-theme=light] .bnav{background:rgba(255,255,255,.97);border-top-color:#e5e9ef;box-shadow:0 -2px 14px rgba(13,20,33,.06)}
+html[data-theme=light] .bnav a{color:#6b7686}
+html[data-theme=light] .bnav a.active{color:#b8860b}
+html[data-theme=light] .panel,html[data-theme=light] .meta,html[data-theme=light] .recent{background:#ffffff;border-color:#e5e9ef;box-shadow:0 2px 10px rgba(13,20,33,.04)}
+html[data-theme=light] .mrc .mrow,html[data-theme=light] .mrow{border-bottom-color:#eef1f5}
+html[data-theme=light] .picker{background:#f1f4f9;border-color:#e2e8f0;color:#1b2026}
+html[data-theme=light] .picker:active{background:#e8edf4}
+html[data-theme=light] .amt{color:#0f1729}
+html[data-theme=light] .amt.out{color:#b8860b}
+html[data-theme=light] .amt::placeholder{color:#9aa4b2}
+html[data-theme=light] .pcts button{background:#ffffff;border-color:#dfe5ee;color:#5b6675}
+html[data-theme=light] .swapbtn{box-shadow:0 6px 18px rgba(13,20,33,.18)}
+html[data-theme=light] .fbi{background:linear-gradient(135deg,#e9eef5,#dfe6ef);color:#334155}
+html[data-theme=light] .sheet .bd{background:rgba(15,23,42,.45)}
+html[data-theme=light] .sheet .pn{background:#ffffff;border-color:#e5e9ef}
+html[data-theme=light] .shh .x,html[data-theme=light] .shsearch input{background:#f4f6fa;border-color:#e2e8f0;color:#1b2026}
+html[data-theme=light] .crow:active{background:#f1f4f9}
+html[data-theme=light] .toast{background:#1b2026;color:#fff}
+html[data-theme=light] .toast.ok{color:#c8f7e3}
+html[data-theme=light] .toast.err{color:#ffd7dd}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0b0e11">

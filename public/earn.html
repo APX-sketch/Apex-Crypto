@@ -100,7 +100,41 @@ body.lock{overflow:hidden}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast.ok{border-color:rgba(14,203,129,.5);color:#5be0a8}
 .toast.err{border-color:rgba(246,70,93,.5);color:#ff9aa6}
+/* ===== الوضع الفاتح (يعمل مع مفتاح المظهر في i18n.js) ===== */
+.ctabs{scrollbar-width:none;-ms-overflow-style:none;max-width:100%}
+html,body{overflow-x:hidden}
+.card{min-width:0}
+.wrap{min-width:0}
+.ctabs::-webkit-scrollbar{display:none}
+body,.hdr,.card,.plan,.inp,.sum,.pos,.toast,.ovBox{transition:background .2s,color .2s,border-color .2s,box-shadow .2s}
+html[data-theme=light] body{background-image:radial-gradient(900px 380px at 85% -80px,rgba(224,166,21,.13),transparent 60%),radial-gradient(700px 340px at 0% 0%,rgba(224,166,21,.06),transparent 55%)}
+html[data-theme=light] .hdr{background:linear-gradient(180deg,rgba(255,255,255,.97),rgba(255,255,255,.86));box-shadow:0 1px 12px rgba(13,20,33,.06)}
+html[data-theme=light] .card{box-shadow:0 6px 22px rgba(13,20,33,.07);border-color:#e5e9ef}
+html[data-theme=light] .ctab{background:#f4f6fa;border-color:#e2e8f0;color:#1b2026}
+html[data-theme=light] .ctab.on{background:rgba(224,166,21,.14);border-color:#d9a406;color:#8a6200}
+html[data-theme=light] .plan b,html[data-theme=light] .plan.on b{color:#946a00}
+html[data-theme=light] .plan{background:#f7f9fc;border-color:#e2e8f0}
+html[data-theme=light] .plan.on{background:rgba(224,166,21,.10);border-color:#d9a406;box-shadow:0 0 0 1px #d9a406 inset,0 8px 18px rgba(224,166,21,.10)}
+html[data-theme=light] .srow,html[data-theme=light] .hist{border-bottom-color:#e8ecf2}
+html[data-theme=light] .sum,html[data-theme=light] .pos{background:#f7f9fc;border-color:#e2e8f0}
+html[data-theme=light] .posGrid div{background:#ffffff;border-color:#e2e8f0}
+html[data-theme=light] .bar{background:#e9eef5;border-color:#e2e8f0}
+html[data-theme=light] .inp{background:#ffffff;border-color:#dfe5ee}
+html[data-theme=light] .inp::placeholder{color:#9aa4b2}
+html[data-theme=light] .mini{background:#ffffff;border-color:#dfe5ee}
+html[data-theme=light] .back{background:#ffffff;border-color:#e2e8f0}
+html[data-theme=light] .err{color:#c62840;background:rgba(226,59,82,.07);border-color:rgba(226,59,82,.28)}
+html[data-theme=light] .warn{color:#8a6200;background:rgba(224,166,21,.10);border-color:rgba(200,150,20,.45)}
+html[data-theme=light] .ov{background:rgba(15,23,42,.45)}
+html[data-theme=light] .ovBox{background:#ffffff;border-color:#e2e8f0}
+html[data-theme=light] .xbtn{background:#f4f6fa;border-color:#e2e8f0}
+html[data-theme=light] .toast{background:#1b2026;color:#fff}
+html[data-theme=light] .toast.ok{color:#c8f7e3}
+html[data-theme=light] .toast.err{color:#ffd7dd}
+html[data-theme=light] .tick{color:#0b8a54}
+html[data-theme=light] .posBtn.ghost{background:#ffffff;border-color:#e2e8f0}
 </style>
+<script src="i18n.js"></script>
 </head>
 <body>
 <header class="hdr">
