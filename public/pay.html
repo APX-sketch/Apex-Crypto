@@ -82,6 +82,13 @@ body.lock{overflow:hidden}
 .invTag{font-size:10px;font-weight:900;color:#231a02;background:linear-gradient(135deg,var(--gold1),var(--gold2));border-radius:7px;padding:2px 7px}
 .invAmt{font-size:27px;font-weight:900;margin:8px 0 4px;direction:ltr;text-align:start}
 .invName{font-size:13px;font-weight:900}
+.link[hidden]{display:none}
+.srow[hidden]{display:none}
+.invRow{display:flex;gap:12px;align-items:center}
+.invMain{flex:1;min-width:0}
+.invQr{flex:0 0 auto}
+.invQr[hidden]{display:none}
+.invQr svg{display:block;width:112px;height:112px;border-radius:14px;background:#fff;padding:5px;box-sizing:border-box}
 .invNote{font-size:12.5px;color:var(--muted);font-weight:700;line-height:1.7;margin-top:4px}
 .hpay{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 11px;border-radius:11px;border:1px solid rgba(224,166,21,.55);background:rgba(224,166,21,.12);color:var(--gold1);font-family:inherit;font-weight:900;font-size:11.5px;text-decoration:none}
 .hpay[hidden]{display:none}
@@ -109,9 +116,14 @@ body.lock{overflow:hidden}
 
   <section class="card inv" id="invCard" hidden>
     <div class="invTop"><span class="invTag">طلب دفع</span><span>دفع مباشر لتاجر عبر Apex Pay</span></div>
-    <div class="invAmt" id="invAmt" dir="ltr">—</div>
-    <div class="invName" id="invName">—</div>
-    <div class="invNote" id="invNote" hidden></div>
+    <div class="invRow">
+      <div class="invMain">
+        <div class="invAmt" id="invAmt" dir="ltr">—</div>
+        <div class="invName" id="invName">—</div>
+        <div class="invNote" id="invNote" hidden></div>
+      </div>
+      <div class="invQr" id="invQrBox" aria-label="QR" hidden></div>
+    </div>
   </section>
 
   <section class="card" id="meCard">
@@ -163,7 +175,7 @@ body.lock{overflow:hidden}
   </section>
 
   <section class="card" id="reviewCard" hidden>
-    <h2>تأكيد التحويل</h2>
+    <h2 id="rvTitle">تأكيد التحويل</h2>
     <div class="sum">
       <div class="srow"><span>المستلم</span><b id="rvName"></b></div>
       <div class="srow"><span>كود المستلم</span><b id="rvCode"></b></div>
@@ -171,9 +183,10 @@ body.lock{overflow:hidden}
       <div class="srow"><span>المبلغ</span><b id="rvAmt"></b></div>
       <div class="srow"><span>رسوم التحويل (0.5%)</span><b id="rvFee"></b></div>
       <div class="srow"><span>يستلم المستلم</span><b id="rvNet"></b></div>
+      <div class="srow" id="rvNoteRow" hidden><span>ملاحظة</span><b id="rvNoteVal"></b></div>
       <div class="srow"><span>الشبكة</span><b>تحويل فوري داخل Apex</b></div>
     </div>
-    <label class="lbl" for="passInp">كلمة سر المنصة</label>
+    <label class="lbl" for="passInp" id="passLbl">كلمة سر المنصة</label>
     <div class="row">
       <input id="passInp" class="inp" type="password" autocomplete="current-password" maxlength="128" placeholder="••••••••••" dir="ltr">
       <button type="button" class="mini" id="eyePass">إظهار</button>
@@ -212,6 +225,6 @@ body.lock{overflow:hidden}
 
 <div class="toast" id="toast"></div>
 <script src="wallet-qr.js?v=w2w-20261226-1"></script>
-<script src="pay.js?v=pay-3"></script>
+<script src="pay.js?v=pay-4"></script>
 </body>
 </html>

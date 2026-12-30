@@ -441,7 +441,7 @@ function apxRatioBars(shape,interval){
   m.set(interval,out);return out;
 }
 // ---- APX price ramp: admin price changes glide over an hour instead of jumping ----
-const APX_RAMP_MS=Math.max(0,Number(process.env.APX_RAMP_MS)||3600000);
+const APX_RAMP_MS=Math.max(0,Number(process.env.APX_RAMP_MS)||60000); // افتراضي: الحركة تكتمل خلال دقيقة
 const APX_VOL=Math.max(1,Math.min(3,Number(process.env.APX_VOL)||1.6));
 const _APX_RAMP_FILE=join(__dirname,'data','apx-price-ramps.json');
 let _apxRamp=null,_apxRamps=[];
@@ -465,17 +465,19 @@ function _apxVolatilize(bars,k){if(!(k>1.001)||!Array.isArray(bars)||!bars.lengt
 function apxMonthSeries(shape,interval,limit,endTime){
   const ivMs=_APX_IV_MS[interval]||900000,all=apxRatioBars(shape,interval),cfg=apx.config()||{};
   const P=Number(cfg.price)>0?Number(cfg.price):1,chg=Number(cfg.chg)||0,now=Date.now();
-  const t24=now-_APX_DAY,_hb=shape.bars,tLast=_hb.length?_hb[_hb.length-1].t:now;
-  let iRef=-1;for(let i=_hb.length-1;i>=0;i--){if(_hb[i].t<=t24){iRef=i;break;}}
-  const refT=iRef>=0?_hb[iRef].t:tLast;
-  const baseLast=_hb.length?_hb[_hb.length-1].c*_apxRampScale(tLast,now):1;
-  const baseRef=iRef>=0?_hb[iRef].c*_apxRampScale(refT,now):baseLast;
-  // نضبط مضاعف الشكل بحيث يكون (سعر آخر شمعة / سعر شمعة المرجع) - 1 = chg بالضبط
+  const t24=now-_APX_DAY,_hb=shape.bars;
+  // آخر شمعة معروضة + شمعة «قبل 24 ساعة» — على نفس دقّة الفاصل المطلوب (1س، 15د، 4س…)
+  const lastB=all.length?all[all.length-1]:null;
+  const tLC=lastB?lastB.t+ivMs:now;
+  let rB=lastB;for(let i=all.length-1;i>=0;i--){if(all[i].t<=t24){rB=all[i];break;}}
+  const tRC=rB?rB.t+ivMs:tLC;
+  const baseLast=lastB?lastB.c*_apxRampScale(tLC,now):1;
+  const baseRef=rB?rB.c*_apxRampScale(tRC,now):baseLast;
+  // نضبط المضاعف بحيث يكون (إغلاق آخر شمعة / إغلاق شمعة المرجع) - 1 = chg بالضبط
   const D=Math.log((baseRef>1e-12&&baseLast>0)?(baseLast/(baseRef*(1+chg/100))):1);
-  const refE=refT+ivMs; // إغلاق شمعة المرجع = نقطة «قبل 24 ساعة» اللي يقيس عليها الشارت
-  const tA=refE-7*_APX_DAY,riseSpan=Math.max(1,refE-tA),decSpan=Math.max(1,tLast-refE);
-  // آخر 24 ساعة: يذوب من exp(D) عند إغلاق شمعة المرجع إلى 1 بالضبط عند آخر شمعة، قبلها يصعد على 7 أيام
-  const fac=t=>{if(!(Math.abs(D)>1e-6)||t<=tA||t>=tLast)return 1;const w=t<refE?(t-tA)/riseSpan:(tLast-t)/decSpan;return Math.exp(D*Math.max(0,Math.min(1,w)));};
+  const tA=tRC-7*_APX_DAY,riseSpan=Math.max(1,tRC-tA),decSpan=Math.max(1,tLC-tRC);
+  // آخر 24 ساعة: يذوب من exp(D) عند إغلاق شمعة المرجع إلى 1 بالضبط عند إغلاق آخر شمعة، قبلها يصعد على 7 أيام
+  const fac=t=>{if(!(Math.abs(D)>1e-6)||t<=tA||t>=tLC)return 1;const w=t<tRC?(t-tA)/riseSpan:(tLC-t)/decSpan;return Math.exp(D*Math.max(0,Math.min(1,w)));};
   let v24=0;for(let i=all.length-1;i>=0;i--){if(all[i].t>=t24)v24+=all[i].v;else break;}
   const volUsd=Number(cfg.vol)>0?Number(cfg.vol):1850000,vScale=v24>0?(volUsd/P)/v24:1;
   let sel=endTime!=null?all.filter(b=>b.t<=endTime):all;
@@ -3436,10 +3438,14 @@ setInterval(()=>{
   if(_apxRamp){
     const e=_apxRampAt(now);
     if(e){
-      const c=_apxChartChg();
-      const patch={price:e.price,chg:(c!=null?c:e.chg)};
+      // أثناء التدرّج: النسبة تتحرك من قيمتها القديمة إلى النسبة اللي طلبها الأدمن (ولا تُستبدل بحركة BTC)
+      const patch={price:e.price,chg:e.chg};
       try{apx.update(patch);}catch(_){}
-      if(e.done)_apxRamp=null;
+      if(e.done){
+        _apxRamp=null;
+        try{apx.update({price:e.price,chg:e.chg});}catch(_){}
+        _apxSetChgManual(true); // خلص التدرّج: ثبّت الاتجاه اللي طلبه الأدمن
+      }
       persistApxSnapshot({background:true}).catch(()=>{});
     }
     return;
@@ -3472,7 +3478,7 @@ setInterval(async () => {
     const btcPrice=await _apxBtcPrice();
     if(btcPrice<=0)return;
     apx.tick({price:btcPrice}); // مرجع BTC يبقى طازجاً دائماً (حتى أثناء تدرّج تعديل الأدمن)
-    if(_apxRamp){const e=_apxRampAt(Date.now());if(e)try{apx.update({price:e.price});}catch(_){}} // أثناء التدرّج: السعر من محرّك التدرّج
+    if(_apxRamp){const e=_apxRampAt(Date.now());if(e)try{apx.update({price:e.price,chg:e.chg});}catch(_){}} // أثناء التدرّج: السعر من محرّك التدرّج
     await persistApxSnapshot({background:true});
   } catch (e) { console.error('[APX] market persistence failed:',e.message); }
 }, 1000).unref();
@@ -8158,7 +8164,8 @@ app.get('/api/admin/apx', requireAdmin, async (req, res) => {
   let history = [];
   try { history = await apxMonthPoints(720); } catch (_) {}
   const c = apx.config();
-  const out = _apxRamp ? { ...c, price: _apxRamp.to, chg: _apxRamp.chgTo, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : c;
+  const _lv = _apxRamp ? _apxRampAt(Date.now()) : null;
+  const out = _apxRamp ? { ...c, price: _apxRamp.to, chg: _apxRamp.chgTo, livePrice: _lv?_lv.price:Number(c.price)||0, liveChg: _lv?_lv.chg:Number(c.chg)||0, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : c;
   res.json({ config: out, history, bigOrder: apx.bigOrder, ramping: !!_apxRamp });
 });
 // أرصدة المستخدمين من APX مقيّمة بالدولار (للوحة الأدمن)
@@ -8185,6 +8192,7 @@ app.post('/api/admin/apx', requireAdmin, async (req, res) => {
     const wantP = Number(b.price);
     const wantChg = (b.chg != null && isFinite(Number(b.chg))) ? Number(b.chg) : null;
     const patch = { ...b };
+    delete patch.rampMs;
     if (isFinite(wantP) && wantP > 0) {
       const sameTarget = _apxRamp && Math.abs(wantP - _apxRamp.to) / _apxRamp.to < 0.0005;
       if (sameTarget) {
@@ -8199,16 +8207,16 @@ app.post('/api/admin/apx', requireAdmin, async (req, res) => {
           _apxRamps = _apxRamps.filter(r => r.endAt > now - 40 * 86400000).slice(-80);
           _apxSaveRamps();
           _apxChgSyncUntil = now + rampMs + 86400000;
-          _apxSetChgManual(false); // تعديل السعر: النسبة تُشتق من الشارت الفعلي
-          delete patch.price; delete patch.chg;
-        }
+          delete patch.price; delete patch.chg; // السعر والنسبة يتحركان تدريجياً عبر محرّك التدرّج
+        } else if (_apxRamp) { _apxRamp = null; } // «فوري»: إلغاء أي تدرّج سابق وتطبيق القيمة مباشرة
       }
     }
     // الأدمن حدّد النسبة (اتجاه الشارت) دون تغيير السعر → تبقى ثابتة وتقود اتجاه آخر 24 ساعة
     if (wantChg != null && Object.prototype.hasOwnProperty.call(patch, 'chg')) _apxSetChgManual(true);
     const config = Object.keys(patch).length ? apx.update(patch) : cur;
     await persistApxSnapshot();
-    const out = _apxRamp ? { ...config, price: _apxRamp.to, chg: _apxRamp.chgTo, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : config;
+    const _lv = _apxRamp ? _apxRampAt(Date.now()) : null;
+    const out = _apxRamp ? { ...config, price: _apxRamp.to, chg: _apxRamp.chgTo, livePrice: _lv?_lv.price:Number(config.price)||0, liveChg: _lv?_lv.chg:Number(config.chg)||0, ramping: true, rampFrom: _apxRamp.from, rampEndsAt: _apxRamp.endAt } : config;
     res.json({ ok: true, config: out, ramping: !!_apxRamp });
   }catch(e){res.status(503).json({error:'apx_storage_unavailable'});}
 });

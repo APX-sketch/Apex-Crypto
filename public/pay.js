@@ -114,7 +114,8 @@
     $('netVal').textContent = info ? (dec(info.net) + ' ' + S.coin) : '—';
     $('nextBtn').disabled = !(S.to && info && !info.over);
     $('maxBtn').disabled = !!S.invoice;
-    if (info && info.over) showErr('sendErr', 'المبلغ أكبر من الرصيد المتاح.'); else showErr('sendErr', '');
+    if (info && info.over) showErr('sendErr', S.invoice ? 'رصيدك لا يكفي لهذا المبلغ — اشترِ ' + S.coin + ' من المحفظة ثم ارجع لهذه الصفحة.' : 'المبلغ أكبر من الرصيد المتاح.'); else showErr('sendErr', '');
+    maybeAutoReview();
   }
 
   /* ---------- المستلم ---------- */
@@ -136,6 +137,7 @@
         if (!d || d.ok !== true || !d.user) throw { code: 'not_found' };
         S.to = d.user; renderRcp(); renderForm();
         if (S.invoice) $('invName').textContent = 'الدفع إلى: ' + (S.to.name || 'تاجر');
+        maybeAutoReview();
       })
       .catch(function (e) {
         S.to = null; renderRcp(); renderForm();
@@ -146,6 +148,14 @@
   }
 
   /* ---------- الخطوات ---------- */
+  function confirmLabel() { return S.invoice ? 'ادفع الآن' : 'تأكيد التحويل'; }
+  function maybeAutoReview() {
+    if (!S.invoice || S.step !== 'form' || S.autoBusy) return;
+    var info = amtInfo();
+    if (!S.to || !info || info.over) return;
+    S.autoBusy = true;
+    try { toReview(); } finally { S.autoBusy = false; }
+  }
   function setStep(step) {
     S.step = step;
     $('meCard').hidden = step === 'done' || !!S.invoice;
@@ -163,16 +173,23 @@
     $('rvAmt').textContent = dec(info.u) + ' ' + S.coin;
     $('rvFee').textContent = dec(info.fee) + ' ' + S.coin;
     $('rvNet').textContent = dec(info.net) + ' ' + S.coin;
+    var rt = $('rvTitle'); if (rt) rt.textContent = S.invoice ? 'الدفع للتاجر — جاهز' : 'تأكيد التحويل';
+    var nr = $('rvNoteRow'), nv = String(S.invoiceNote || '').trim();
+    if (nr) { if (S.invoice && nv) { $('rvNoteVal').textContent = nv; nr.hidden = false; } else nr.hidden = true; }
+    var pl = $('passLbl'); if (pl) pl.textContent = S.invoice ? 'اكتب كلمة سر المنصة واضغط «ادفع الآن»' : 'كلمة سر المنصة';
+    var bb = $('backBtn'); if (bb) bb.hidden = !!S.invoice;
+    $('confirmBtn').textContent = confirmLabel();
     $('passInp').value = ''; showErr('rvErr', '');
     $('confirmBtn').disabled = true;
     setStep('review');
+    try { var lb = document.querySelector('label[for="passInp"]'); if (lb && S.invoice && !lb._focused) { lb._focused = true; try { $('passInp').focus({ preventScroll: true }); } catch (e) {} } } catch (e) {}
   }
   function confirm() {
     if (S.busy || S.step !== 'review') return;
     var pass = $('passInp').value;
     if (!pass) return;
     S.busy = true; showErr('rvErr', '');
-    $('confirmBtn').disabled = true; $('confirmBtn').textContent = 'جارٍ التحويل...';
+    $('confirmBtn').disabled = true; $('confirmBtn').textContent = S.invoice ? 'جارٍ الدفع...' : 'جارٍ التحويل...';
     api('/api/wallet/withdraw', {
       method: 'POST',
       body: JSON.stringify({ currency: S.coin, amount: S.amount, address: S.to.code, network: 'internal', requestKey: S.requestKey, proof: { type: 'password', password: pass } })
@@ -186,7 +203,7 @@
         showErr('rvErr', msgOf(e));
         if (e && e.uncertain) { try { checkOp(); } catch (_) {} }
       })
-      .then(function () { S.busy = false; $('confirmBtn').textContent = 'تأكيد التحويل'; $('confirmBtn').disabled = !$('passInp').value; });
+      .then(function () { S.busy = false; $('confirmBtn').textContent = confirmLabel(); $('confirmBtn').disabled = !$('passInp').value; });
   }
   function checkOp() {
     api('/api/wallet/operation?requestKey=' + encodeURIComponent(S.requestKey))
@@ -274,8 +291,13 @@
     $('toInp').value = to;
     if (cur && /^[A-Z0-9]{2,12}$/.test(cur)) { S.invoiceCur = cur; S.coin = cur; }
     if (amt && /^\d{1,13}(\.\d{1,8})?$/.test(amt)) { S.amount = amt; $('amtInp').value = amt; $('amtInp').readOnly = true; }
+    S.invoiceNote = note;
     if (amt || note) {
       S.invoice = true;
+      var qb = $('invQrBox');
+      if (qb && window.ApexQR && window.ApexQR.svg) {
+        try { qb.innerHTML = window.ApexQR.svg(location.href, { size: 112, dark: '#0b0e11', light: '#ffffff', quiet: 2 }); qb.hidden = false; } catch (e) {}
+      }
       $('invCard').hidden = false;
       $('invAmt').textContent = amt ? (amt + (cur ? ' ' + cur : '')) : '—';
       $('invName').textContent = 'جارٍ التحقق من التاجر...';
@@ -295,7 +317,7 @@
     if (!d || d.ok !== true) return;
     S.balances = d.balances || {}; S.locked = d.locked || {};
     if (d.depositAddress) S.code = String(d.depositAddress);
-    renderMe(); renderCoins(); renderForm();
+    renderMe(); renderCoins(); renderForm(); maybeAutoReview();
   }
   function refreshMe() {
     return api('/api/wallet/me').then(applyMe).catch(function () {});
@@ -318,7 +340,7 @@
     $('toInp').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); resolveTo($('toInp').value); } });
     $('toInp').addEventListener('blur', function () { if (!S.to && $('toInp').value.trim()) resolveTo($('toInp').value); });
     $('rcpClear').addEventListener('click', function () { S.to = null; $('toInp').value = ''; renderRcp(); renderForm(); });
-    $('coinSel').addEventListener('change', function () { S.coin = $('coinSel').value; renderForm(); });
+    $('coinSel').addEventListener('change', function () { S.coin = $('coinSel').value; renderForm(); maybeAutoReview(); });
     $('amtInp').addEventListener('input', function () { S.amount = $('amtInp').value; renderForm(); });
     $('maxBtn').addEventListener('click', function () { S.amount = dec(BigInt(Math.floor(balOf(S.coin) * 1e8 + 1e-6))); $('amtInp').value = S.amount; renderForm(); });
     $('nextBtn').addEventListener('click', toReview);
@@ -342,5 +364,5 @@
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else init();
-  window.APEX_PAY = { state: S, version: 'pay-3' };
+  window.APEX_PAY = { state: S, version: 'pay-4', maybeAutoReview: maybeAutoReview };
 })();
