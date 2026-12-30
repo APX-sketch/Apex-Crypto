@@ -775,8 +775,9 @@ function renderFutures(){
  var row=document.createElement('div');row.className='row';var icon=document.createElement('span');icon.innerHTML=coinIcon('USDT');var nm=document.createElement('div');nm.className='nm';var name=document.createElement('b');name.textContent='USDT';var note=document.createElement('span');note.className='px';note.textContent='رصيد المحفظة النقدي + الهامش المحجوز';nm.append(name,note);var rt=document.createElement('div');rt.className='rt';var qty=document.createElement('div');qty.className='qty';qty.textContent=mask(fmt(d.walletBalance,2));var val=document.createElement('div');val.className='val';val.textContent=d.equity===null?'قيمة السوق بانتظار سعر المارك':'صافي الحساب ≈ '+mask(fmt(d.equity,2)+' USDT');rt.append(qty,val);row.append(icon,nm,rt);body.replaceChildren(row);
 }
 /* ===== التحويل الداخلي ===== */
-function srcBal(){return FUT.state?{USDT:Number(FUT.dir==='spot2fut'?FUT.state.spotAvailable:FUT.state.cash)}:{USDT:0};}
-function openXfer(){
+function spotAvailUSDT(){if(!FUT.state)return 0;var v=Number(FUT.state.spotAvailable);if(FUT.state.spotAvailable!=null&&Number.isFinite(v))return v>0?v:0;var t=Number(wallet&&wallet.USDT);return Number.isFinite(t)&&t>0?t:0;}function futAvailUSDT(){if(!FUT.state)return 0;var v=Number(FUT.state.cash);return Number.isFinite(v)&&v>0?v:0;}function srcBal(){return {USDT:FUT.dir==='spot2fut'?spotAvailUSDT():futAvailUSDT()};}function dstBal(){return {USDT:FUT.dir==='spot2fut'?futAvailUSDT():spotAvailUSDT()};}
+function openXfer(keepDir){
+  if(!keepDir&&FUT.state){try{if((+srcBal().USDT||0)<=0&&(+dstBal().USDT||0)>0)FUT.dir=FUT.dir==='spot2fut'?'fut2spot':'spot2fut';}catch(e){}}
   $('xFromLbl').textContent=FUT.dir==='spot2fut'?'المحفظة الفورية':'العقود الآجلة';
   $('xToLbl').textContent=FUT.dir==='spot2fut'?'العقود الآجلة':'المحفظة الفورية';
   var src=srcBal();var curs=['USDT'];
@@ -785,9 +786,9 @@ function openXfer(){
   if(prev&&curs.indexOf(prev)>=0)sel.value=prev;
   updateXferAvail();
 }
-function updateXferAvail(){if(!FUT.state){$('xAvail').textContent='المتاح: — (بانتظار تأكيد الخادم)';return;}var sel=$('xCur');var c=sel.value||'USDT';var a=+srcBal()[c]||0;$('xAvail').textContent='المتاح: '+fmt(a,c==='USDT'?2:8)+' '+esc(c);}
+function updateXferAvail(){var el=$('xAvail');if(!el)return;if(!FUT.state){el.textContent='المتاح: — (بانتظار تأكيد الخادم)';return;}var sel=$('xCur');var c=(sel&&sel.value)||'USDT';var a=+srcBal()[c]||0;var o=+dstBal()[c]||0;var txt='المتاح: '+fmt(a,c==='USDT'?2:8)+' '+c;if(a<=0&&o>0){txt+=' — رصيدك في '+(FUT.dir==='spot2fut'?'العقود الآجلة':'المحفظة الفورية')+': '+fmt(o,c==='USDT'?2:8)+' '+c+' (بدّل الاتجاه)';}else if(a<=0&&c==='USDT'&&FUT.dir==='spot2fut'){var lb=Number((WALLET_SUMMARY&&WALLET_SUMMARY.locked&&WALLET_SUMMARY.locked.USDT)||0);if(lb>0)txt+=' — محجوز بأوامر مفتوحة: '+fmt(lb,2)+' USDT';}el.textContent=txt;}
 window.updateXferAvail=updateXferAvail;
-function xferSwap(){FUT.dir=FUT.dir==='spot2fut'?'fut2spot':'spot2fut';$('xAmt').value='';openXfer();}
+function xferSwap(){FUT.dir=FUT.dir==='spot2fut'?'fut2spot':'spot2fut';$('xAmt').value='';openXfer(true);}
 window.xferSwap=xferSwap;
 function xferMax(){if(!FUT.state)return toast('حدّث الحساب لتأكيد الرصيد المتاح');var c=$('xCur').value||'USDT';$('xAmt').value=(+srcBal()[c]||0);}
 window.xferMax=xferMax;
@@ -1099,9 +1100,11 @@ function pnlPaint(){
       ];
     }else{
       var c=PNL_PAGE.cache[range]||{};
+      var _bd=(c.bestDay&&Number(c.bestDay.pnl)>0)?c.bestDay:null;
+      var _wd=(c.worstDay&&Number(c.worstDay.pnl)<0)?c.worstDay:null;
       cells=[
-        {t:'أفضل يوم',v:(c.bestDay?fmt(c.bestDay.pnl,2):'—'),u:(c.bestDay?'up':''),s:(c.bestDay?pnlDateLabel(c.bestDay.d):'')},
-        {t:'أسوأ يوم',v:(c.worstDay?fmt(c.worstDay.pnl,2):'—'),u:(c.worstDay?'dn':''),s:(c.worstDay?pnlDateLabel(c.worstDay.d):'')},
+        {t:'أفضل يوم',v:(_bd?fmt(_bd.pnl,2):'—'),u:(_bd?'up':''),s:(_bd?pnlDateLabel(_bd.d):'')},
+        {t:'أسوأ يوم',v:(_wd?fmt(_wd.pnl,2):'—'),u:(_wd?'dn':''),s:(_wd?pnlDateLabel(_wd.d):'')},
         {t:'أيام رابحة',v:((c.upDays||0)+' / '+((c.upDays||0)+(c.downDays||0))),u:'',s:''}
       ];
     }
@@ -1249,8 +1252,7 @@ function pnlShareCanvas(){
   g.beginPath(); g.moveTo(76,960); g.lineTo(1004,960); g.stroke();
   g.direction='rtl'; g.textAlign='right';
   g.fillStyle='rgba(238,242,246,.72)'; g.font='600 30px '+F;
-  g.fillText('الربح والخسارة محسوبان من تغيّر قيمة المحفظة فعلياً،',1004,1024);
-  g.fillText('دون احتساب الإيداعات والسحوبات.',1004,1070);
+  g.fillText('ملخّص أداء المحفظة',1004,1024);
   g.fillStyle='rgba(138,148,163,.85)'; g.font='700 26px '+F;
   g.fillText('Apex · المحفظة',1004,1146);
   return c;
