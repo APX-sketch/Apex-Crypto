@@ -721,7 +721,14 @@ var AX_LIVE=null, AX_SAVING=false;
 function axLiveStop(){ if(AX_LIVE){clearInterval(AX_LIVE);AX_LIVE=null;} }
 function axRampNote(c,ramping){
   var el=$('axRampNote'); if(!el)return;
-  if(ramping&&c){ el.style.display='block'; el.textContent='\u27F3 السعر يتحرّك الآن نحو $'+Number(c.price).toFixed(4)+' — الشارت يحدّث لحظة بلحظة'; }
+  if(ramping&&c){
+    var tgt=Number(c.price)||0, lv=Number(c.livePrice)||0, fr=Number(c.rampFrom)||0;
+    var pct=(Math.abs(tgt-fr)>1e-9)?Math.max(0,Math.min(100,Math.round(Math.abs(lv-fr)/Math.abs(tgt-fr)*100))):100;
+    var left=c.rampEndsAt?Math.max(0,Number(c.rampEndsAt)-Date.now()):0;
+    var leftTxt=left>0?(left>=60000?(Math.ceil(left/60000)+' د'):(Math.max(1,Math.round(left/1000))+' ث')):'';
+    el.style.display='block';
+    el.textContent='\u27F3 يتحرّك بهدوء نحو $'+tgt.toFixed(4)+' — '+pct+'%'+(leftTxt?(' · باقي ~'+leftTxt):'');
+  }
   else el.style.display='none';
 }
 async function axLiveTick(){
@@ -734,12 +741,12 @@ async function axLiveTick(){
 }
 function axLiveStart(ms){
   axLiveStop();
-  var until=Date.now()+Math.max(4000,Math.min(Number(ms)||60000,30*60000))+3000;
+  var until=Date.now()+Math.max(4000,Math.min(Number(ms)||60000,75*60000))+3000;
   AX_LIVE=setInterval(function(){
     var pg=document.getElementById('pg-apx');
     if(Date.now()>until||!pg||!pg.classList.contains('on')){axLiveStop();axLoad();return;}
     if(!document.hidden)axLiveTick();
-  },2000);
+  },2500);
 }
 async function axSave(){
   if(AX_SAVING)return;
@@ -754,8 +761,8 @@ async function axSave(){
   var vol=parseFloat($('axInVol').value); if(!(vol>=0))vol=0;
   var supply=parseFloat($('axInSupply').value); if(!(supply>=0))supply=0;
   var rampEl=$('axInRamp');
-  var rampMs=(rampEl&&rampEl.value!=='')?parseInt(rampEl.value,10):60000;
-  if(!isFinite(rampMs)||rampMs<0)rampMs=60000;
+  var rampMs=(rampEl&&rampEl.value!=='')?parseInt(rampEl.value,10):-1;
+  if(!isFinite(rampMs))rampMs=-1; /* -1 = تلقائي حسب حجم التغيير (يحدّده السيرفر) */
   var patch={price:price,chg:chg,vol:vol,supply:supply,enabled:AX_ENABLED,rampMs:rampMs};
   AX_SAVING=true;
   try{
@@ -764,7 +771,7 @@ async function axSave(){
     AX_PREV_PRICE=Number(price); AX_PREV_CHG=Number(chg);
     axRenderFrom(c); axRampNote(c,!!(d&&d.ramping));
     toast((d&&d.ramping)?('تم الحفظ — السعر يتحرّك الآن نحو $'+Number(price).toFixed(4)+' والاتجاه '+(chg>=0?'صاعد \u25B2':'هابط \u25BC')):'تم الحفظ وتطبيق الإعدادات على كل المستخدمين');
-    if(d&&d.ramping)axLiveStart(rampMs);
+    if(d&&d.ramping)axLiveStart(Math.max(0,(Number(c.rampEndsAt)||0)-Date.now()));
     setTimeout(axLoad,800);
   }catch(e){
     toast(e&&e.message==='unauthorized'?'انتهت جلسة الأدمن — سجّل الدخول من جديد':'تعذّر الحفظ على السيرفر — تأكد أن السيرفر يعمل');
@@ -991,6 +998,7 @@ function freeze(id){
   var r=document.querySelector('input[name="frzType"][value="temp"]');if(r)r.checked=true;
   if($('frzDurVal'))$('frzDurVal').value='24';
   if($('frzDurUnit'))$('frzDurUnit').value='60';
+  if($('frzReason'))$('frzReason').value='';
   frzToggle();
   $('freezeModal').classList.add('on');
 }
@@ -1014,13 +1022,20 @@ async function applyFreeze(){
     if(!(val>0)){toast('أدخل مدة صالحة');return;}
     body={minutes:Math.round(val*unit)};
   }
+  var why=(($('frzReason')||{}).value||'').trim();
+  if(why)body.reason=why;
   try{
     await api('/api/admin/users/'+FRZ_ID+'/freeze',{method:'POST',body:JSON.stringify(body)});
     toast(perm?'تم تجميد الرصيد (دائم)':'تم التجميد المؤقّت');
     closeFreeze();loadUsers();
   }catch(e){toast('تعذّر التنفيذ');}
 }
-async function unfreeze(id){try{await api('/api/admin/users/'+id+'/unfreeze',{method:'POST'});toast('تم رفع التجميد');loadUsers();}catch(e){toast('تعذّر التنفيذ');}}
+async function unfreeze(id){
+  var why=window.prompt('سبب فك التجميد (يظهر للمستخدم) — اختياري:','');
+  if(why===null)return;
+  why=String(why||'').trim();
+  try{await api('/api/admin/users/'+id+'/unfreeze',{method:'POST',body:JSON.stringify(why?{reason:why}:{})});toast('تم رفع التجميد');loadUsers();}catch(e){toast('تعذّر التنفيذ');}
+}
 async function ban(id){if(!confirm('حظر هذا المستخدم؟'))return;try{await api('/api/admin/users/'+id+'/ban',{method:'POST'});toast('تم الحظر');loadUsers();refreshStats();}catch(e){}}
 async function unban(id){try{await api('/api/admin/users/'+id+'/unban',{method:'POST'});toast('تم رفع الحظر');loadUsers();refreshStats();}catch(e){}}
 async function delUser(id){if(!confirm('حذف المستخدم نهائياً؟'))return;try{await api('/api/admin/users/'+id,{method:'DELETE'});toast('تم الحذف');loadUsers();refreshStats();}catch(e){}}

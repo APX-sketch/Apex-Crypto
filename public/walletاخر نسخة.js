@@ -457,7 +457,7 @@ window.notifFilter=notifFilter;
 async function pullNotif(){
   if(!TOK)return;
   try{var r=await fetch('/api/notifications',{headers:{'Authorization':'Bearer '+TOK}});if(!r.ok)return;
-    var d=await r.json();NOTIFS=(d.notifications||[]).filter(n=>n.kind!=='admin'&&n.userVisible!==false&&!/^admin(?:_|$)/i.test(String(n.type||'')));var unread=NOTIFS.filter(n=>!n.read).length;
+    var d=await r.json();NOTIFS=(d.notifications||[]).filter(n=>n.userVisible!==false&&!/^admin(?:_|$)/i.test(String(n.type||'')));var unread=NOTIFS.filter(n=>!n.read).length;
     var b=document.getElementById('notifBadge');
     if(b){if(unread>0){b.textContent=unread>99?'99+':String(unread);b.style.display='flex';}else{b.style.display='none';}}
     /* تنبيه صوتي + toast عند وصول إشعار جديد (لا يعمل عند أول تحميل) */
@@ -482,11 +482,13 @@ function renderNotif(){
     var day=notifDay(n.at);
     if(day!==lastDay){html+='<div style="color:var(--muted);font-size:11.5px;font-weight:800;margin:10px 4px 7px">'+day+'</div>';lastDay=day;}
     var unread=!n.read;
-    var isMoney=(n.kind||'admin')==='money';
-    var tagTxt=isMoney?'مالي':'نظام';
+    var isMoney=(n.kind||'')==='money';
+    var isAdmin=(n.kind||'')==='admin';
+    var isHi=isMoney||isAdmin;
+    var tagTxt=isMoney?'مالي':(isAdmin?'إدارة':'نظام');
     html+='<div style="display:flex;gap:10px;background:'+(unread?'var(--panel2)':'var(--panel)')+';border:1px solid var(--border);border-radius:12px;padding:12px 13px;margin-bottom:9px">'+
       '<div style="width:34px;height:34px;flex:0 0 auto;border-radius:10px;background:'+(unread?'#f0b90b22':'var(--panel2)')+';display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" style="width:17px;height:17px;stroke:'+(unread?'#f0b90b':'var(--muted)')+';fill:none;stroke-width:2"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/></svg></div>'+
-      '<div style="flex:1;min-width:0"><div style="font-weight:800;font-size:13.5px;display:flex;align-items:center;gap:6px">'+esc(n.title||'إشعار')+(unread?'<span style="width:7px;height:7px;border-radius:50%;background:var(--red,#f6465d);display:inline-block"></span>':'')+'<span style="margin-inline-start:auto;font-size:10px;font-weight:800;color:'+(isMoney?'var(--gold2)':'var(--muted)')+';background:'+(isMoney?'rgba(224,166,21,.12)':'var(--panel2)')+';border-radius:6px;padding:2px 7px">'+tagTxt+'</span></div>'+
+      '<div style="flex:1;min-width:0"><div style="font-weight:800;font-size:13.5px;display:flex;align-items:center;gap:6px">'+esc(n.title||'إشعار')+(unread?'<span style="width:7px;height:7px;border-radius:50%;background:var(--red,#f6465d);display:inline-block"></span>':'')+'<span style="margin-inline-start:auto;font-size:10px;font-weight:800;color:'+(isHi?'var(--gold2)':'var(--muted)')+';background:'+(isHi?'rgba(224,166,21,.12)':'var(--panel2)')+';border-radius:6px;padding:2px 7px">'+tagTxt+'</span></div>'+
       '<div style="color:var(--muted);font-size:12.5px;margin-top:3px;line-height:1.6">'+esc(n.body||'')+'</div>'+
       '<div style="color:var(--muted);font-size:11px;margin-top:5px">'+notifTime(n.at)+'</div></div></div>';
   });
@@ -726,7 +728,7 @@ function renderOverview(){
   if(window.TODAY_PNL&&typeof window.paintTodayPnl==='function'){window.paintTodayPnl();}
   else{if($('ovPnlAmt'))$('ovPnlAmt').textContent='—';if($('ovPnlPct'))$('ovPnlPct').textContent='—';}
   // mini chart history (session rolling, builds up as the page runs)
-  if(Number.isFinite(total)&&(total>0||OV_HIST.length)){OV_HIST.push(total);if(OV_HIST.length>60)OV_HIST.shift();}
+  if(Number.isFinite(total)&&(total>0||OV_HIST.length)&&!(window.TODAY_PNL&&Array.isArray(window.TODAY_PNL.sparkPnl)&&window.TODAY_PNL.sparkPnl.length>1)){OV_HIST.push(total);if(OV_HIST.length>60)OV_HIST.shift();}
   renderSpark();
   // distribution bar + legend (top assets by value)
   var bar=$('ovDist'),leg=$('ovLegend');
@@ -773,8 +775,9 @@ function renderFutures(){
  var row=document.createElement('div');row.className='row';var icon=document.createElement('span');icon.innerHTML=coinIcon('USDT');var nm=document.createElement('div');nm.className='nm';var name=document.createElement('b');name.textContent='USDT';var note=document.createElement('span');note.className='px';note.textContent='رصيد المحفظة النقدي + الهامش المحجوز';nm.append(name,note);var rt=document.createElement('div');rt.className='rt';var qty=document.createElement('div');qty.className='qty';qty.textContent=mask(fmt(d.walletBalance,2));var val=document.createElement('div');val.className='val';val.textContent=d.equity===null?'قيمة السوق بانتظار سعر المارك':'صافي الحساب ≈ '+mask(fmt(d.equity,2)+' USDT');rt.append(qty,val);row.append(icon,nm,rt);body.replaceChildren(row);
 }
 /* ===== التحويل الداخلي ===== */
-function srcBal(){return FUT.state?{USDT:Number(FUT.dir==='spot2fut'?FUT.state.spotAvailable:FUT.state.cash)}:{USDT:0};}
-function openXfer(){
+function spotAvailUSDT(){if(!FUT.state)return 0;var v=Number(FUT.state.spotAvailable);if(FUT.state.spotAvailable!=null&&Number.isFinite(v))return v>0?v:0;var t=Number(wallet&&wallet.USDT);return Number.isFinite(t)&&t>0?t:0;}function futAvailUSDT(){if(!FUT.state)return 0;var v=Number(FUT.state.cash);return Number.isFinite(v)&&v>0?v:0;}function srcBal(){return {USDT:FUT.dir==='spot2fut'?spotAvailUSDT():futAvailUSDT()};}function dstBal(){return {USDT:FUT.dir==='spot2fut'?futAvailUSDT():spotAvailUSDT()};}
+function openXfer(keepDir){
+  if(!keepDir&&FUT.state){try{if((+srcBal().USDT||0)<=0&&(+dstBal().USDT||0)>0)FUT.dir=FUT.dir==='spot2fut'?'fut2spot':'spot2fut';}catch(e){}}
   $('xFromLbl').textContent=FUT.dir==='spot2fut'?'المحفظة الفورية':'العقود الآجلة';
   $('xToLbl').textContent=FUT.dir==='spot2fut'?'العقود الآجلة':'المحفظة الفورية';
   var src=srcBal();var curs=['USDT'];
@@ -783,9 +786,9 @@ function openXfer(){
   if(prev&&curs.indexOf(prev)>=0)sel.value=prev;
   updateXferAvail();
 }
-function updateXferAvail(){if(!FUT.state){$('xAvail').textContent='المتاح: — (بانتظار تأكيد الخادم)';return;}var sel=$('xCur');var c=sel.value||'USDT';var a=+srcBal()[c]||0;$('xAvail').textContent='المتاح: '+fmt(a,c==='USDT'?2:8)+' '+esc(c);}
+function updateXferAvail(){var el=$('xAvail');if(!el)return;if(!FUT.state){el.textContent='المتاح: — (بانتظار تأكيد الخادم)';return;}var sel=$('xCur');var c=(sel&&sel.value)||'USDT';var a=+srcBal()[c]||0;var o=+dstBal()[c]||0;var txt='المتاح: '+fmt(a,c==='USDT'?2:8)+' '+c;if(a<=0&&o>0){txt+=' — رصيدك في '+(FUT.dir==='spot2fut'?'العقود الآجلة':'المحفظة الفورية')+': '+fmt(o,c==='USDT'?2:8)+' '+c+' (بدّل الاتجاه)';}else if(a<=0&&c==='USDT'&&FUT.dir==='spot2fut'){var lb=Number((WALLET_SUMMARY&&WALLET_SUMMARY.locked&&WALLET_SUMMARY.locked.USDT)||0);if(lb>0)txt+=' — محجوز بأوامر مفتوحة: '+fmt(lb,2)+' USDT';}el.textContent=txt;}
 window.updateXferAvail=updateXferAvail;
-function xferSwap(){FUT.dir=FUT.dir==='spot2fut'?'fut2spot':'spot2fut';$('xAmt').value='';openXfer();}
+function xferSwap(){FUT.dir=FUT.dir==='spot2fut'?'fut2spot':'spot2fut';$('xAmt').value='';openXfer(true);}
 window.xferSwap=xferSwap;
 function xferMax(){if(!FUT.state)return toast('حدّث الحساب لتأكيد الرصيد المتاح');var c=$('xCur').value||'USDT';$('xAmt').value=(+srcBal()[c]||0);}
 window.xferMax=xferMax;
@@ -887,7 +890,7 @@ function normRecord(x){
 async function loadRecords(){
   var body=$('recBody');if(body&&!body.querySelector('.recrow'))body.innerHTML='<div class="recempty">… جارِ التحميل</div>';
   var srv=await fetchServerRecords();
-  var rows=srv.filter(x=>!walletIsAdmin(x)).map(normRecord);
+  var rows=srv.map(normRecord); /* سجلات الإدارة تظهر للمستخدم أيضاً (طلب المستخدم) */
   var merged=rows;
   var seen={};merged=merged.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;});
   merged.sort(function(a,b){return b.ts-a.ts;});
@@ -998,14 +1001,17 @@ window.paintTodayPnl=function(){
   if(pv)pv.textContent=(up?'+':'')+fmt(pnl,2)+' ('+(up?'+':'')+pct.toFixed(2)+'%)';
   var box=document.getElementById('ovPnlBox');
   if(box)box.className='tl '+(up?'up':'dn');
+  var LRI='⁦',PDI='⁩';
   var amt=document.getElementById('ovPnlAmt');
-  if(amt)amt.textContent=mask((up?'+':'')+fmt(pnl,2)+' USDT');
+  if(amt)amt.textContent=LRI+mask((up?'+':'')+fmt(pnl,2)+' USDT')+PDI;
   var pc=document.getElementById('ovPnlPct');
-  if(pc)pc.textContent=(up?'+':'')+pct.toFixed(2)+'%';
+  if(pc)pc.textContent=LRI+(up?'+':'')+pct.toFixed(2)+'%'+PDI;
   // ميني-شارت من لقطات اليوم الفعلية (إن توفّرت) بدل تقدير اللحظة
   try{
-    if(Array.isArray(d.spark)&&d.spark.length>1){OV_HIST=d.spark.slice(-60);renderSpark();}
+    if(Array.isArray(d.sparkPnl)&&d.sparkPnl.length>1){OV_HIST=d.sparkPnl.slice(-60);renderSpark();}
+    else if(Array.isArray(d.spark)&&d.spark.length>1){OV_HIST=d.spark.slice(-60);renderSpark();}
   }catch(e){}
+  try{ if(document.getElementById('pnlPage')&&document.getElementById('pnlPage').classList.contains('show'))pnlPaint(); }catch(e){}
   var t=document.getElementById('ovPnlBox');
   if(t){
     t.title='قيمة البداية: '+fmt(d.startValue,2)+' USDT · صافي التدفقات اليوم: '+(d.netFlow>=0?'+':'')+fmt(d.netFlow,2)+' USDT'+(d.baseline==='new'?' · يُحسب من الآن (أول فتح اليوم)':'');
@@ -1029,7 +1035,7 @@ setInterval(function(){if(!document.hidden)window.refreshTodayPnl();},60000);
 
 /* أُلغي فتح «الساحة» بالسحب للأعلى من صفحة المحفظة (بناءً على الطلب). */
 
-;(function(){"use strict";const actions={"a1":function(n){location.href='index.html';},"a2":function(n){openRecords();},"a3":function(n){askPerm();},"a4":function(n){switchAccView('overview');},"a5":function(n){switchAccView('spot');},"a6":function(n){switchAccView('futures');},"a7":function(n){switchAccView('funding');},"a8":function(n){toggleEye();},"a9":function(n){location.href='deposit.html';},"a10":function(n){location.href='withdraw.html';},"a11":function(n){actMsg('aEarn');},"a12":function(n){location.href='convert.html';},"a13":function(n){actMsg('aMore');},"a14":function(n){pickTab(n);},"a15":function(n){renderBalances();},"a16":function(n){location.href='futures.html';},"a17":function(n){xferSwap();},"a18":function(n){updateXferAvail();},"a19":function(n){xferMax();},"a20":function(n){doTransfer();},"a21":function(n){closeRecords();},"a22":function(n){exportRecords();},"a23":function(n){loadRecords();},"a24":function(n){recFilter('all');},"a25":function(n){recFilter('deposit');},"a26":function(n){recFilter('withdraw');},"a27":function(n){recFilter('transfer');},"a28":function(n){recFilter('trade');},"a29":function(n){recFilter('futures');},"a30":function(n){recFilter('fee');},"a31":function(n){recFilter('admin');},"a32":function(n){closeRecDetail();},"a33":function(n){closeNotif();},"a34":function(n){markAllNotif();},"a35":function(n){notifFilter('all');},"a36":function(n){notifFilter('money');},"a37":function(n){notifFilter('admin');},"a38":function(n){notifFilter('unread');}};
+;(function(){"use strict";const actions={"a1":function(n){location.href='index.html';},"a2":function(n){openRecords();},"a3":function(n){askPerm();},"a4":function(n){switchAccView('overview');},"a5":function(n){switchAccView('spot');},"a6":function(n){switchAccView('futures');},"a7":function(n){switchAccView('funding');},"a8":function(n){toggleEye();},"a9":function(n){location.href='deposit.html';},"a10":function(n){location.href='withdraw.html';},"a11":function(n){location.href='earn.html';},"a12":function(n){location.href='convert.html';},"a13":function(n){actMsg('aMore');},"a14":function(n){pickTab(n);},"a15":function(n){renderBalances();},"a16":function(n){location.href='futures.html';},"a17":function(n){xferSwap();},"a18":function(n){updateXferAvail();},"a19":function(n){xferMax();},"a20":function(n){doTransfer();},"a21":function(n){closeRecords();},"a22":function(n){exportRecords();},"a23":function(n){loadRecords();},"a24":function(n){recFilter('all');},"a25":function(n){recFilter('deposit');},"a26":function(n){recFilter('withdraw');},"a27":function(n){recFilter('transfer');},"a28":function(n){recFilter('trade');},"a29":function(n){recFilter('futures');},"a30":function(n){recFilter('fee');},"a31":function(n){recFilter('admin');},"a32":function(n){closeRecDetail();},"a33":function(n){closeNotif();},"a34":function(n){markAllNotif();},"a35":function(n){notifFilter('all');},"a36":function(n){notifFilter('money');},"a37":function(n){notifFilter('admin');},"a38":function(n){notifFilter('unread');},"a39":function(n){pnlOpen();},"a40":function(n){pnlClose();},"a41":function(n){pnlSetRange(n.getAttribute("data-pr"));},"a42":function(n){pnlShare();}};
 const dynamic={segPick:n=>segPick(n),rearm:n=>rearm(n.dataset.wValue),clearAlert:n=>clearAlert(n.dataset.wValue),setAlert:n=>setAlert(n.dataset.wValue),toggleFav:n=>toggleFav(n.dataset.wValue),showRecDetail:n=>showRecDetail(n.dataset.wValue),trade:n=>{if(/^[a-z0-9]{4,24}$/.test(n.dataset.wValue||''))location.assign('trading.html?symbol='+encodeURIComponent(n.dataset.wValue));}};
 for(const type of ['click','change'])document.addEventListener(type,e=>{const n=e.target.closest('[data-w-'+type+']'+(type==='click'?', [data-w-dynamic]':''));if(!n||n.disabled)return;if(type==='click'&&n.dataset.wDynamic){dynamic[n.dataset.wDynamic]?.(n);return;}actions[n.getAttribute('data-w-'+type)]?.(n);});
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[role="button"][data-w-click]')){e.preventDefault();e.target.click();}});
@@ -1038,3 +1044,250 @@ function boot(){document.getElementById('walletHistory')?.addEventListener('clic
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 const nav=document.querySelector('.accnav');new MutationObserver(()=>nav.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('on'))))).observe(nav,{subtree:true,attributes:true,attributeFilter:['class']});
 })();
+
+/* ===== صفحة الأرباح والخسائر: الفترات + الرسم + مشاركة الأرباح ===== */
+var PNL_PAGE={range:7,cache:{},reqId:0};
+function pnlDateLabel(d){
+  if(!d)return '';
+  var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d)); if(!m)return String(d);
+  return m[3]+'/'+m[2];
+}
+function pnlTimeLabel(ts){var x=new Date(Number(ts));return ('0'+x.getHours()).slice(-2)+':'+('0'+x.getMinutes()).slice(-2);}
+function pnlPointsFor(range){
+  if(range===1){
+    var d=window.TODAY_PNL||{};
+    var vals=(Array.isArray(d.sparkPnl)&&d.sparkPnl.length>1)?d.sparkPnl:null;
+    var tss=Array.isArray(d.sparkTs)?d.sparkTs:null;
+    if(!vals){var p0=Number(d.pnl)||0;return [{v:0,l:'البداية'},{v:p0,l:'الآن'}];}
+    return vals.map(function(v,i){var t=(tss&&tss[i])?Number(tss[i]):0;return {v:Number(v),l:t?pnlTimeLabel(t):''};});
+  }
+  var c=PNL_PAGE.cache[range];
+  if(!c||!Array.isArray(c.series))return [];
+  return c.series.map(function(x){return {v:(x.pnl===null||x.pnl===undefined)?null:Number(x.pnl),l:pnlDateLabel(x.d)};});
+}
+function pnlSummary(range){
+  if(range===1){
+    var d=window.TODAY_PNL||{},pnl=Number(d.pnl)||0,nf=Number(d.netFlow)||0;
+    return {label:'أرباح اليوم',total:pnl,pct:Number(d.pnlPct)||0,
+      sub:'قيمة البداية: '+fmt(Number(d.startValue)||0,2)+' USDT · صافي التدفقات اليوم: '+(nf>=0?'+':'')+fmt(nf,2)+' USDT'};
+  }
+  var c=PNL_PAGE.cache[range]||{};
+  return {label:'أرباح آخر '+range+' يوم',total:Number(c.total)||0,pct:Number(c.totalPct)||0,
+    sub:'أيام رابحة: '+(c.upDays||0)+' · خاسرة: '+(c.downDays||0)+' · أيام ببيانات: '+(c.daysWithData||0)};
+}
+function pnlPaint(){
+  if(!$('pnlPage'))return;
+  var range=PNL_PAGE.range,s=pnlSummary(range),up=s.total>=0;
+  var hero=$('ppHero'); if(hero)hero.className='pphero '+(up?'up':'dn');
+  var hasData=(range===1)?!!window.TODAY_PNL:!!(PNL_PAGE.cache[range]&&(PNL_PAGE.cache[range].daysWithData||0)>0);
+  if(!hasData&&hero)hero.className='pphero';
+  var lbl=$('ppLbl'); if(lbl)lbl.textContent=s.label;
+  var LRI='⁦',PDI='⁩';
+  var val=$('ppVal'); if(val)val.textContent=hasData?(LRI+(up?'+':'')+fmt(s.total,2)+' USDT'+PDI):'—';
+  var pct=$('ppPct'); if(pct)pct.textContent=hasData?(LRI+(s.pct>=0?'+':'')+s.pct.toFixed(2)+'%'+PDI):'—';
+  var sub=$('ppSub'); if(sub)sub.textContent=s.sub;
+  var st=$('ppStats');
+  if(st){
+    var cells=[];
+    if(range===1){
+      var d=window.TODAY_PNL||{};
+      var vs=pnlPointsFor(1).filter(function(p){return p.v!==null&&isFinite(p.v);}).map(function(p){return p.v;});
+      var hi=vs.length?Math.max.apply(null,vs):null,lo=vs.length?Math.min.apply(null,vs):null;
+      cells=[
+        {t:'قيمة البداية',v:(d.startValue!=null?fmt(Number(d.startValue),2):'—'),u:''},
+        {t:'أعلى نقطة',v:(hi===null?'—':fmt(hi,2)),u:(hi===null?'':(hi>0?'up':(hi<0?'dn':'')))},
+        {t:'أدنى نقطة',v:(lo===null?'—':fmt(lo,2)),u:(lo===null?'':(lo>0?'up':(lo<0?'dn':'')))}
+      ];
+    }else{
+      var c=PNL_PAGE.cache[range]||{};
+      var _bd=(c.bestDay&&Number(c.bestDay.pnl)>0)?c.bestDay:null;
+      var _wd=(c.worstDay&&Number(c.worstDay.pnl)<0)?c.worstDay:null;
+      cells=[
+        {t:'أفضل يوم',v:(_bd?fmt(_bd.pnl,2):'—'),u:(_bd?'up':''),s:(_bd?pnlDateLabel(_bd.d):'')},
+        {t:'أسوأ يوم',v:(_wd?fmt(_wd.pnl,2):'—'),u:(_wd?'dn':''),s:(_wd?pnlDateLabel(_wd.d):'')},
+        {t:'أيام رابحة',v:((c.upDays||0)+' / '+((c.upDays||0)+(c.downDays||0))),u:'',s:''}
+      ];
+    }
+    st.innerHTML=cells.map(function(x){return '<div class="st '+x.u+'"><small>'+esc(x.t)+'</small><b>'+esc(x.v)+'</b>'+(x.s?'<span>'+esc(x.s)+'</span>':'')+'</div>';}).join('');
+  }
+  pnlChart();
+}
+function pnlChart(){
+  var svg=$('ppSvg'),em=$('ppEmpty'); if(!svg)return;
+  var all=pnlPointsFor(PNL_PAGE.range);
+  var vals=all.filter(function(p){return p.v!==null&&p.v!==undefined&&isFinite(p.v);}).map(function(p){return p.v;});
+  if(em)em.hidden=vals.length>0;
+  if(!vals.length){svg.innerHTML='';return;}
+  var W=320,H=168,pl=48,pr=12,pt=12,pb=22,iw=W-pl-pr,ih=H-pt-pb;
+  var mn=Math.min.apply(null,vals.concat([0])),mx=Math.max.apply(null,vals.concat([0]));
+  if(mx-mn<1e-9){mx+=1;mn-=1;}
+  var yOf=function(v){return pt+(mx-v)/(mx-mn)*ih;};
+  var n=all.length;
+  var xOf=function(i){return n<2?pl+iw/2:pl+i*iw/(n-1);};
+  var segs=[],cur=[];
+  all.forEach(function(p,i){
+    if(p.v===null||p.v===undefined||!isFinite(p.v)){ if(cur.length)segs.push(cur); cur=[]; return; }
+    cur.push({x:xOf(i),y:yOf(p.v),v:p.v});
+  });
+  if(cur.length)segs.push(cur);
+  var zy=yOf(0),zero=Math.max(pt,Math.min(pt+ih,zy));
+  var out=[];
+  out.push('<defs><linearGradient id="ppGu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0ecb81" stop-opacity=".30"/><stop offset="1" stop-color="#0ecb81" stop-opacity="0"/></linearGradient><linearGradient id="ppGd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6465d" stop-opacity=".30"/><stop offset="1" stop-color="#f6465d" stop-opacity="0"/></linearGradient></defs>');
+  [mx,0,mn].forEach(function(v){
+    var y=yOf(v); if(y<pt-2||y>pt+ih+2)return;
+    out.push('<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y.toFixed(1)+'" y2="'+y.toFixed(1)+'" style="stroke:'+(v===0?'var(--muted);stroke-opacity:.45':'var(--border)')+'" stroke-width="1"'+(v===0?' stroke-dasharray="4 4"':'')+'/>');
+    var t=Math.abs(v)>=1000?(v/1000).toFixed(1)+'k':(Math.round(v*10)/10).toString();
+    out.push('<text x="'+(pl-6)+'" y="'+(y+3).toFixed(1)+'" text-anchor="end" font-size="9.5" style="fill:var(--muted)" direction="ltr">'+esc(t)+'</text>');
+  });
+  segs.forEach(function(seg){
+    if(!seg.length)return;
+    var upS=seg[seg.length-1].v>=0, stc=upS?'#0ecb81':'#f6465d', g=upS?'ppGu':'ppGd';
+    var dPath=seg.map(function(p,i){return (i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1);}).join(' ');
+    if(seg.length>1){
+      var aPath=dPath+' L'+seg[seg.length-1].x.toFixed(1)+' '+zero.toFixed(1)+' L'+seg[0].x.toFixed(1)+' '+zero.toFixed(1)+' Z';
+      out.push('<path d="'+aPath+'" fill="url(#'+g+')" stroke="none"/>');
+    }
+    out.push('<path d="'+dPath+'" fill="none" stroke="'+stc+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>');
+  });
+  var seen={};
+  [0,Math.floor((n-1)/2),n-1].forEach(function(i){
+    if(seen[i])return; seen[i]=1;
+    var p=all[i]; if(!p||!p.l)return;
+    var anchor=i===0?'start':(i===n-1?'end':'middle');
+    var x=xOf(i)+(i===0?2:(i===n-1?-2:0));
+    out.push('<text x="'+x.toFixed(1)+'" y="'+(H-5)+'" text-anchor="'+anchor+'" font-size="9.5" style="fill:var(--muted)" direction="ltr">'+esc(p.l)+'</text>');
+  });
+  var last=null;
+  for(var k=all.length-1;k>=0;k--){ if(all[k].v!==null&&all[k].v!==undefined&&isFinite(all[k].v)){last={x:xOf(k),y:yOf(all[k].v),v:all[k].v};break;} }
+  if(last){
+    var cc=last.v>=0?'#0ecb81':'#f6465d';
+    out.push('<circle cx="'+last.x.toFixed(1)+'" cy="'+last.y.toFixed(1)+'" r="5" fill="'+cc+'" fill-opacity=".18"/>');
+    out.push('<circle cx="'+last.x.toFixed(1)+'" cy="'+last.y.toFixed(1)+'" r="2.6" fill="'+cc+'"/>');
+  }
+  svg.innerHTML=out.join('');
+}
+function pnlOpen(){
+  var page=$('pnlPage'); if(!page)return;
+  page.classList.add('show'); page.setAttribute('aria-hidden','false');
+  try{document.body.style.overflow='hidden';}catch(e){}
+  try{ if(typeof window.refreshTodayPnl==='function')window.refreshTodayPnl(); }catch(e){}
+  pnlSetRange(PNL_PAGE.range);
+}
+function pnlClose(){
+  var page=$('pnlPage'); if(!page)return;
+  page.classList.remove('show'); page.setAttribute('aria-hidden','true');
+  try{document.body.style.overflow='';}catch(e){}
+}
+function pnlSetRange(r){
+  r=Number(r)||7;
+  PNL_PAGE.range=(r===1||r===7||r===30||r===90)?r:7;
+  Array.prototype.forEach.call(document.querySelectorAll('#ppRanges button'),function(b){b.classList.toggle('on',Number(b.getAttribute('data-pr'))===PNL_PAGE.range);});
+  pnlPaint();
+  if(PNL_PAGE.range>1)pnlLoad(PNL_PAGE.range);
+}
+function pnlLoad(days){
+  if(!TOK)return;
+  var rid=++PNL_PAGE.reqId;
+  fetch('/api/pnl/range?days='+days,{headers:{'Accept':'application/json','Authorization':'Bearer '+TOK}})
+    .then(function(r){return r.ok?r.json():null;})
+    .then(function(d){ if(rid!==PNL_PAGE.reqId)return; if(d&&d.ok){PNL_PAGE.cache[days]=d; if(PNL_PAGE.range===days)pnlPaint();} })
+    .catch(function(){});
+}
+function pnlShareInfo(){
+  var s=pnlSummary(PNL_PAGE.range),d=new Date();
+  var fd=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);
+  return {label:s.label,total:s.total,pct:s.pct,fileDate:fd};
+}
+function pnlShareText(info){
+  return info.label+': '+(info.total>=0?'+':'')+fmt(info.total,2)+' USDT ('+(info.pct>=0?'+':'')+info.pct.toFixed(2)+'%) — Apex';
+}
+function pnlShareCanvas(){
+  var info=pnlShareInfo(),pts=pnlPointsFor(PNL_PAGE.range),up=info.total>=0;
+  var c=document.createElement('canvas'); c.width=1080; c.height=1200;
+  var g=c.getContext('2d'); if(!g)return null;
+  var grd=g.createLinearGradient(0,0,1080,1200); grd.addColorStop(0,'#121821'); grd.addColorStop(1,'#0b0e11');
+  g.fillStyle=grd; g.fillRect(0,0,1080,1200);
+  var rg=g.createRadialGradient(860,120,10,860,120,640);
+  rg.addColorStop(0,up?'rgba(14,203,129,.22)':'rgba(246,70,93,.22)'); rg.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=rg; g.fillRect(0,0,1080,760);
+  var F='"Segoe UI",Tahoma,system-ui,sans-serif';
+  g.textBaseline='alphabetic';
+  g.direction='rtl'; g.textAlign='right';
+  g.fillStyle='#e0a615'; g.font='900 52px '+F; g.fillText('APEX',1004,108);
+  g.direction='ltr'; g.textAlign='left';
+  g.fillStyle='rgba(238,242,246,.5)'; g.font='700 28px '+F; g.fillText(info.fileDate,76,104);
+  g.direction='rtl'; g.textAlign='right';
+  g.fillStyle='#8a94a3'; g.font='700 40px '+F; g.fillText(info.label,1004,268);
+  g.direction='ltr'; g.textAlign='left';
+  var amountStr=(info.total>=0?'+':'')+fmt(info.total,2);
+  var numSize=104; g.font='900 '+numSize+'px '+F;
+  while(numSize>52&&g.measureText(amountStr).width>620){numSize-=8;g.font='900 '+numSize+'px '+F;}
+  g.fillStyle=up?'#0ecb81':'#f6465d';
+  g.fillText(amountStr,76,412);
+  var ax=76+g.measureText(amountStr).width+20;
+  g.font='800 40px '+F; g.fillStyle='rgba(238,242,246,.62)';
+  g.fillText('USDT',ax,412);
+  var ax2=ax+g.measureText('USDT').width+22;
+  g.fillStyle=up?'rgba(14,203,129,.95)':'rgba(246,70,93,.95)';
+  g.fillText((info.pct>=0?'+':'')+info.pct.toFixed(2)+'%',ax2,412);
+  // chart
+  var vals=pts.filter(function(p){return p.v!==null&&p.v!==undefined&&isFinite(p.v);}).map(function(p){return p.v;});
+  if(vals.length){
+    var mn=Math.min.apply(null,vals.concat([0])),mx=Math.max.apply(null,vals.concat([0]));
+    if(mx-mn<1e-9){mx+=1;mn-=1;}
+    var X=function(i){var n=pts.length;return n<2?540:80+i*920/(n-1);};
+    var Y=function(v){return 520+(mx-v)/(mx-mn)*360;};
+    g.strokeStyle='rgba(138,148,163,.35)'; g.lineWidth=3; g.setLineDash([10,10]);
+    g.beginPath(); g.moveTo(80,Y(0)); g.lineTo(1000,Y(0)); g.stroke(); g.setLineDash([]);
+    g.strokeStyle=up?'#0ecb81':'#f6465d'; g.lineWidth=8; g.lineJoin='round'; g.lineCap='round';
+    g.beginPath(); var started=false;
+    pts.forEach(function(p,i){
+      if(p.v===null||p.v===undefined||!isFinite(p.v)){started=false;return;}
+      var x=X(i),y=Y(p.v);
+      if(started)g.lineTo(x,y); else {g.moveTo(x,y);started=true;}
+    });
+    g.stroke();
+  }
+  g.strokeStyle='rgba(138,148,163,.22)'; g.lineWidth=2;
+  g.beginPath(); g.moveTo(76,960); g.lineTo(1004,960); g.stroke();
+  g.direction='rtl'; g.textAlign='right';
+  g.fillStyle='rgba(238,242,246,.72)'; g.font='600 30px '+F;
+  g.fillText('ملخّص أداء المحفظة',1004,1024);
+  g.fillStyle='rgba(138,148,163,.85)'; g.font='700 26px '+F;
+  g.fillText('Apex · المحفظة',1004,1146);
+  return c;
+}
+function pnlShare(){
+  try{
+    var info=pnlShareInfo(),text=pnlShareText(info),cvs=pnlShareCanvas();
+    if(!cvs){toastMsg('تعذّر تجهيز بطاقة المشاركة');return;}
+    var copyText=function(){
+      try{
+        if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(function(){toastMsg('تم نسخ ملخص الأرباح');},function(){});return true;}
+      }catch(e){}
+      return false;
+    };
+    var saveFile=function(){
+      try{
+        var a=document.createElement('a');
+        a.download='apex-pnl-'+info.fileDate+'.png';
+        a.href=cvs.toDataURL('image/png');
+        document.body.appendChild(a); a.click(); a.remove();
+        if(!copyText())toastMsg('تم تجهيز بطاقة الأرباح — احفظ الصورة من التنزيلات');
+      }catch(e){
+        if(!copyText()&&navigator.share){try{navigator.share({title:'Apex',text:text}).catch(function(){});}catch(e2){}}
+      }
+    };
+    if(cvs.toBlob&&navigator.canShare&&window.File){
+      cvs.toBlob(function(b){
+        try{
+          var f=new File([b],'apex-pnl.png',{type:'image/png'});
+          if(navigator.canShare({files:[f]})){navigator.share({files:[f],title:'Apex',text:text}).catch(function(){});}
+          else saveFile();
+        }catch(e){saveFile();}
+      },'image/png');
+    }else if(navigator.share){navigator.share({title:'Apex',text:text}).catch(function(){});}
+    else saveFile();
+  }catch(e){toastMsg('تعذّر تجهيز بطاقة المشاركة');}
+}
+function toastMsg(m){try{ if(typeof toast==='function'&&$('toast'))toast(m); }catch(e){}}

@@ -234,7 +234,6 @@ tr:last-child td{border-bottom:0}
 <div class="navi" data-admin-event="a127" data-pg="reports"><svg viewbox="0 0 24 24"><path d="M12 3l9 17H3z"></path><path d="M12 9v5M12 17h.01"></path></svg><span>بلاغات المنشورات</span><span class="badge" id="badgeRep"></span></div>
 <div class="navi" data-admin-event="a133" data-pg="logs"><svg viewbox="0 0 24 24"><path d="M4 4h16v16H4z"></path><path d="M8 8h8M8 12h8M8 16h5"></path></svg><span>سجل الأدمن</span></div>
 <div class="navi" data-admin-event="a138" data-pg="backup"><svg viewbox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"></ellipse><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"></path></svg><span>النسخ الاحتياطي</span></div>
-<div class="navi" data-pg="platform" id="platformNav" role="button" tabindex="0"><svg viewbox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg><span>إيقاف المنصة</span></div>
 <div class="navi" data-admin-event="a143" data-pg="security"><svg viewbox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"></path><path d="M12 8v4M12 16h.01"></path></svg><span>سجل الأمان</span><span class="badge" id="badgeSec"></span></div>
 <div class="navi" data-admin-event="a149" data-pg="support"><svg viewbox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"></path></svg><span>الدعم والشكاوى</span><span class="badge" id="badgeChat"></span></div>
 <div class="navi" data-admin-event="a154" data-pg="recover"><svg viewbox="0 0 24 24"><path d="M21 2v6h-6"></path><path d="M3 12a9 9 0 0115-6.7L21 8"></path><path d="M3 22v-6h6"></path><path d="M21 12a9 9 0 01-15 6.7L3 16"></path></svg><span>استعادة حساب</span></div>
@@ -327,9 +326,27 @@ tr:last-child td{border-bottom:0}
 <div style="padding:16px">
 <div class="fld"><label>سعر العملة (USD) — قريب من 1$</label><input id="axInPrice" step="0.0001" type="number" value="1.00"/></div>
 <div class="fld"><label>نسبة التغيّر خلال 24 ساعة (%)</label><input id="axInChg" step="0.01" type="number" value="0"/></div>
+<div class="fld"><label>اتجاه الشارت (آخر ٢٤ ساعة)</label>
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+<button type="button" class="btn sm green" id="axDirUp">▲ صعود</button>
+<button type="button" class="btn sm" id="axDirDn" style="background:linear-gradient(135deg,#ff7a7a,#e03131);color:#fff">▼ هبوط</button>
+<span id="axDirNow" style="color:var(--muted);font-size:12.5px"></span>
+</div>
+<div class="psub" style="margin-top:6px">اختر ▲ أو ▼: تُحفظ النسبة ويصير شكل شموع APX صاعد أو هابط على آخر ٢٤ ساعة — نفس حركة BTC.</div>
+</div>
+<div class="fld"><label>مدة الحركة — كيف يوصل السعر للهدف</label>
+<select id="axInRamp" style="width:100%;background:var(--panel2,#1c232c);color:var(--txt);border:1px solid var(--border,#252d38);border-radius:10px;padding:9px 10px">
+<option value="30000">سريع — ٣٠ ثانية</option>
+<option value="60000" selected>عادي — دقيقة</option>
+<option value="300000">هادئ — ٥ دقائق</option>
+<option value="900000">بطيء — ١٥ دقيقة</option>
+<option value="3600000">تدريجي — ساعة</option>
+<option value="0">فوري — بدون تدرّج</option>
+</select></div>
 <div class="fld"><label>حجم التداول 24س (USDT)</label><input id="axInVol" step="1000" type="number" value="1850000"/></div>
 <div class="fld"><label>المعروض المتداول (APX)</label><input id="axInSupply" step="1000000" type="number" value="100000000"/></div>
 <div class="fld"><label>الحالة</label><div><button class="btn sm green" data-admin-event="a314" id="axToggle">مفعّلة ✓</button></div></div>
+<div id="axRampNote" style="display:none;color:var(--gold1,#e0a615);font-size:12.5px;font-weight:700;margin:4px 0 8px">⟳ السعر يتحرّك الآن…</div>
 <button class="btn full" data-admin-event="a315">حفظ وتطبيق على المنصة</button>
 <button class="btn ghost full" data-admin-event="a316" style="margin-top:8px">ضبط سريع على 1.00$</button>
 <div class="psub" style="margin-top:14px;line-height:1.7">ملاحظة: عند تركيب مخزن السيرفر تُحفظ الإعدادات مركزياً وتظهر لكل المستخدمين على كل الأجهزة. افتح الصفحات عبر السيرفر لا عبر file://.</div>
@@ -494,29 +511,6 @@ tr:last-child td{border-bottom:0}
 </div>
 </div>
 <!-- ADMIN ACTIVITY LOG -->
-<!-- PLATFORM FREEZE + DB ACCOUNTS -->
-<div class="page" id="pg-platform">
-<h2 class="tt">إيقاف المنصة وقاعدة البيانات</h2>
-<div class="psub">زر إيقاف/تشغيل المنصة مع سبب اختياري. أثناء الإيقاف تتوقّف الإيداعات والسحوبات والتحويلات والتداول والعقود والتوقّعات — بدون حذف أي بيانات، وترجع الأمور طبيعية فوراً عند رفع الإيقاف.</div>
-<div class="card" style="max-width:900px">
-<div class="card-h"><b>حالة المنصة</b><div class="sp"></div><span class="tag" id="plState">…</span></div>
-<div style="padding:14px">
-<div class="psub" id="plInfo" style="margin:0 0 10px">…</div>
-<label for="plReason" style="font-size:12px;font-weight:800">سبب الإيقاف (يظهر للمستخدمين — اتركه فارغاً للإيقاف الصامت)</label>
-<textarea id="plReason" maxlength="500" placeholder="مثال: تحديث قاعدة البيانات — نرجع بعد دقائق" rows="3" style="width:100%;box-sizing:border-box;margin-top:6px;border-radius:12px;border:1px solid var(--border);background:var(--panel);color:var(--txt);padding:10px;font-family:inherit;font-size:13px"></textarea>
-<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-<button class="btn red" id="plFreeze" type="button">⛔ إيقاف المنصة</button>
-<button class="btn green" id="plUnfreeze" type="button">✅ تشغيل المنصة</button>
-<button class="btn ghost" id="plRefresh" type="button">تحديث ↻</button>
-</div>
-</div>
-</div>
-<div class="card" style="max-width:900px;margin-top:16px">
-<div class="card-h"><b>حسابات قاعدة البيانات (أساسي + احتياطي)</b><div class="sp"></div><button class="btn ghost sm" id="plExport" type="button">⬇ تنزيل نسخة JSON</button></div>
-<div style="padding:14px" id="plDbBox">…</div>
-</div>
-<div class="psub" style="max-width:900px;margin-top:12px">خطوات النقل لحساب جديد (أقل من 10 دقائق): ١) أوقف المنصة من فوق. ٢) اضبط متغيّرات <b style="direction:ltr;display:inline-block">DB2_HOST / DB2_PORT / DB2_USER / DB2_PASSWORD / DB2_NAME</b> للحساب الجديد على Render. ٣) اضغط «نسخ بيانات الحساب الفعّال إليه». ٤) «تبديل لهذا الحساب». ٥) شغّل المنصة. ولا بيانات تنحذف.</div>
-</div>
 <div class="page" id="pg-square">
 <h2 class="tt">مراقبة منشورات السكوير</h2>
 <div class="psub">راجع آخر المنشورات وأخفِ أي منشور مخالف. الإخفاء لا يمحو شيئاً: المنشور وكل تفاعلاته (إعجابات/تعليقات/إعادة نشر) تبقى محفوظة في قاعدة البيانات، ويختفي من التغذية فقط، وتقدر تستعيده في أي وقت.</div>
@@ -741,7 +735,7 @@ tr:last-child td{border-bottom:0}
 </div>
 </div>
 <!--JS-->
-<script src="admin-core.js?v=live-manual-20261216-1"></script>
+<script src="admin-core.js?v=apx-live-20261230-1"></script>
 
 </div><script src="admin-notifications.js?v=console-2"></script><script src="admin-events.js?v=console-2"></script><script src="admin-actions.js?v=console-2"></script>
 
@@ -749,6 +743,31 @@ tr:last-child td{border-bottom:0}
 <script src="admin-referrals.js?v=ref-1"></script>
 <script src="admin-predict-pool.js?v=pp-2"></script>
 <script src="admin-request-sound.js"></script>
-<script src="admin-platform.js?v=platform-1"></script>
+<script>
+(function(){
+  var inp=document.getElementById('axInChg');
+  if(!inp) return;
+  var lbl=document.getElementById('axDirNow');
+  function fmt(){
+    if(!lbl) return;
+    var v=parseFloat(inp.value)||0;
+    lbl.textContent = v>0 ? ('اتجاه صاعد ▲ ' + v.toFixed(2) + '%') : (v<0 ? ('اتجاه هابط ▼ ' + Math.abs(v).toFixed(2) + '%') : 'بدون تغيير');
+  }
+  function setDir(sign){
+    var v=Math.abs(parseFloat(inp.value)||0); if(!(v>0)) v=2;
+    inp.value=(sign<0 ? -v : v).toFixed(2);
+    try{inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}));}catch(e){}
+    fmt();
+    var save=document.querySelector('[data-admin-event="a315"]');
+    if(save) save.click();
+  }
+  var up=document.getElementById('axDirUp'), dn=document.getElementById('axDirDn');
+  if(up) up.addEventListener('click',function(e){e.preventDefault();setDir(1);});
+  if(dn) dn.addEventListener('click',function(e){e.preventDefault();setDir(-1);});
+  inp.addEventListener('input',fmt); inp.addEventListener('change',fmt);
+  setInterval(fmt,1200);
+  fmt();
+})();
+</script>
 </body>
 </html>

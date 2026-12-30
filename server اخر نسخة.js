@@ -5517,11 +5517,12 @@ app.get('/api/pnl/range', requireUser, async (req, res) => {
     }
     const valid = series.filter(function (x) { return x.pnl !== null; });
     const total = valid.reduce(function (a, x) { return a + x.pnl; }, 0);
+    // «أفضل يوم» = أعلى يوم رابح فقط، و«أسوأ يوم» = أعمق يوم خاسر فقط.
+    // يوم واحد فقط (أو كل الأيام موجبة) لا يجوز أن يظهر في الخانتين معاً.
     let best = null, worst = null, upDays = 0, downDays = 0;
     for (const x of valid) {
-      if (!best || x.pnl > best.pnl) best = x;
-      if (!worst || x.pnl < worst.pnl) worst = x;
-      if (x.pnl > 0) upDays++; else if (x.pnl < 0) downDays++;
+      if (x.pnl > 0) { upDays++; if (!best || x.pnl > best.pnl) best = x; }
+      else if (x.pnl < 0) { downDays++; if (!worst || x.pnl < worst.pnl) worst = x; }
     }
     res.json({
       ok: true, days: days, rangeStart: rangeStart, todayStart: todayStart,
@@ -8199,7 +8200,10 @@ app.post('/api/admin/apx', requireAdmin, async (req, res) => {
         if (wantChg != null && Math.abs(wantChg - _apxRamp.chgTo) > 0.005) { const e0 = _apxRampAt(now); _apxRamp.chgFrom = e0 ? e0.chg : _apxRamp.chgFrom; _apxRamp.chgTo = wantChg; }
         delete patch.price; delete patch.chg;
       } else if (eff > 0 && Math.abs(wantP / eff - 1) > (wantChg != null ? 0.01 : 0.0005)) { // مع إرسال نسبة: إشارة سعر أقل من 1% تُعتبر لمسة اتجاه لا تغيير سعر
-        const rampMs = (b.rampMs != null && isFinite(Number(b.rampMs))) ? Math.max(0, Math.min(7 * 86400000, Number(b.rampMs))) : APX_RAMP_MS;
+        const dPct = Math.abs(wantP / eff - 1) * 100;
+        // «تلقائي»: سرعة واقعية ~1% كل ٣ دقائق ونص (بين ٣ دقائق وساعتين) حتّى تبان الحركة كتدرّج مو كقفزة شمعة وحدة
+        const autoMs = Math.round(Math.max(200000, Math.min(7200000, dPct * 200000)));
+        const rampMs = (b.rampMs != null && isFinite(Number(b.rampMs)) && Number(b.rampMs) >= 0) ? Math.max(0, Math.min(7 * 86400000, Number(b.rampMs))) : autoMs;
         if (rampMs > 0) {
           if (_apxRamp) { const e0 = _apxRampAt(now); _apxRamps.push({ startAt: _apxRamp.startAt, endAt: now, f: Math.pow(_apxRamp.to / _apxRamp.from, e0 ? e0.u : 1) }); }
           _apxRamp = { from: eff, to: wantP, startAt: now, endAt: now + rampMs, chgFrom: Number(cur.chg) || 0, chgTo: wantChg != null ? wantChg : (Number(cur.chg) || 0) };
@@ -11134,7 +11138,8 @@ app.use(async (req, res, next) => {
   if (await pageIsAuthed(req)) return next();                    // مسجّل دخول → اسمح
 
   // غير مسجّل حاول فتح صفحة محمية: أعِده لتسجيل الدخول مع وجهته
-  const nxt = encodeURIComponent('/' + name);
+  const fullUrl = String(req.originalUrl || ('/' + name)).replace(/^\/+/, '');
+  const nxt = encodeURIComponent('/' + fullUrl);
   res.setHeader('Cache-Control', 'no-store');
   return res.redirect(302, 'login.html?next=' + nxt);
 });
