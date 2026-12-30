@@ -90,6 +90,8 @@ html.guest-mode .bal .sub{filter:blur(5px);opacity:.4}
 html.guest-mode .qacts a,html.guest-mode .qacts .qact{cursor:pointer}
 /* أزرار الإجراءات (إيداع/سحب/تحويل/المزيد + Pay/Earn/توقّع/الإحالة/أكاديمية) تظهر للمسجّل دخول فقط */
 html.guest-mode .acts,html.guest-mode .qacts,body.guest-mode .acts,body.guest-mode .qacts{display:none!important}
+/* إجمالي الأصول والرصيد (الباهت) يظهر للمسجّل دخول فقط */
+html.guest-mode .bal,body.guest-mode .bal,html.guest-mode #balFrozen,body.guest-mode #balFrozen,html.guest-mode #balStat,body.guest-mode #balStat{display:none!important}
 .banner.guest{background:linear-gradient(135deg,rgba(224,166,21,.16),rgba(224,166,21,.05));border:1px solid rgba(224,166,21,.35)}
 .banner.guest .btx b{color:var(--gold1)}
 .banner.guest .bbtn{background:linear-gradient(135deg,var(--gold1),var(--gold2));color:#231a02;border:0}
