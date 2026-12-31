@@ -6701,6 +6701,15 @@ function hiddenFromUserRecord(x) {
   if (x.hidden === true) return true;
   const vis = String(x.visibility || '').toLowerCase();
   if (vis === 'internal' || vis === 'hidden') return true;
+  // لا يظهر للمستخدم أي أثر لعمل إداري: دفتر الأستاذ يكتب حركات الإدارة
+  // بأنواع adm_c / adm_d و adj (تسوية) و seal (ختم) — تُخفى دائماً.
+  const _k = String(x.rawKind || x.kind || '').toLowerCase();
+  if (/^adm/.test(_k) || _k === 'adj' || _k === 'adjust' || _k === 'seal') return true;
+  const _t = String(x.type || x.rawType || '').toLowerCase();
+  // سجلّات التجميد/فك التجميد تظهر للمستخدم كسجل عادي (مع السبب) — ليست إدارية.
+  if (_t === 'freeze' || _t === 'unfreeze') return false;
+  if (_t === 'admin' || _t === 'adjust' || _t === 'admin_credit' || _t === 'admin_debit' || _t === 'seal') return true;
+  if (/الإدارة|من الإدارة|تعديل إداري|تسوية رصيد|تصحيح محفظة/.test(String(x.note || x.memo || x.counterparty || ''))) return true;
   let admin = false;
   try { admin = (typeof isAdministrativeRecord === 'function') && !!isAdministrativeRecord(x); } catch (e) { admin = false; }
   if (!admin) {
@@ -7053,19 +7062,32 @@ app.post('/api/admin/users/:id/ban-temp', requireAdmin, async (req, res) => {
 
 // ---- Admin: تجميد / فك تجميد رصيد المستخدم ----
 // التجميد يمنع كل إخراج أموال (سحب/تحويل) دون حذف أي رصيد.
-async function adminSetFrozen(id, frozen, res, req, until) {
+async function adminSetFrozen(id, frozen, res, req, until, reason) {
   try {
     const frozenUntil = frozen ? (Number(until) > 0 ? Number(until) : 0) : 0;
+    const why = String(reason == null ? '' : reason).trim().slice(0, 200);
     const [r] = await pool.query('UPDATE users SET frozen = ?, frozen_until = ? WHERE id = ?', [frozen ? 1 : 0, frozenUntil, id]);
     if (!r.affectedRows) return res.status(404).json({ error: 'not_found' });
     const u = await dbGetUserById(id);
     const temp = frozen && frozenUntil > 0;
-    const noteTxt = frozen ? (temp ? ('تجميد مؤقّت للرصيد حتى ' + new Date(frozenUntil).toISOString()) : 'تجميد دائم للرصيد') : 'فك تجميد الرصيد';
+    const noteTxt = (frozen ? (temp ? ('تجميد مؤقّت للرصيد حتى ' + new Date(frozenUntil).toISOString()) : 'تجميد دائم للرصيد') : 'فك تجميد الرصيد') + (why ? (' — ' + why) : '');
     try { store.logAdmin && store.logAdmin({ admin: 'admin', action: frozen ? 'freeze' : 'unfreeze', targetId: String(id), targetEmail: u && u.email, targetName: u && (u.name || u.username), note: noteTxt }); } catch (e) {}
+    // نص يظهر للمستخدم بسيط وبلا أي وسم إداري: «تم تجميد حسابك بسبب: …» / «تم رفع التجميد عن حسابك»
+    const userTxt = frozen
+      ? ('تم تجميد حسابك' + (why ? (' بسبب: ' + why) : ''))
+      : ('تم رفع التجميد عن حسابك' + (why ? (' — ' + why) : ''));
+    // يتسجّل في «السجلات» عند المستخدم كعملية عادية (تجميد الرصيد / فك التجميد) مع السبب
+    try {
+      store.addTransaction && store.addTransaction(String(id), {
+        type: frozen ? 'freeze' : 'unfreeze', amount: 0, currency: 'USDT', status: 'done',
+        at: Date.now(), note: userTxt,
+      });
+    } catch (e) {}
     try {
       store.addNotification && u && store.addNotification(String(id), {
-        title: frozen ? 'تجميد الرصيد' : 'رفع تجميد الرصيد', kind: 'admin', userVisible: true,
-        body: frozen ? (temp ? 'تم تجميد رصيدك مؤقتاً؛ لا يمكن السحب أو التحويل حتى انتهاء المدة.' : 'تم تجميد رصيدك؛ لا يمكن السحب أو التحويل .') : 'تم رفع التجميد عن رصيدك؛ يمكنك السحب والتحويل الآن.',
+        title: frozen ? 'تم تجميد حسابك' : 'تم رفع التجميد عن حسابك',
+        kind: 'admin', userVisible: true, system: true,
+        body: frozen ? (why ? ('بسبب: ' + why) : (temp ? 'لا يمكن السحب أو التحويل حتى انتهاء المدة.' : 'لا يمكن السحب أو التحويل أثناء التجميد.')) : (why || 'يمكنك السحب والتحويل الآن.'),
       });
     } catch (e) {}
     res.json({ ok: true, frozen: !!frozen, frozenUntil, user: dbPublicUser(u) });
@@ -7081,9 +7103,9 @@ app.post('/api/admin/users/:id/freeze', requireAdmin, (req, res) => {
     const mins = Number(b.minutes);
     if (mins > 0) until = Date.now() + Math.round(mins) * 60000;
   }
-  return adminSetFrozen(req.params.id, true, res, req, until);
+  return adminSetFrozen(req.params.id, true, res, req, until, b.reason);
 });
-app.post('/api/admin/users/:id/unfreeze', requireAdmin, (req, res) => adminSetFrozen(req.params.id, false, res, req, 0));
+app.post('/api/admin/users/:id/unfreeze', requireAdmin, (req, res) => adminSetFrozen(req.params.id, false, res, req, 0, (req.body || {}).reason));
 
 // ---- Admin: استعام حساب مستخدم (البحث بالبريد) ----
 app.get('/api/admin/account-lookup', requireAdmin, async (req, res) => {

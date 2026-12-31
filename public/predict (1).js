@@ -132,7 +132,7 @@
         '<div class="pd-scroll" role="list">' +
           '<div class="pd-banner"><span class="pd-badge">جديد</span>' +
             '<b>توقّع نتيجة المباراة</b>' +
-            '<p>اختر النتيجة (١ / تعادل / ٢) وحدّد مبلغك. المبالغ تتجمّع في مجمّع لكل نتيجة، وبعد نهاية المباراة يُوزّع المجمّع ناقص العمولة على أصحاب النتيجة الصحيحة بنسبة مبلغ كل واحد. إذا ما في ولا واحد اختار النتيجة الصحيحة، المجمّع كامل بيروح للمنصة. تُقفل التوقعات بعد ١٠ دقائق من بداية المباراة.</p>' +
+            '<p>اختر النتيجة (١ / تعادل / ٢) وحدّد مبلغك. تُجمع المبالغ في مجمّع لكل نتيجة، وبعد نهاية المباراة يُوزَّع المجمّع بعد خصم العمولة على أصحاب النتيجة الصحيحة بنسبة مبلغ كل واحد. تُقفل التوقعات عند بدء المباراة.</p>' +
           '</div>' +
           '<div class="pd-days"></div>' +
           '<div data-list></div>' +
@@ -1037,7 +1037,7 @@
            state.repErr ? '<div class="pd-empty"><div class="e">⚠️</div>' + esc(state.repErr) + '</div>' :
            '<div class="pd-rcs">' + cards + '</div>' +
            '<div class="pd-lbl">تفاصيل التوقعات (آخر ' + rows.length + ')</div>' + tbl +
-           '<div class="pd-hint">التقرير يعتمد على توقعاتك المسجّلة: كل توقع يخصم من رصيد USDT، وعند التسوية يُوزّع المجمّع ناقص العمولة على أصحاب النتيجة الصحيحة بنسبة المبلغ، وإذا ما في ولا واحد اختار النتيجة الصحيحة، المجمّع كامل بيروح للمنصة. وإذا أُلغيت المباراة يرجع المبلغ كامل. الأرقام لا تشمل توقعات مفتوحة لم تُسوَّ بعد.</div>') +
+           '<div class="pd-hint">التقرير يعتمد على توقعاتك المسجّلة: كل توقع يُخصم من رصيد USDT، وعند التسوية يُوزَّع المجمّع بعد خصم العمولة على أصحاب النتيجة الصحيحة بنسبة المبلغ. إذا أُلغيت المباراة تُعاد المبالغ كاملة دون عمولة. الأرقام لا تشمل التوقعات المفتوحة التي لم تُسوَّ بعد.</div>') +
         '</div>' +
         '<div class="pd-rep-f">' +
           '<button class="pd-more" type="button" data-a="rep-csv">تنزيل CSV</button>' +
@@ -1081,7 +1081,7 @@
      • الخيارات: فوز الأول (home) / تعادل (draw) / فوز الثاني (away).
      • العمولة تُخصم من المجمّع عند التسوية (افتراضي 5% — من PREDICTION_FEE_RATE أو لوحة الأدمن).
      • الربح المتوقع = (مبلغك / (مجمّع خيارك + مبلغك)) × (إجمالي المجمّع + مبلغك) × (1 − العمولة).
-     • التوقعات تُقفل بعد 10 دقائق من بداية المباراة (القفل من السيرفر).
+     • التوقعات تُقفل عند بدء المباراة، وبعد 5 دقائق كحد أقصى (القفل من السيرفر).
      ============================================================ */
   var poolTimer = null;
 
@@ -1160,7 +1160,7 @@
     }
     if (!pp.open) {
       return '<div class="pd-po-f"><span>المجمّع $' + money(pp.totalPool) + ' · عمولة ' + feePct() + '%</span>' +
-        '<span class="pd-po-lock">مغلق بعد 10 دقائق</span></div>';
+        '<span class="pd-po-lock">التوقعات مغلقة</span></div>';
     }
     return '<div class="pd-po-f"><span>المجمّع $' + money(pp.totalPool) + ' · عمولة ' + feePct() + '%</span>' +
       '<span class="pd-po-open">' + (pp.closeAt ? ('يُقفل ' + hhmm(pp.closeAt)) : '') + '</span></div>';
@@ -1243,7 +1243,7 @@
     var lock = !pp.open;
     var bal = state.pBal;
     var balTxt = bal ? (bal.guest ? 'سجّل الدخول' : '$' + money(bal.balance)) : '…';
-    var statusTxt = pp.settled ? 'انتهت المباراة' : (lock ? 'التوقعات مقفلة' : 'تُقفل بعد 10 دقائق من البداية');
+    var statusTxt = pp.settled ? 'انتهت المباراة' : (lock ? 'التوقعات مغلقة' : 'تُقفل عند بدء المباراة');
     var picks = ['home', 'draw', 'away'].map(function (p) {
       var sel = Number((pp.pools || {})[p]) || 0;
       var mult = poolMult(pp, p);
@@ -1266,7 +1266,7 @@
         '<div class="pd-sh-ttl"><b' + (isLatin(codeOf(m.home) + codeOf(m.away)) ? ' dir="ltr"' : '') + '>' +
           esc(codeOf(m.home)) + ' <i>vs</i> ' + esc(codeOf(m.away)) + '</b>' +
           '<span>' + esc(m.league || '') + ' · ' + esc(statusTxt) + '</span></div>' +
-        (lock ? '<span class="pd-po-lock">مغلق بعد 10 دقائق</span>' : '') +
+        (lock ? '<span class="pd-po-lock">التوقعات مغلقة</span>' : '') +
       '</div>' +
       '<div class="pd-sh-body">' +
         '<div class="pd-lbl" style="margin-top:2px">اختر النتيجة</div>' +
@@ -1283,8 +1283,8 @@
         '<div class="pd-pb-rows"><span>عمولة المنصّة على المجمّع</span><b data-pb-fee>—</b></div>' +
         '<div style="height:10px"></div>' +
         '<button class="pd-cta" type="button" data-a="p-go"' + ((lock || state.pBusy) ? ' disabled' : '') + '>' +
-          (lock ? 'مغلق بعد 10 دقائق' : (state.pBusy ? 'جارٍ تثبيت التوقع…' : 'أكّد التوقع')) + '</button>' +
-        '<div class="pd-hint">كيف بيشتغل: مبلغك يدخل مجمّع النتيجة اللي اخترتها. بعد نهاية المباراة يُخصم من إجمالي المجمّع عمولة ' + feePct() + '%، والباقي يوزّع على أصحاب النتيجة الصحيحة بنسبة مبلغ كل واحد. إذا ما في ولا واحد اختار النتيجة الصحيحة، المجمّع كامل بيروح للمنصة (بلا استرجاع). وإذا أُلغيت المباراة، يرجع المبلغ كامل بلا عمولة. التوقعات تُقفل بعد 10 دقائق من بداية المباراة.</div>' +
+          (lock ? 'التوقعات مغلقة' : (state.pBusy ? 'جارٍ تثبيت التوقع…' : 'أكّد التوقع')) + '</button>' +
+        '<div class="pd-hint">كيف يعمل التوقّع: يُضاف مبلغك إلى مجمّع النتيجة التي اخترتها. عند انتهاء المباراة تُخصم عمولة ' + feePct() + '% من إجمالي المجمّع، ويُوزَّع الباقي على أصحاب النتيجة الصحيحة بنسبة مساهمة كل واحد منهم. إذا أُلغيت المباراة تُعاد المبالغ كاملة دون عمولة. تُقفل التوقعات عند بدء المباراة (وخلال 5 دقائق كحد أقصى).</div>' +
         myHtml +
       '</div>';
   }
@@ -1331,14 +1331,14 @@
       var locked = !pp.open;
       var ok = amt >= 1 && !locked && !state.pBusy;
       btn.disabled = !ok;
-      btn.textContent = locked ? 'مغلق بعد 10 دقائق' : (state.pBusy ? 'جارٍ تثبيت التوقع…' : (amt >= 1 ? 'أكّد التوقع · $' + money(amt) : 'أكّد التوقع'));
+      btn.textContent = locked ? 'التوقعات مغلقة' : (state.pBusy ? 'جارٍ تثبيت التوقع…' : (amt >= 1 ? 'أكّد التوقع · $' + money(amt) : 'أكّد التوقع'));
     }
   }
 
   function poolGo() {
     if (!state.pm || state.pBusy) return;
     var pp = state.pm.pp;
-    if (!pp || !pp.open) { toast('التوقعات مقفلة بعد 10 دقائق من بداية المباراة', 'err'); return; }
+    if (!pp || !pp.open) { toast('انتهى وقت التوقّع — تُقفل التوقعات عند بدء المباراة', 'err'); return; }
     var amt = Math.round((Number(state.pAmt) || 0) * 100) / 100;
     if (!(amt >= 1)) { toast('أدخل مبلغاً من ١ USDT وأكثر', 'err'); return; }
     if (state.pBal && state.pBal.guest) { toast('سجّل الدخول أولاً للتوقع', 'err'); return; }
@@ -1358,7 +1358,7 @@
       }).catch(function (e) {
         state.pBusy = false;
         var er = e.body && e.body.error;
-        if (er === 'predictions_locked') toast('التوقعات مقفلة بعد 10 دقائق من بداية المباراة', 'err');
+        if (er === 'predictions_locked') toast('انتهى وقت التوقّع — تُقفل التوقعات عند بدء المباراة', 'err');
         else if (er === 'insufficient_balance') toast('الرصيد المتاح غير كافٍ — اشحن USDT وحاول مرة تانية', 'err');
         else if (er === 'account_not_approved') toast('حسابك لسا بانتظار الموافقة', 'err');
         else if (er === 'amount_too_small') toast('أدخل مبلغاً من ١ USDT وأكثر', 'err');
