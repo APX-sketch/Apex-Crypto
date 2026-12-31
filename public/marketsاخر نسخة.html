@@ -41,6 +41,19 @@ html[data-theme=light] .hdr{background:linear-gradient(135deg,#ffffff,#eef1f6)}
 <link href="platform-experience.css?v=experience-12" rel="stylesheet"/>
 <script src="platform-experience.js?v=experience-12"></script>
 <link href="display-ui.css?v=20261212-1" rel="stylesheet"/><script src="display-ui.js?v=20261212-1"></script><script src="news-swipe-off.js?v=auth-brand-20261214-4"></script><script src="apx-brand-fix.js?v=auth-brand-20261214-4"></script><script src="apx-ico.js?v=auth-brand-20261214-4"></script>
+<style id="apex-pct-unified">
+/* ===== الشريط العلوي: ما يخفّي وراه شي (بدون تثبيت) — مربع البحث ما يتضارب معه ===== */
+body .hdr,body .hdr2{position:relative!important;top:auto!important}
+/* ===== شارات النسبة المئوية: نفس الشكل واللون بالرئيسية والأسواق (الوضع الداكن) ===== */
+html:not([data-theme="light"]) body #cmpBody tr td .pc,
+html:not([data-theme="light"]) body #mktBody .mrow .mpc{display:inline-block!important;min-width:76px!important;text-align:center!important;direction:ltr!important;
+  font-size:12.5px!important;font-weight:800!important;line-height:1.35!important;padding:4px 8px!important;border-radius:8px!important;
+  background:#141c2a!important;background-image:none!important;color:#8a94a3!important;box-shadow:none!important;border:0!important}
+html:not([data-theme="light"]) body #cmpBody tr td .pc.up,
+html:not([data-theme="light"]) body #mktBody .mrow .mpc.up{background:#0e2c1d!important;background-image:none!important;color:#4ade80!important}
+html:not([data-theme="light"]) body #cmpBody tr td .pc.dn,
+html:not([data-theme="light"]) body #mktBody .mrow .mpc.dn{background:#2c1116!important;background-image:none!important;color:#ff6b7a!important}
+</style>
 </head>
 <body>
 <style>
