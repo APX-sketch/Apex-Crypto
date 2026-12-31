@@ -483,7 +483,7 @@ function renderNotif(){
     if(day!==lastDay){html+='<div style="color:var(--muted);font-size:11.5px;font-weight:800;margin:10px 4px 7px">'+day+'</div>';lastDay=day;}
     var unread=!n.read;
     var isMoney=(n.kind||'')==='money';
-    var isAdmin=(n.kind||'')==='admin';
+    var isAdmin=(n.kind||'')==='admin'&&!n.system;
     var isHi=isMoney||isAdmin;
     var tagTxt=isMoney?'مالي':(isAdmin?'إدارة':'نظام');
     html+='<div style="display:flex;gap:10px;background:'+(unread?'var(--panel2)':'var(--panel)')+';border:1px solid var(--border);border-radius:12px;padding:12px 13px;margin-bottom:9px">'+
@@ -865,7 +865,7 @@ async function fetchServerRecords(){
 function walletIsAdmin(r){
  if(!r||r.userVisible===false||r.visibility==='internal')return true;
  const types=[r.type,r.kind,r.category,r.action,r.rawKind,r.rawType].filter(Boolean).join(' ').toLowerCase();
- if(/(^|[\s_])admin([\s_]|$)|^adm_[cd]$|balance_adjust|wallet_correct|setbalances|applydeltas|manual_adjust|^adjust$|^adj$/.test(types))return true;
+ if(/(^|[\s_])admin([\s_]|$)|^adm_[cd]$|balance_adjust|wallet_correct|setbalances|applydeltas|manual_adjust|^adjust$|^adj$|^seal$|^other$/.test(types))return true;
  const origin=[r.counterparty,r.fromName,r.from,r.source,r.note,r.memo].filter(Boolean).join(' ');
  return /الإدارة|من الإدارة|تعديل رصيد يدوي|تصحيح محفظة من الإدارة|شحن رصيد من الإدارة|\bADMIN\b|\bCOMMISSION\b/i.test(origin);
 }
@@ -890,7 +890,8 @@ function normRecord(x){
 async function loadRecords(){
   var body=$('recBody');if(body&&!body.querySelector('.recrow'))body.innerHTML='<div class="recempty">… جارِ التحميل</div>';
   var srv=await fetchServerRecords();
-  var rows=srv.map(normRecord); /* سجلات الإدارة تظهر للمستخدم أيضاً (طلب المستخدم) */
+  /* سجلات الإدارة (إضافة/خصم/تعديل/تسوية) لا تظهر للمستخدم نهائياً */
+  var rows=srv.map(normRecord).filter(function(r){return !walletIsAdmin(r);});
   var merged=rows;
   var seen={};merged=merged.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;});
   merged.sort(function(a,b){return b.ts-a.ts;});
@@ -908,7 +909,9 @@ var REC_META={
   copy:{label:'نسخ التداول',svg:'<path d="M8 8h11v11H8zM5 16V5h11"/>'},
   predict:{label:'توقّع',svg:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2"/>'},
   admin:{label:'تعديل إداري',svg:'<path d="M12 3l8 4v6c0 5-4 7-8 8-4-1-8-3-8-8V7z"/>'},
-  adjust:{label:'تسوية رصيد',svg:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'}
+  adjust:{label:'تسوية رصيد',svg:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'},
+  freeze:{label:'تجميد الرصيد',svg:'<path d="M12 2v20M4 6l16 12M20 6L4 18"/>'},
+  unfreeze:{label:'فك التجميد',svg:'<path d="M12 2v20M4 6l16 12M20 6L4 18"/>'}
 };
 function recMeta(type){
   var m=REC_META[type]||REC_META.adjust;
@@ -922,6 +925,7 @@ function recMatch(r){
   if(REC_FILTER==='trade')return r.type==='trade'||r.type==='copy'||r.type==='predict';
   return r.type===REC_FILTER;
 }
+function recNoAdmin(r){return !!r&&r.type!=='admin'&&r.type!=='adjust'&&r.type!=='other'&&!walletIsAdmin(r);}
 function recCls(r){if(Math.abs(r.amt)<1e-12)return 'xf';return r.amt>0?'dep':'wd';}
 function recAmtStr(r,dp){
   var value=Math.abs(r.amt);var precision=value>0&&value<Math.pow(10,-dp)?8:dp;var rounded=Number(value.toFixed(precision));
@@ -931,10 +935,10 @@ function fmtTime(ts){try{return new Date(ts).toLocaleString('en-GB',{year:'numer
 function statusTxt(s){if(/done|success|complete|ok|approved|confirm/.test(s))return {t:'مكتمل',c:'ok'};if(/pend|wait|review|process/.test(s))return {t:'قيد المعالجة',c:'pend'};if(/reject|fail|cancel|decline/.test(s))return {t:'مرفوض',c:''};return {t:'',c:''};}
 function renderRecords(){
   var body=$('recBody');if(!body)return;
-  var rows=REC_DATA.filter(recMatch);
+  var rows=REC_DATA.filter(recMatch).filter(recNoAdmin);
   if(!rows.length){body.innerHTML='<div class="recempty">لا توجد سجلات '+(REC_FILTER==='all'?'بعد':'في هذا القسم')+'</div>';return;}
   body.innerHTML=rows.map(function(r){
-    var m=recMeta(r.type),st=statusTxt(r.status);
+    var m=recMeta(r.type),st=(r.type==='freeze'||r.type==='unfreeze')?{t:'',c:''}:statusTxt(r.status);
     var amtStr=recAmtStr(r,r.cur==='USDT'?2:6);
     return '<div class="recrow '+recCls(r)+'" data-w-dynamic="showRecDetail" data-w-value="'+esc(String(r.id).replace(/'/g,''))+'"><span class="ri"><svg viewBox="0 0 24 24" stroke="currentColor">'+m.svg+'</svg></span>'+
       '<div class="rt"><b>'+m.label+'</b><span>'+(r.note?esc(r.note)+' · ':'')+fmtTime(r.ts)+'</span></div>'+
@@ -944,7 +948,7 @@ function renderRecords(){
 /* ===== تفاصيل العملية ===== */
 function showRecDetail(id){
   var r=null;for(var i=0;i<REC_DATA.length;i++){if(String(REC_DATA[i].id).replace(/'/g,'')===id){r=REC_DATA[i];break;}}
-  if(!r)return;var m=recMeta(r.type),st=statusTxt(r.status);
+  if(!r)return;var m=recMeta(r.type),st=(r.type==='freeze'||r.type==='unfreeze')?{t:'',c:''}:statusTxt(r.status);
   var cls=r.amt>0?'pos':(r.amt<0?'neg':'');
   var amtStr=recAmtStr(r,r.cur==='USDT'?2:8);
   var rows=[['النوع',esc(m.label),''],['المبلغ',mask(amtStr),cls],['العملة',esc(r.cur),''],['الحالة',st.t||'—',st.c==='ok'?'pos':''],['التاريخ والوقت',fmtTime(r.ts),'']];
@@ -969,7 +973,7 @@ function csvCell(v){
   return v;
 }
 function exportRecords(){
-  var rows=REC_DATA.filter(recMatch);
+  var rows=REC_DATA.filter(recMatch).filter(recNoAdmin);
   if(!rows.length){toast('لا توجد سجلات للتصدير');return;}
   var head=['التاريخ','النوع','المبلغ','العملة','الحالة','الطرف الآخر','العنوان','ملاحظة','المعرّف'];
   var lines=[head.map(csvCell).join(',')];

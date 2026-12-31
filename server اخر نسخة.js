@@ -5827,7 +5827,7 @@ app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportRe
    نظام توقعات المباريات (Pool) — مراهنة مجمّعة 1X2 فوق بطاقات «توقّع» نفسها:
    • الخيارات: home (فوز الفريق الأول) / draw (تعادل) / away (فوز الفريق الثاني).
    • كل توقّع يخصم من رصيد USDT الفعلي (نفس kv_store + wx_ledger/wx_balances/wallets).
-   • تُقفل التوقعات تلقائياً عند kickoff_at + 10 دقائق أو عند locked/finished/void — المنع من السيرفر (409 predictions_locked).
+   • تُقفل التوقعات فوراً عند بدء المباراة (live) أو عند kickoff_at + 5 دقائق كحد أقصى أو عند locked/finished/void — المنع من السيرفر (409 predictions_locked).
    • التسوية: total_pool → fee_amount = round(total_pool × fee_rate) → payout_pool يوزّع على أصحاب الخيار الفائز
      بنسبة (stake / winning_pool) × payout_pool. لا فائز (winning_pool = 0) → كامل المجمّع للمنصة (fee_amount = total_pool, payout_pool = 0). إلغاء المباراة (void) → إرجاع كامل بلا عمولة.
    • عمولة المنصة تُسجّل في prediction_pool_admin_fees (match_id, total_pool, fee_rate, fee_amount, created_at).
@@ -5835,7 +5835,7 @@ app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportRe
    ===== PREDICT_POOL_END ===== */
 {
   const PP_SOURCE = 'http://127.0.0.1:' + PORT;
-  const PP_LOCK_GRACE_MS = 10 * 60 * 1000;      // قفل التوقعات بعد 10 دقائق من البداية
+  const PP_LOCK_GRACE_MS = 5 * 60 * 1000;       // قفل التوقعات بعد 5 دقائق كحد أقصى من البداية (والقفل الفوري عند بدء المباراة)
   const PP_MIN_UNITS = 100000000n;              // 1 USDT
   const PP_MAX_UNITS = 1000000000000n * 100000000n;
   const PP_PICKS = ['home', 'draw', 'away'];
@@ -5944,6 +5944,7 @@ app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportRe
     if (row.settled_at) return true;
     const st = String(row.status || '');
     if (st === 'locked' || st === 'finished' || st === 'void') return true;
+    if (st === 'live') return true;               // المباراة بدأت → إيقاف الدخول فوراً
     const ko = Number(row.kickoff_at) || 0;
     return ko > 0 && (now || Date.now()) >= ko + PP_LOCK_GRACE_MS;
   }
