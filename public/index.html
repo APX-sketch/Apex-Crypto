@@ -499,6 +499,30 @@ body .hdr2{padding-top:16px!important}
 body .hsearch .hs-ic{width:26px!important;height:26px!important;border-radius:9px!important;display:flex!important;align-items:center!important;justify-content:center!important}
 body .hsearch .hs-ic svg{width:16px!important;height:16px!important;stroke:#231a02!important;stroke-width:2.6!important;fill:none!important;stroke-linecap:round!important}
 </style>
+<style id="home-price-clarity">
+/* ===== الأرقام والأسعار في جدول الرئيسية: نفس خط وتنسيق صفحة الأسواق ===== */
+body .cmp-tbl{font-family:'Segoe UI',Tahoma,'Noto Sans Arabic','Noto Kufi Arabic',system-ui,-apple-system,sans-serif!important;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
+body .cmp-tbl .pair-title,body .cmp-tbl .pair-title b{font-size:14.5px!important;font-weight:800!important;line-height:1.35!important}
+body .cmp-tbl .pair-title .pair-base{font-size:14.5px!important;font-weight:800!important;line-height:1.35!important;color:var(--txt)!important}
+body .cmp-tbl .pair-title .pair-quote{font-size:12px!important;font-weight:600!important;color:var(--muted)!important}
+body .cmp-tbl .coin-name{font-size:11px!important;font-weight:600!important}
+body .cmp-tbl .home-volume{font-size:10.5px!important;font-weight:500!important}
+body .cmp-tbl td .px{font-size:14px!important;font-weight:800!important;font-variant-numeric:tabular-nums!important;white-space:nowrap!important}
+body .cmp-tbl .price-unit{font-size:10.5px!important;font-weight:500!important;margin-top:3px!important;font-variant-numeric:tabular-nums!important}
+/* لون السعر مثل صفحة الأسواق: لون النص العادي، وميض أخضر/أحمر ١٠ ثوانٍ عند الحركة ثم يرجع طبيعي */
+:root{--flash-up:#0ecb81;--flash-dn:#f6465d;--flash-flat:#eaecef}
+html[data-theme="light"]{--flash-up:#0a8a52;--flash-dn:#c62840;--flash-flat:#0b1220}
+html[data-cpref="reverse"]{--flash-up:#f6465d;--flash-dn:#0ecb81}
+html[data-theme="light"][data-cpref="reverse"]{--flash-up:#c62840;--flash-dn:#0a8a52}
+body .cmp-tbl td .px{color:var(--flash-flat)!important;text-shadow:none;transition:color .35s ease}
+body .cmp-tbl td .px.up,body .cmp-tbl td .px.dn{color:var(--flash-flat)!important}
+body .cmp-tbl td .px.up{animation:homePxUp 10s cubic-bezier(.2,.7,.3,1) both!important}
+body .cmp-tbl td .px.dn{animation:homePxDn 10s cubic-bezier(.2,.7,.3,1) both!important}
+body .cmp-tbl td .px.eq{animation:none!important}
+@keyframes homePxUp{0%{color:var(--flash-up)}90%{color:var(--flash-up)}100%{color:var(--flash-flat)}}
+@keyframes homePxDn{0%{color:var(--flash-dn)}90%{color:var(--flash-dn)}100%{color:var(--flash-flat)}}
+</style>
 </head>
 <body>
 <!-- ===== HEADER ===== -->
