@@ -11,7 +11,7 @@
 <style>
 :root{
   --bg:#0b0e11;--panel:#141920;--panel2:#1c232c;--border:#252d38;
-  --txt:#eef2f6;--muted:#8a94a3;--gold1:#f8d979;--gold2:#e0a615;
+  --txt:#eef2f6;--muted:#8a94a3;--gold1:#f2c14e;--gold2:#d0950a;
   --green:#0ecb81;--red:#f6465d;
 }
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -29,12 +29,12 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
 .icobtn svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9}
 /* ===== شريط البحث المميّز ===== */
 .hs-wrap{position:relative;flex:1;min-width:0}
-.hsearch{position:relative;display:flex;align-items:center;gap:9px;height:46px;padding:0 8px 0 10px;
-  border-radius:16px;overflow:hidden;
+.hsearch{position:relative;display:flex;align-items:center;gap:8px;height:38px;padding:0 6px 0 8px;
+  border-radius:12px;overflow:hidden;
   background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.012)),var(--panel2);
-  box-shadow:0 8px 20px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.06);
+  box-shadow:0 4px 12px rgba(0,0,0,.24),inset 0 1px 0 rgba(255,255,255,.06);
   transition:box-shadow .25s ease,transform .25s ease}
-.hsearch::before{content:'';position:absolute;inset:0;border-radius:16px;padding:1px;pointer-events:none;
+.hsearch::before{content:'';position:absolute;inset:0;border-radius:12px;padding:1px;pointer-events:none;
   background:linear-gradient(135deg,rgba(224,166,21,.70),rgba(255,255,255,.14) 45%,rgba(224,166,21,.38));
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
   -webkit-mask-composite:xor;mask-composite:exclude;opacity:.55;transition:opacity .25s}
@@ -43,22 +43,22 @@ body{font-family:'Segoe UI',Tahoma,system-ui,sans-serif;background:var(--bg);col
   animation:hsSweep 6.5s ease-in-out infinite}
 @keyframes hsSweep{0%,70%{left:-50%}86%,100%{left:120%}}
 .hsearch:focus-within{transform:translateY(-1px);
-  box-shadow:0 12px 26px rgba(0,0,0,.38),0 0 0 3px rgba(224,166,21,.12),inset 0 1px 0 rgba(255,255,255,.08)}
+  box-shadow:0 8px 18px rgba(0,0,0,.30),0 0 0 3px rgba(224,166,21,.12),inset 0 1px 0 rgba(255,255,255,.08)}
 .hsearch:focus-within::before{opacity:1}
-.hs-ic{width:28px;height:28px;border-radius:10px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+.hs-ic{width:24px;height:24px;border-radius:8px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
   background:linear-gradient(135deg,rgba(248,217,121,.97),rgba(224,166,21,.97));
   box-shadow:0 3px 10px rgba(224,166,21,.35);transition:transform .25s ease}
-.hs-ic svg{width:15px;height:15px;stroke:#231a02;fill:none;stroke-width:2.4;stroke-linecap:round}
+.hs-ic svg{width:13px;height:13px;stroke:#231a02;fill:none;stroke-width:2.4;stroke-linecap:round}
 .hsearch:focus-within .hs-ic{transform:scale(1.07) rotate(-5deg)}
 .hsearch input{flex:1;min-width:0;background:none;border:0;color:var(--txt);font-family:inherit;
-  font-size:13.5px;font-weight:600;outline:none;letter-spacing:.1px}
+  font-size:13px;font-weight:600;outline:none;letter-spacing:.1px}
 .hsearch input::placeholder{color:#6a7484;font-weight:600}
-.hs-clear{flex:0 0 auto;width:22px;height:22px;border-radius:50%;border:0;background:rgba(255,255,255,.10);
+.hs-clear{flex:0 0 auto;width:20px;height:20px;border-radius:50%;border:0;background:rgba(255,255,255,.10);
   display:none;align-items:center;justify-content:center;cursor:pointer;padding:0}
 .hs-clear.on{display:flex}
 .hs-clear svg{width:11px;height:11px;stroke:var(--muted);fill:none;stroke-width:2.6;stroke-linecap:round}
-.hs-key{flex:0 0 auto;font-size:10px;font-weight:900;color:var(--muted);border:1px solid var(--border);
-  border-radius:7px;padding:3px 6px;line-height:1;background:rgba(255,255,255,.03)}
+.hs-key{flex:0 0 auto;font-size:9.5px;font-weight:900;color:var(--muted);border:1px solid var(--border);
+  border-radius:6px;padding:2px 5px;line-height:1;background:rgba(255,255,255,.03)}
 .hsearch.hasq .hs-key{display:none}
 .hs-scrim{position:fixed;inset:0;background:rgba(3,6,11,.58);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);
   z-index:44;opacity:0;pointer-events:none;transition:opacity .18s ease}
@@ -457,7 +457,28 @@ body .cmp-tbl td .px{font-size:13.5px!important;padding-inline:0!important}
 body .cmp-tbl .price-unit{font-size:10px!important;margin-top:3px!important;color:var(--muted)}
 body .cmp-tbl .pc{font-size:13.5px!important;padding-inline:5px!important}
 body #supFab{display:flex!important}body #supDot{display:none!important}
-</style><link rel="stylesheet" href="apex-pages-theme.css?v=pages-1"><script src="apx-brand-fix.js?v=auth-brand-20261214-4"></script><script src="apx-ico.js?v=auth-brand-20261214-4"></script></head>
+</style><link rel="stylesheet" href="apex-pages-theme.css?v=pages-1"><script src="apx-brand-fix.js?v=auth-brand-20261214-4"></script><script src="apx-ico.js?v=auth-brand-20261214-4"></script><style id="home-match-markets">
+/* ===== أيقونة البحث: نفس الذهبي المغمّق بالوضع الداكن فقط (الفاتح كما هو) ===== */
+html:not([data-theme="light"]) .hs-ic{background:linear-gradient(135deg,var(--gold1),var(--gold2))}
+/* ===== جدول الرئيسية = نفس خط/سماكة صفحة الأسواق ===== */
+body .cmp-tbl thead th{font-size:11.5px!important;font-weight:800!important;color:var(--muted)!important;padding-block:9px!important}
+body .cmp-tbl .market-sort-group{display:inline-flex!important;align-items:center!important;gap:12px!important}
+body .cmp-tbl .market-sort{background:transparent!important;border:0!important;padding:0!important;font-family:inherit!important;cursor:pointer;font-size:11.5px!important;font-weight:800!important;color:var(--muted)}
+body .cmp-tbl .market-sort.on{color:var(--gold2)!important}
+body .cmp-tbl .pair-title{font-size:14px!important;font-weight:800!important;line-height:1.4!important}
+body .cmp-tbl .pair-title b{font-size:14px!important;font-weight:800!important}
+body .cmp-tbl .pair-title span{font-size:11px!important;font-weight:700!important;color:var(--muted)!important}
+body .cmp-tbl .coin-name,body .cmp-tbl .home-volume{font-size:11px!important;font-weight:700!important;line-height:1.35!important;color:var(--muted)!important}
+body .cmp-tbl td .px{font-size:14px!important;font-weight:800!important}
+body .cmp-tbl .price-unit{font-size:10px!important;font-weight:700!important}
+/* شارات النسبة المئوية: نفس ألوان وشكل صفحة الأسواق */
+body .cmp-tbl td:nth-child(3){padding-inline:4px!important}
+body .cmp-tbl td .pc{display:inline-block!important;min-width:70px!important;text-align:center!important;direction:ltr!important;
+  font-size:12.5px!important;font-weight:800!important;line-height:1.35!important;padding:4px 8px!important;border-radius:8px!important;
+  background:var(--panel2)!important;color:var(--muted)!important}
+body .cmp-tbl td .pc.up{color:#04180f!important;background:linear-gradient(90deg,#0ecb81,#0a9d64)!important}
+body .cmp-tbl td .pc.dn{color:#fff!important;background:linear-gradient(90deg,#f6465d,#c62b40)!important}
+</style></head>
 <body>
 <!-- ===== HEADER ===== -->
 <div class="hdr">
