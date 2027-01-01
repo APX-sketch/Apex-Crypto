@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   var EL = ['balAmt', 'balUsd'];
-  var CACHE_KEY = 'apex_bal_last_v1';
+  var CACHE_KEY = 'apex_bal_last_v2';
   var value = null, token = '', timer = null, flight = null, asOf = 0, reverting = false;
 
   function readToken() { try { var s = JSON.parse(localStorage.getItem('skygo_session') || '{}'); return s.token || localStorage.getItem('apex_token') || ''; } catch (e) { return ''; } }
@@ -38,7 +38,9 @@
       .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { if (!r.ok || !d || d.ok !== true) throw new Error('summary_unavailable'); return d; }); })
       .then(function (d) {
         if (t !== readToken()) return;
-        var v = Object.prototype.hasOwnProperty.call(d, 'displayTotalUsd') ? d.displayTotalUsd : (d.totalUsd != null ? d.totalUsd : null);
+        /* إجمالي الأصول الشامل: فوري + عقود + أسهم + توقّعات (نفس رقم المحفظة) */
+        var v = (d.grandTotalUsd != null && isFinite(Number(d.grandTotalUsd))) ? Number(d.grandTotalUsd)
+              : (Object.prototype.hasOwnProperty.call(d, 'displayTotalUsd') ? d.displayTotalUsd : (d.totalUsd != null ? d.totalUsd : null));
         if (v !== null && isFinite(Number(v)) && !(d.asOf && d.asOf < asOf)) { value = Number(v); asOf = Number(d.asOf) || Date.now(); saveCache(); }
         paint();
       })

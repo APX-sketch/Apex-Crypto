@@ -711,9 +711,13 @@ function renderOverview(){
   if(typeof renderFrozen==='function')renderFrozen();
   var s=spotTotal(),f=futTotal(),futOk=Number.isFinite(f);var total=s+(futOk?f:0);var _miss=MISSING_VALUATION.slice();if(!futOk)_miss.push('العقود');var _note=$('valNote');if(!_note){_note=document.createElement('p');_note.id='valNote';_note.setAttribute('role','status');$('ovBig').closest('.hero').after(_note);}
   if(WALLET_SUMMARY){s=WALLET_SUMMARY.spotUsd;f=WALLET_SUMMARY.futuresUsd;total=WALLET_SUMMARY.displayTotalUsd??WALLET_SUMMARY.totalUsd;_miss=WALLET_SUMMARY.missingPrices.slice();if(f===null)_miss.push('العقود');var ref=Object.keys(WALLET_SUMMARY.prices).filter(c=>WALLET_SUMMARY.prices[c].status==='reference');_note.textContent=(WALLET_SUMMARY.displayBasis==='priced_assets_only'?'تقييم جزئي للأصول المسعّرة فقط. ':'')+(_miss.length?'لم يكتمل تقييم: '+_miss.join('، ')+'. ':'')+(ref.length?'تقييم مرجعي بالدولار: '+ref.join('، ')+'؛ ليس سعراً لتنفيذ التداول. ':'')+(WALLET_SUMMARY.status==='stale'?'بعض الأسعار من آخر تحديث متاح.':'');_note.hidden=!_note.textContent;}else total=null;
-  /* إجمالي الأصول = الفوري + العقود + الأسهم (الأسهم تُضاف هنا فقط — تبويب الفوري والعقود كل واحد برصيده) */
-  var stkUsd=(STK_USD!==null&&Number.isFinite(STK_USD))?STK_USD:0;
-  if(total!==null&&Number.isFinite(total)&&stkUsd>0)total+=stkUsd;
+  /* إجمالي الأصول الشامل = الفوري + العقود + الأسهم + التوقّعات المفتوحة (نفس رقم الصفحة الرئيسية).
+     السيرفر يرسل grandTotalUsd جاهزاً؛ ولو ما وصل (نسخة قديمة) نرجع لجمع الأسهم محلياً كما كان. */
+  var _grand=(WALLET_SUMMARY&&WALLET_SUMMARY.grandTotalUsd!=null&&Number.isFinite(Number(WALLET_SUMMARY.grandTotalUsd)))?Number(WALLET_SUMMARY.grandTotalUsd):null;
+  var stkUsd=(WALLET_SUMMARY&&WALLET_SUMMARY.stocksUsd!=null&&Number.isFinite(Number(WALLET_SUMMARY.stocksUsd)))?Number(WALLET_SUMMARY.stocksUsd):((STK_USD!==null&&Number.isFinite(STK_USD))?STK_USD:0);
+  var predUsd=(WALLET_SUMMARY&&WALLET_SUMMARY.predictUsd!=null&&Number.isFinite(Number(WALLET_SUMMARY.predictUsd)))?Number(WALLET_SUMMARY.predictUsd):0;
+  if(_grand!==null)total=_grand;
+  else if(total!==null&&Number.isFinite(total)&&stkUsd>0)total+=stkUsd;
   if(STK_ERR&&total!==null&&Number.isFinite(total)){_note.textContent=(_note.textContent?_note.textContent+' ':'')+'تعذّر تقييم الأسهم.';_note.hidden=false;}
   paintDisplayCur();
   var _cur=DISPLAY_CUR,_rate=displayRate(_cur),_amt=(total!==null&&Number.isFinite(total)&&_rate)?total/_rate:null;
@@ -736,7 +740,9 @@ function renderOverview(){
     if((!rows.length&&!(stkUsd>0))||!Number.isFinite(total)||total<=0){bar.innerHTML='<span style="width:100%;background:var(--panel2)"></span>';leg.innerHTML='';}
     else{
       var priced=rows.filter(r=>r.val!==null&&Number.isFinite(r.val)&&r.val>0);
-      if(stkUsd>0)priced=priced.concat([{c:'الأسهم',val:stkUsd}]).sort(function(a,b){return b.val-a.val;});
+      if(predUsd>0)priced=priced.concat([{c:'التوقعات',val:predUsd}]);
+      if(stkUsd>0)priced=priced.concat([{c:'الأسهم',val:stkUsd}]);
+      priced=priced.sort(function(a,b){return b.val-a.val;});
       var distTotal=priced.reduce((a,r)=>a+r.val,0);
       var top=priced.slice(0,7),others=priced.slice(7).reduce(function(a,r){return a+r.val;},0);
       var segs=top.map(function(r,i){return{c:r.c,val:r.val,col:DIST_COLORS[i%DIST_COLORS.length]};});

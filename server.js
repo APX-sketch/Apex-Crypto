@@ -3123,6 +3123,8 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
 
 // ---- توقّعات المباريات (توقّع): قراءة فقط من مصدر مجاني + محفظة المنصّة لكل رصيد ----
 // كاش يومي/جداول على القرص: طلب واحد لكل يوم، ولا كتابة إلا عند تنفيذ أمر أو تسوية.
+// قيمة مراكز التوقّع المفتوحة (تُضبط من جسر محفظة التوقّعات أدناه) — تُستخدم في «إجمالي الأصول الشامل»
+let predictOpenPositionsUsdFn = null;
 /* ===== PREDICT_WALLET_BRIDGE_START =====
    صفحة «توقّع» ↔ محفظة المنصّة (رصيد USDT نفسه لا رصيد منفصل):
    • الشراء يخصم من رصيد USDT فوراً ويسجّل حركة في سجل المحفظة.
@@ -3145,6 +3147,19 @@ app.get('/api/stock-logo/:sym', async (req,res)=>{
     } catch (e) { pdwState = { positions: [], trades: [] }; }
     return pdwState;
   }
+  /* قيمة مراكز التوقّع المفتوحة (بالتكلفة المتبقية) — تدخل في إجمالي أصول الحساب */
+  predictOpenPositionsUsdFn = function (uid) {
+    try {
+      const st = pdwLoad(); let v = 0;
+      for (const p of st.positions) {
+        if (String(p.userId) !== String(uid)) continue;
+        if (String(p.status) !== 'open') continue;
+        const cost = Number(p.amount) || 0, soldP = Number(p.soldProceeds) || 0;
+        v += Math.max(0, cost - soldP);
+      }
+      return Math.round(v * 100) / 100;
+    } catch (e) { return 0; }
+  };
   function pdwSave() {
     if (pdwSaveTimer) return;
     pdwSaveTimer = setTimeout(function () {
@@ -5213,10 +5228,18 @@ async function readWalletSummary(user,attempt=0) {
     const displayTotalUsd=totalUsd!==null?totalUsd:pricedSpotUsd+(Number.isFinite(futuresUsd)?futuresUsd:Number.isFinite(nativeFutures.walletBalance)?nativeFutures.walletBalance:0);
     const displayBasis=totalUsd!==null?'marked_equity':'priced_assets_only';
     const status = missing.length || nativeFutures.equity===null ? 'incomplete' : (refreshFailed || staleSymbols.length ? 'stale' : 'ok');
-    const data = { ok: true, version: 'wallet-summary-1', status, asOf: Date.now(),
+    // إجمالي الأصول الشامل: الفوري + العقود + الأسهم + التوقّعات المفتوحة (نفس رقم الرئيسية والمحفظة)
+    let stocksUsd = 0, predictUsd = 0;
+    try { stocksUsd = await stocksEquityUsd(user.id); } catch (e) { stocksUsd = 0; }
+    try { predictUsd = await predictHoldingsUsd(user.id); } catch (e) { predictUsd = 0; }
+    const grandBase = Number.isFinite(Number(displayTotalUsd)) ? Number(displayTotalUsd) : 0;
+    const grandTotalUsd = Math.round((grandBase + Number(stocksUsd || 0) + Number(predictUsd || 0)) * 1e8) / 1e8;
+    const data = { ok: true, version: 'wallet-summary-2', status, asOf: Date.now(),
+      stocksUsd: Number(stocksUsd) || 0, predictUsd: Number(predictUsd) || 0, grandTotalUsd: grandTotalUsd,
+      grandParts: { spotUsd: spotUsd, futuresUsd: futuresUsd, stocksUsd: Number(stocksUsd) || 0, predictUsd: Number(predictUsd) || 0 },
       balances, locked:lockedBalances(user.id), futures, futuresState:futuresReadError?null:nativeFutures, futuresStatus:futuresReadError?'unavailable':'ok', coinMetadata, pricedSpotUsd, prices: quotes, spotUsd, futuresUsd, totalUsd, displayTotalUsd, displayBasis, futuresWalletUsd, futuresAvailable:nativeFutures.cash, futuresLocked:nativeFutures.lockedMargin, futuresReserved:nativeFutures.reservedMargin, futuresUnrealizedPnl:nativeFutures.unrealizedPnl,
       missingPrices: missing, staleSymbols,
-      scope: 'server_spot_plus_futures_balances_plus_apx',
+      scope: 'grand_total_spot_futures_stocks_predictions',
       localFuturesPositionsIncluded: false,
       futuresSettlementEnabled: !futuresReadError, futuresReconciliationRequired: !!futuresReadError,
       valuationBasis: 'server_spot_plus_database_futures_equity' };
@@ -5321,19 +5344,57 @@ async function stockHoldingsValueUsd(uid) {
   _stkValCache.set(ck, { at: Date.now(), v: v });
   return v;
 }
-// صافي أصول الحساب = الفوري + العقود (حسابها الحقيقي لا نسخة قديمة) + الأسهم.
-async function equityNow(uid) {
-  let spot = 0, fut = 0, stk = 0;
+// قيمة الأسهم بنفس مصدر تبويب «الأسهم» في المحفظة (/api/stocks/trade/portfolio)
+// حتى يطابق رقمُ «إجمالي الأصول» ما يراه المستخدم في المحفظة بالضبط، ومع فشل النداء الداخلي نرجع للحساب المحلي.
+const _stkEqCache = new Map();
+async function stocksEquityUsd(uid) {
+  const ck = String(uid);
+  const hit = _stkEqCache.get(ck);
+  if (hit && Date.now() - hit.at < 10000) return hit.v;
+  let v = null;
+  try {
+    const tok = stockInternalToken(uid);
+    if (tok) {
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+      let r;
+      try { r = await fetch('http://127.0.0.1:' + PORT + '/api/stocks/trade/portfolio', { signal: ctl.signal, headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' } }); }
+      finally { clearTimeout(tm); }
+      if (r && r.ok) { const j = await r.json().catch(() => null); const h = j && j.summary ? Number(j.summary.holdingsValueUsd) : NaN; if (Number.isFinite(h)) v = h; }
+    }
+  } catch (e) { v = null; }
+  if (v === null) { try { v = await stockHoldingsValueUsd(uid); } catch (e) { v = 0; } }
+  v = Math.max(0, Number(v) || 0);
+  if (_stkEqCache.size > 600) _stkEqCache.delete(_stkEqCache.keys().next().value);
+  _stkEqCache.set(ck, { at: Date.now(), v: v });
+  return v;
+}
+// أموال المستخدم في التوقّعات: مبالغ مجمّع التوقعات المفتوحة (pending) + تكلفة مراكز التوقّع القديمة المفتوحة
+async function predictHoldingsUsd(uid) {
+  let v = 0;
+  try {
+    const [[r]] = await pool.query("SELECT COALESCE(SUM(amount),0) AS s FROM prediction_pool_bets WHERE user_id=? AND status='pending'", [String(uid)]);
+    v += Number(r && r.s) || 0;
+  } catch (e) {}
+  try { if (typeof predictOpenPositionsUsdFn === 'function') v += Number(predictOpenPositionsUsdFn(uid)) || 0; } catch (e) {}
+  return Math.round(v * 1e8) / 1e8;
+}
+// صافي أصول الحساب الشامل = الفوري + العقود (حسابها الحقيقي لا نسخة قديمة) + الأسهم + التوقّعات المفتوحة.
+// كل دولار في المنصّة: الفوري والعقود والأسهم والتوقّعات، بنفس الدالة للرئيسية والمحفظة وأرباح اليوم.
+async function grandEquity(uid) {
+  let spot = 0, fut = 0, stk = 0, pred = 0;
   try { const u = store.findUserById(String(uid)); spot = valueUsd((u && u.balances) || {}); } catch (e) {}
   try {
     const st = await futuresService.state(uid);
     const eq = st && st.equity != null ? Number(st.equity) : NaN;
     if (Number.isFinite(eq)) fut = eq; else fut = valueUsd(futuresBalances(uid));
   } catch (e) { try { fut = valueUsd(futuresBalances(uid)); } catch (_) {} }
-  try { stk = await stockHoldingsValueUsd(uid); } catch (e) {}
-  const t = spot + fut + stk;
-  return isFinite(t) ? +t.toFixed(8) : 0;
+  try { stk = await stocksEquityUsd(uid); } catch (e) {}
+  try { pred = await predictHoldingsUsd(uid); } catch (e) {}
+  const R = (n) => Math.round((Number(n) || 0) * 1e8) / 1e8;
+  spot = R(spot); fut = R(fut); stk = R(stk); pred = R(pred);
+  return { spotUsd: spot, futuresUsd: fut, stocksUsd: stk, predictUsd: pred, totalUsd: R(spot + fut + stk + pred) };
 }
+async function equityNow(uid) { return (await grandEquity(uid)).totalUsd; }
 async function pnlPrune(uid) {
   // سجلّ اللقطات على مستويين: لقطة كل دقيقتين لآخر 14 يوماً، ثم لقطة واحدة (آخر اليوم) لكل يوم حتى 400 يوم.
   try {
@@ -5388,6 +5449,29 @@ async function pnlFlowsSince(uid, since, ev) {
     }
     return false;
   };
+  // 0) دفتر الأستاذ: يُقرأ مرة واحدة، ومنه نستخرج «الحركات الداخلية» (فوري ↔ عقود ↔ أسهم ↔ توقّع ↔ نسخ).
+  //    أي حركة داخلية تُطابق مبلغاً/وقتاً لحركة في سجل المعاملات لا تُحتسب إيداعاً ولا سحباً.
+  let lrows = [];
+  try { await ledger.ensure(); lrows = (await ledger.historyOf(String(uid), 800)) || []; } catch (e) { lrows = []; }
+  const INTERNAL_KINDS = { fut: 1, xfer: 1, conv: 1, trade: 1, copy: 1, fee: 1, adj: 1,
+    pred_pool_bet: 1, pred_pool_win: 1, pred_pool_refund: 1 };
+  const internalMoves = [];
+  for (const l of lrows) {
+    const ts = Number(l.created_at || l.createdAt || l.at || 0);
+    if (!ts || ts < since - 180000) continue;
+    if (!INTERNAL_KINDS[String(l.kind || '')]) continue;
+    const a = Math.abs(Number(l.amount) || 0); if (!(a > 0)) continue;
+    internalMoves.push({ cur: String(l.currency || 'USDT').toUpperCase(), amt: a, ts: ts });
+  }
+  const isInternalMove = (cur, amt, ts) => {
+    for (let i = 0; i < internalMoves.length; i++) {
+      const m = internalMoves[i];
+      if (m.cur !== cur) continue;
+      if (Math.abs(m.amt - amt) > 1e-6) continue;
+      if (Math.abs(m.ts - (ts || 0)) <= 180000) return true;
+    }
+    return false;
+  };
   // 1) ودائع المخزن (إيداع/شحن إدارة) → داخلة
   try {
     for (const d of (store.getDeposits(String(uid)) || [])) {
@@ -5403,20 +5487,19 @@ async function pnlFlowsSince(uid, since, ev) {
       const ts = pnlRecTs(t); if (!ts || ts < since) continue;
       const ty = String(t.type || '').toLowerCase();
       if (!/^(withdraw|withdrawal|withdraw_ok|withdraw_request|transfer_out|transfer_external|admin_debit|debit|debit_balance)$/.test(ty)) continue;
-      // التحويل بين محافظ المنصّة نفسها (فوري ↔ عقود ↔ أسهم ↔ نسخ) ليس تدفقاً خارجياً:
-      // المال ما زال داخل الحساب، ولا يجوز احتسابه سحباً أو إيداعاً في أرباح اليوم.
-      const _hint = [t.direction, t.from, t.to, t.note, t.memo, t.counterparty, t.dest].filter(Boolean).join(' ').toLowerCase();
-      if (/futures|fut_|\u0639\u0642\u0648\u062f|stock|\u0623\u0633\u0647\u0645|\u0627\u0633\u0647\u0645|tradfi|internal|spot2fut|fut2spot|copy|\u0646\u0633\u062e/.test(_hint)) continue;
       const cur = String(t.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(t.amount) || 0);
       if (!(amt > 0)) continue;
+      // التحويل بين محافظ المنصّة نفسها (فوري ↔ عقود ↔ أسهم ↔ توقّع ↔ نسخ) ليس تدفقاً خارجياً:
+      // المال ما زال داخل الحساب، ولا يجوز احتسابه سحباً أو إيداعاً في أرباح اليوم.
+      if (isInternalMove(cur, amt, ts)) continue;
+      const _hint = [t.type, t.direction, t.from, t.to, t.note, t.memo, t.counterparty, t.dest].filter(Boolean).join(' ').toLowerCase();
+      if (/futures|fut_|\u0639\u0642\u0648\u062f|stock|\u0623\u0633\u0647\u0645|\u0627\u0633\u0647\u0645|tradfi|internal|spot2fut|fut2spot|copy|\u0646\u0633\u062e|predict|pred_|pool|\u0645\u062c\u0645\u0651\u0639|\u0645\u062c\u0645\u0639|\u062a\u0648\u0642\u0639|\u062a\u0648\u0642\u0651\u0639|earn|funding|convert|swap/.test(_hint)) continue;
       const fvOut = pnlFlowVal(cur, amt); outflow += fvOut; mark(cur, amt, ts); emit(ts, 'out', fvOut);
     }
   } catch (e) {}
-  // 3) دفتر الأستاذ: أي إيداع/سحب/شحن إدارة لم يُحسب أعلاه
+  // 3) دفتر الأستاذ: أي إيداع/سحب/شحن إدارة لم يُحسب أعلاه (الحركات الداخلية مستثناة أصلاً — أنواعها ليست dep/wd)
   try {
-    await ledger.ensure();
-    const rows = (await ledger.historyOf(String(uid), 800)) || [];
-    for (const l of rows) {
+    for (const l of lrows) {
       const ts = Number(l.created_at || l.createdAt || l.at || 0);
       if (!(ts >= since)) continue;
       const kind = String(l.kind || '');

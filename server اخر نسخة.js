@@ -3026,6 +3026,29 @@ bproxy.get = (path, params={}, ttl=0) => {
   else if(path==='/api/v3/exchangeInfo')minimum=6*3600000;
   return originalPublicProxyGet(path,params,Math.max(Number(ttl)||0,minimum));
 };
+// ═══ ضمان «المتاح للتحويل إلى العقود» في كل ردود حساب العقود ═══
+// الرصيد الفوري المتاح للتحويل = رصيد USDT في المحفظة − المحجوز بأوامر التداول المفتوحة.
+// نحقنه في رد /api/futures-v2/state و /operation حتى لا تعتمد الواجهة على حقل قد يغيب
+// أو يكون قديماً، فلا ترفض تحويلاً صحيحاً برسالة «الرصيد المتاح لا يكفي».
+app.use('/api/futures-v2', (req, res, next) => {
+  const origJson = res.json.bind(res);
+  res.json = function (body) {
+    try {
+      if (body && typeof body === 'object' && !Array.isArray(body) && req.user) {
+        const uid = req.user.id != null ? req.user.id : req.user.uid;
+        if (uid != null) {
+          const av = Math.max(0, Number(availableBalance(uid, 'USDT')) || 0);
+          if (Number.isFinite(av)) {
+            body.spotAvailable = av;
+            if (body.spot == null) body.spot = av;
+          }
+        }
+      }
+    } catch (e) {}
+    return origJson(body);
+  };
+  next();
+});
 futuresService = installFutures({app,pool,authenticate:requireUser,store,apx,marketProxy:bproxy,readOnly:PERSIST_RO,
  referenceMarket:process.env.FUTURES_REFERENCE_MARKET||'platform',
  platformQuote:async sym=>{
@@ -4824,8 +4847,9 @@ function publicOrder(o) {
 // orders (the single source of truth), so nothing can drift out of sync.
 function lockedBalances(userId) {
   const out = {};
+  const uidS = String(userId);
   for (const o of orders) {
-    if (o.userId !== userId || o.status !== 'open') continue;
+    if (String(o.userId) !== uidS || o.status !== 'open') continue;
     if (!o.reserve || !(o.reserve.amount > 0)) continue;
     const c = o.reserve.ccy;
     out[c] = +(((out[c] || 0) + o.reserve.amount)).toFixed(8);
@@ -4834,7 +4858,7 @@ function lockedBalances(userId) {
 }
 // Spendable balance = wallet balance - locked (held by open orders).
 function availableBalance(userId, ccy, locked) {
-  const u = store.findUserById(userId);
+  const u = store.findUserById(String(userId));
   const bal = Number((u && u.balances || {})[ccy]) || 0;
   const lk = (locked || lockedBalances(userId))[ccy] || 0;
   return bal - lk;
@@ -5257,11 +5281,57 @@ app.get('/api/wallet/me', requireUser, (req, res) => {
 //  = قيمة الآن − قيمة بداية اليوم − صافي الإيداعات/السحوبات بعد البداية.
 //  هكذا لا يظهر الإيداع كأنه «ربح»، ولا يظهر السحب كأنه «خسارة».
 const PNL_SNAP_GAP = 120000; // لا نحفظ أكثر من لقطة كل دقيقتين لكل مستخدم
-function equityNow(uid) {
-  let spot = 0, fut = 0;
+// قيمة حيازات الأسهم بالدولار — جزء من أصول الحساب مثل الفوري والعقود تماماً.
+// بدونها كان «التحويل من الفوري للأسهم» يظهر كخسارة كاملة رغم أن المال لم يخرج.
+const _stkValCache = new Map();
+async function stockHoldingsValueUsd(uid) {
+  const ck = String(uid);
+  const hit = _stkValCache.get(ck);
+  if (hit && Date.now() - hit.at < 8000) return hit.v;
+  let v = 0;
+  try {
+    await identitySchemaReady;
+    const [hrows] = await pool.query('SELECT code, market, symbol, qty, avg_cost_usd FROM stock_holdings WHERE user_id = ? AND qty > 0 LIMIT 200', [Number(uid)]);
+    if (hrows && hrows.length) {
+      const syms = Array.from(new Set(hrows.map(function (r) { return r.symbol; }).filter(Boolean)));
+      const qmap = syms.length ? await stockPlatformQuotes(uid, syms) : {};
+      let fx = 0, total = 0;
+      for (const r of hrows) {
+        const qty = Number(r.qty) || 0; if (!(qty > 0)) continue;
+        const market = stockMkt(r.market);
+        const qp = r.symbol ? qmap[r.symbol] : null;
+        let pxUsd = 0;
+        if (qp && qp.price > 0) {
+          pxUsd = qp.price;
+          if (market === 'hk') { if (!fx) fx = await stockHkdUsd(); pxUsd = qp.price * fx; }
+        } else {
+          try {
+            const y = await stockYahooQuote(r.code, market);
+            const cc = String(y.currency || STOCK_MARKET_CC[market] || 'USD').toUpperCase();
+            if (cc !== 'USD') { if (!fx) fx = await stockHkdUsd(); pxUsd = y.price * fx; } else pxUsd = y.price;
+          } catch (e) { pxUsd = 0; }
+        }
+        if (!(pxUsd > 0)) pxUsd = Number(r.avg_cost_usd) || 0; // لا سعر متاح → نستخدم متوسط التكلفة
+        total += qty * pxUsd;
+      }
+      v = Number.isFinite(total) && total > 0 ? +total.toFixed(8) : 0;
+    }
+  } catch (e) { v = 0; }
+  if (_stkValCache.size > 600) _stkValCache.delete(_stkValCache.keys().next().value);
+  _stkValCache.set(ck, { at: Date.now(), v: v });
+  return v;
+}
+// صافي أصول الحساب = الفوري + العقود (حسابها الحقيقي لا نسخة قديمة) + الأسهم.
+async function equityNow(uid) {
+  let spot = 0, fut = 0, stk = 0;
   try { const u = store.findUserById(String(uid)); spot = valueUsd((u && u.balances) || {}); } catch (e) {}
-  try { fut = valueUsd(futuresBalances(uid)); } catch (e) {}
-  const t = spot + fut;
+  try {
+    const st = await futuresService.state(uid);
+    const eq = st && st.equity != null ? Number(st.equity) : NaN;
+    if (Number.isFinite(eq)) fut = eq; else fut = valueUsd(futuresBalances(uid));
+  } catch (e) { try { fut = valueUsd(futuresBalances(uid)); } catch (_) {} }
+  try { stk = await stockHoldingsValueUsd(uid); } catch (e) {}
+  const t = spot + fut + stk;
   return isFinite(t) ? +t.toFixed(8) : 0;
 }
 async function pnlPrune(uid) {
@@ -5289,7 +5359,7 @@ async function pnlTouch(uid) {
     const [[last]] = await pool.query('SELECT ts FROM pnl_snapshots WHERE user_id = ? ORDER BY ts DESC LIMIT 1', [uid]);
     const ts = Date.now();
     if (last && ts - Number(last.ts) < PNL_SNAP_GAP) return;
-    await pool.query('INSERT IGNORE INTO pnl_snapshots (user_id, ts, value) VALUES (?, ?, ?)', [uid, ts, equityNow(uid)]);
+    await pool.query('INSERT IGNORE INTO pnl_snapshots (user_id, ts, value) VALUES (?, ?, ?)', [uid, ts, await equityNow(uid)]);
   } catch (e) { /* الجدول قد لا يكون جاهزاً بعد */ }
 }
 // صافي الإيداع/السحب خلال الفترة: إيداع/شحن داخلة، سحب/تحويل خارجي خارجة.
@@ -5333,6 +5403,10 @@ async function pnlFlowsSince(uid, since, ev) {
       const ts = pnlRecTs(t); if (!ts || ts < since) continue;
       const ty = String(t.type || '').toLowerCase();
       if (!/^(withdraw|withdrawal|withdraw_ok|withdraw_request|transfer_out|transfer_external|admin_debit|debit|debit_balance)$/.test(ty)) continue;
+      // التحويل بين محافظ المنصّة نفسها (فوري ↔ عقود ↔ أسهم ↔ نسخ) ليس تدفقاً خارجياً:
+      // المال ما زال داخل الحساب، ولا يجوز احتسابه سحباً أو إيداعاً في أرباح اليوم.
+      const _hint = [t.direction, t.from, t.to, t.note, t.memo, t.counterparty, t.dest].filter(Boolean).join(' ').toLowerCase();
+      if (/futures|fut_|\u0639\u0642\u0648\u062f|stock|\u0623\u0633\u0647\u0645|\u0627\u0633\u0647\u0645|tradfi|internal|spot2fut|fut2spot|copy|\u0646\u0633\u062e/.test(_hint)) continue;
       const cur = String(t.currency || 'USDT').toUpperCase(), amt = Math.abs(Number(t.amount) || 0);
       if (!(amt > 0)) continue;
       const fvOut = pnlFlowVal(cur, amt); outflow += fvOut; mark(cur, amt, ts); emit(ts, 'out', fvOut);
@@ -5391,7 +5465,7 @@ app.get('/api/pnl/today', requireUser, async (req, res) => {
     const now = Date.now();
     const d = new Date();
     const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    const equity = equityNow(uid);
+    const equity = await equityNow(uid);
     let base = null, baseline = 'new';
     try {
       const [[b]] = await pool.query(
@@ -5462,7 +5536,7 @@ app.get('/api/pnl/range', requireUser, async (req, res) => {
     const d = new Date();
     const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const rangeStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (days - 1)).getTime();
-    const equity = equityNow(uid);
+    const equity = await equityNow(uid);
     const dayKey = function (ts) {
       const x = new Date(ts);
       return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
