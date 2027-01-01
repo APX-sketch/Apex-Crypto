@@ -5217,6 +5217,7 @@ function gridPublic(bot) {
     trades: Number(bot.tradesCount || 0), buys: Number(bot.buys || 0), sells: Number(bot.sells || 0),
     heldQuote: +heldQuote.toFixed(8), heldBase: +heldBase.toFixed(8), equityQuote: +equity.toFixed(8),
     lines: (bot.lines || []).map(v => +Number(v).toFixed(10)),
+    lots: (bot.lots || []).map(l => ({ st: l.st === 'b' ? 'b' : 'q', line: Number(l.line) || 0, amt: +(Number(l.amt) || 0).toFixed(8), qty: +(Number(l.qty) || 0).toFixed(8), entry: Number(l.entry) || 0 })),
     tradesLog: (bot.trades || []).slice(0, GRID_TRADE_LOG_MAX),
     issue: bot.issue || '',
     roiPct: inv > 0 ? +((realized / inv) * 100).toFixed(3) : 0,
