@@ -11360,6 +11360,272 @@ app.use(express.static(join(__dirname, 'public'), {
   },
 }));
 
+
+/* ======================================================================
+   طلبات السحب الخارجي — «قيد الانتظار» حتى موافقة الإدارة
+   ----------------------------------------------------------------------
+   • المستخدم يحدّد العملة + الشبكة + عنوان/كود المحفظة الخارجية + المبلغ،
+     ثم يؤكّد بكلمة سر المنصة أو ببصمة الإصبع (مفتاح الدخول / WebAuthn).
+   • الطلب يُسجَّل بحالة pending ولا يُخصم أي شيء من الرصيد في هذه المرحلة.
+   • الطلب يظهر فوراً في لوحة الإدارة؛ وعند الموافقة فقط يُخصم المبلغ
+     ويُسجَّل في الدفتر، وتتحوّل حالة السجل إلى «تم السحب» (أخضر).
+   • الرفض لا يخصم شيئاً ويُظهر السبب للمستخدم.
+   ====================================================================== */
+const WD_FEE_DIV = 200n; // عمولة 0.5% (نفس عمولة السحب الحالية)
+let _wdSchemaReady = null;
+function wdSchema() {
+  if (!_wdSchemaReady) _wdSchemaReady = (async () => {
+    await identitySchemaReady;
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS withdraw_requests (' +
+      'id VARCHAR(40) NOT NULL PRIMARY KEY,' +
+      'user_id VARCHAR(64) NOT NULL,' +
+      'currency VARCHAR(16) NOT NULL,' +
+      'network VARCHAR(32) NOT NULL,' +
+      'address VARCHAR(200) NOT NULL,' +
+      'memo VARCHAR(120) NULL,' +
+      'amount DECIMAL(30,8) NOT NULL,' +
+      'fee DECIMAL(30,8) NOT NULL,' +
+      'net_amount DECIMAL(30,8) NOT NULL,' +
+      'status VARCHAR(16) NOT NULL DEFAULT \'pending\',' +
+      'proof VARCHAR(16) NOT NULL DEFAULT \'\',' +
+      'request_key VARCHAR(80) NOT NULL,' +
+      'reject_reason VARCHAR(255) NULL,' +
+      'created_at BIGINT NOT NULL,' +
+      'updated_at BIGINT NOT NULL,' +
+      'reviewed_at BIGINT NULL,' +
+      'reviewed_by VARCHAR(80) NULL,' +
+      'UNIQUE KEY wd_user_key (user_id, request_key),' +
+      'INDEX wd_status (status, created_at)' +
+      ') ENGINE=InnoDB');
+  })().catch((e) => { _wdSchemaReady = null; throw e; });
+  return _wdSchemaReady;
+}
+function wdAddressOk(network, address) {
+  const a = String(address || '');
+  if (!a || a.length < 6 || a.length > 160) return false;
+  switch (network) {
+    case 'ethereum': case 'bsc': return /^0x[a-fA-F0-9]{40}$/.test(a);
+    case 'tron': return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(a);
+    case 'bitcoin': return /^(bc1[ac-hj-np-z02-9]{25,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(a);
+    case 'solana': return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a);
+    case 'polkadot': return /^[1-9A-HJ-NP-Za-km-z]{47,48}$/.test(a);
+    case 'cardano': return /^addr1[ac-hj-np-z02-9]{50,110}$/.test(a);
+    case 'dogecoin': return /^D[1-9A-HJ-NP-Za-km-z]{25,34}$/.test(a);
+    case 'litecoin': return /^(ltc1[ac-hj-np-z02-9]{25,87}|[LM3][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(a);
+    default: return false;
+  }
+}
+function wdPublic(r) {
+  return {
+    id: r.id, currency: r.currency, network: r.network, address: r.address, memo: r.memo || '',
+    amount: Number(r.amount), fee: Number(r.fee), net: Number(r.net_amount),
+    status: r.status, proof: r.proof || '', createdAt: Number(r.created_at),
+    reviewedAt: r.reviewed_at ? Number(r.reviewed_at) : null, rejectReason: r.reject_reason || '',
+  };
+}
+async function wdPendingTotal(uid, currency) {
+  try {
+    const [rows] = await pool.query("SELECT COALESCE(SUM(amount),0) AS s FROM withdraw_requests WHERE user_id=? AND currency=? AND status='pending'", [String(uid), currency]);
+    return Number((rows && rows[0] && rows[0].s) || 0) || 0;
+  } catch (e) { return 0; }
+}
+function wdTxOf(uid, id) {
+  try {
+    const list = store.getTransactions(String(uid)) || [];
+    for (const t of list) if (t && (String(t.id) === String(id) || String(t.requestId) === String(id))) return t;
+  } catch (e) {}
+  return null;
+}
+function wdSaveStore() { try { store._save && store._save(); } catch (e) {} }
+
+// ---- معلومات عامة: الشبكات المدعومة لكل عملة ونسبة العمولة ----
+app.get('/api/wd/info', requireUser, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  let bal = {};
+  try { const u = store.findUserById(String(req.user.id)); bal = (u && u.balances) || {}; } catch (e) {}
+  const locked = (() => { try { return lockedBalances(req.user.id) || {}; } catch (e) { return {}; } })();
+  res.json({ ok: true, networks: walletNetworks, feeRate: 0.005, balances: bal, locked });
+});
+
+// ---- طلباتي ----
+app.get('/api/wd/my', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await wdSchema();
+    const [rows] = await pool.query('SELECT * FROM withdraw_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 60', [String(req.user.id)]);
+    res.json({ ok: true, requests: (rows || []).map(wdPublic) });
+  } catch (e) { res.status(503).json({ ok: false, error: 'withdraw_unavailable' }); }
+});
+
+// ---- إنشاء طلب سحب (قيد الانتظار — بلا خصم) ----
+app.post('/api/wd/request', strictLimiter, requireUser, requireApproved, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await wdSchema();
+    const uid = String(req.user.id);
+    const b = req.body || {};
+    const currency = String(b.currency || '').toUpperCase();
+    const network = String(b.network || '').toLowerCase();
+    const address = String(b.address || '').trim();
+    const memo = String(b.memo || '').trim().slice(0, 100);
+    const key = String(b.requestKey || '').trim();
+    if (!/^[A-Z0-9]{2,12}$/.test(currency)) return res.status(400).json({ ok: false, error: 'unsupported_currency' });
+    if (!(walletNetworks[currency] || []).includes(network)) return res.status(400).json({ ok: false, error: 'unsupported_network' });
+    if (!wdAddressOk(network, address)) return res.status(400).json({ ok: false, error: 'bad_address' });
+    if (!/^[-a-zA-Z0-9_]{16,80}$/.test(key)) return res.status(400).json({ ok: false, error: 'idempotency_key_required' });
+    let gross;
+    try { gross = walletUnits(b.amount); } catch (e) { return res.status(400).json({ ok: false, error: 'invalid_amount' }); }
+    if (gross <= 0n) return res.status(400).json({ ok: false, error: 'invalid_amount' });
+    const feeU = (gross + (WD_FEE_DIV - 1n)) / WD_FEE_DIV, netU = gross - feeU;
+    if (netU <= 0n) return res.status(400).json({ ok: false, error: 'amount_too_small' });
+    const amountNum = Number(walletDecimal(gross)), feeNum = Number(walletDecimal(feeU)), netNum = Number(walletDecimal(netU));
+    // تكرار نفس الطلب (نفس المفتاح) يعيد نفس النتيجة بدل إنشاء طلب جديد
+    const [ex] = await pool.query('SELECT * FROM withdraw_requests WHERE user_id=? AND request_key=?', [uid, key]);
+    if (ex && ex.length) return res.json({ ok: true, request: wdPublic(ex[0]), replayed: true });
+    // تأكيد الهوية: كلمة سر المنصة أو بصمة الإصبع (مفتاح الدخول)
+    const proof = (b.proof && typeof b.proof === 'object') ? b.proof : {};
+    let proofType = '';
+    if (proof.type === 'password') {
+      const [rows] = await pool.query('SELECT password FROM users WHERE id=?', [uid]);
+      const ok = rows && rows.length && verifyPassword(String(proof.password || ''), rows[0].password).ok;
+      if (!ok) { try { logSecurity(req, { kind: 'wd_bad_password', severity: 'warning', detail: 'تأكيد سحب بكلمة سر غير صحيحة (رُفض)' }); } catch (_) {} return res.status(403).json({ ok: false, error: 'second_factor_invalid' }); }
+      proofType = 'password';
+    } else if (proof.type === 'passkey') {
+      if (!passkeyProofFresh(String(proof.token || ''), uid)) return res.status(403).json({ ok: false, error: 'second_factor_invalid' });
+      proofType = 'passkey';
+    } else {
+      return res.status(400).json({ ok: false, error: 'second_factor_required' });
+    }
+    // المتاح للسحب = الرصيد − المحجوز بأوامر مفتوحة − طلبات سحب قيد الانتظار
+    const u0 = store.findUserById(uid);
+    const bal = Number(((u0 && u0.balances) || {})[currency]) || 0;
+    const locked = Number(((lockedBalances(uid) || {})[currency])) || 0;
+    const pending = await wdPendingTotal(uid, currency);
+    const available = Math.max(0, +(bal - locked - pending).toFixed(8));
+    if (amountNum > available + 1e-9) return res.status(400).json({ ok: false, error: 'insufficient_balance', available });
+    const id = 'wd_' + Date.now().toString(36) + '_' + randomBytes(4).toString('hex');
+    const now = Date.now();
+    await pool.query(
+      'INSERT INTO withdraw_requests (id,user_id,currency,network,address,memo,amount,fee,net_amount,status,proof,request_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [id, uid, currency, network, address, memo, amountNum, feeNum, netNum, 'pending', proofType, key, now, now]);
+    if (proofType === 'passkey') withdrawProofMark(String(proof.token || ''));
+    // سجل في المحفظة بحالة «قيد الانتظار» (لا يخصم شيئاً)
+    try {
+      store.addTransaction(uid, {
+        id: id, requestId: id, type: 'withdraw', amount: -amountNum, currency: currency, at: now,
+        status: 'pending', address: address, network: network, fee: feeNum, netAmount: netNum,
+        note: 'طلب سحب ' + amountNum + ' ' + currency + ' عبر شبكة ' + network + ' — بانتظار الموافقة (لم يُخصم شيء بعد)',
+      });
+      wdSaveStore();
+    } catch (e) {}
+    try {
+      store.addNotification(uid, { title: 'طلب سحب قيد الانتظار', kind: 'money',
+        body: 'سجّلنا طلب سحب ' + amountNum + ' ' + currency + '. الصافي الذي سيصل: ' + netNum + ' ' + currency + ' بعد عمولة ' + feeNum + ' ' + currency + '. يُخصم المبلغ من رصيدك بعد موافقة الإدارة.' });
+    } catch (e) {}
+    try { adminLive.publish(['money', 'orders']); } catch (e) {}
+    const [row] = await pool.query('SELECT * FROM withdraw_requests WHERE id=?', [id]);
+    res.json({ ok: true, request: wdPublic((row && row[0]) || { id: id, currency: currency, network: network, address: address, memo: memo, amount: amountNum, fee: feeNum, net_amount: netNum, status: 'pending', proof: proofType, created_at: now }) });
+  } catch (e) {
+    console.error('[wd/request]', e && e.message);
+    res.status(503).json({ ok: false, error: 'withdraw_unavailable' });
+  }
+});
+
+// ---- الإدارة: قائمة طلبات السحب ----
+app.get('/api/admin/wd/list', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await wdSchema();
+    const st = String(req.query.status || '').toLowerCase();
+    const where = ['pending', 'approved', 'rejected'].includes(st) ? 'WHERE status = ?' : '';
+    const [rows] = await pool.query('SELECT * FROM withdraw_requests ' + where + ' ORDER BY (status=\'pending\') DESC, created_at DESC LIMIT 300', where ? [st] : []);
+    const out = [];
+    for (const r of (rows || [])) {
+      const u = store.findUserById(String(r.user_id)) || {};
+      let bal = null;
+      try { bal = Number(((u.balances || {})[r.currency])) || 0; } catch (e) {}
+      out.push(Object.assign(wdPublic(r), { userId: String(r.user_id), userName: u.name || u.username || '', userEmail: u.email || '', balance: bal }));
+    }
+    const [cnt] = await pool.query("SELECT COUNT(*) AS n FROM withdraw_requests WHERE status='pending'");
+    res.json({ ok: true, requests: out, pending: Number((cnt && cnt[0] && cnt[0].n) || 0) });
+  } catch (e) { res.status(503).json({ ok: false, error: 'withdraw_unavailable' }); }
+});
+
+// ---- الإدارة: الموافقة على السحب (هنا فقط يُخصم الرصيد) ----
+app.post('/api/admin/wd/:id/approve', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await wdSchema();
+    const id = String(req.params.id || '');
+    const [rows] = await pool.query('SELECT * FROM withdraw_requests WHERE id=? LIMIT 1', [id]);
+    if (!rows || !rows.length) return res.status(404).json({ ok: false, error: 'not_found' });
+    const r = rows[0];
+    if (r.status !== 'pending') return res.status(409).json({ ok: false, error: 'already_reviewed', status: r.status });
+    const uid = String(r.user_id), cur = String(r.currency), amount = Number(r.amount) || 0;
+    const u = store.findUserById(uid);
+    const bal = Number(((u && u.balances) || {})[cur]) || 0;
+    if (!(amount > 0)) return res.status(400).json({ ok: false, error: 'bad_amount' });
+    if (bal + 1e-9 < amount) return res.status(400).json({ ok: false, error: 'insufficient_balance', balance: bal, amount: amount });
+    const now = Date.now();
+    const [upd] = await pool.query("UPDATE withdraw_requests SET status='approved', reviewed_at=?, reviewed_by=? WHERE id=? AND status='pending'", [now, 'admin', id]);
+    if (!upd || !upd.affectedRows) return res.status(409).json({ ok: false, error: 'already_reviewed' });
+    const after = store.applyDeltas(uid, { [cur]: -amount });
+    if (!after) {
+      await pool.query("UPDATE withdraw_requests SET status='pending', reviewed_at=NULL, reviewed_by=NULL WHERE id=?", [id]);
+      return res.status(400).json({ ok: false, error: 'insufficient_balance', balance: bal, amount: amount });
+    }
+    try {
+      const tx = wdTxOf(uid, id);
+      if (tx) {
+        tx.status = 'approved';
+        tx.note = 'تم السحب ' + amount + ' ' + cur + ' — وصل ' + Number(r.net_amount) + ' ' + cur + ' بعد عمولة ' + Number(r.fee) + ' ' + cur;
+        tx.reviewedAt = now;
+        wdSaveStore();
+      }
+    } catch (e) {}
+    try {
+      store.addNotification(uid, { title: 'تمت الموافقة على طلب السحب', kind: 'money',
+        body: 'وافقنا على سحب ' + amount + ' ' + cur + '. المبلغ الصافي ' + Number(r.net_amount) + ' ' + cur + ' بعد العمولة ' + Number(r.fee) + ' ' + cur + ' إلى العنوان ' + r.address + ' عبر شبكة ' + r.network + '. تم خصم المبلغ من رصيدك.' });
+    } catch (e) {}
+    try { adminLive.publish(['money', 'orders']); } catch (e) {}
+    res.json({ ok: true, request: wdPublic(Object.assign({}, r, { status: 'approved', reviewed_at: now })), balance: Number(((store.findUserById(uid) || {}).balances || {})[cur]) || 0 });
+  } catch (e) {
+    console.error('[wd/approve]', e && e.message);
+    res.status(503).json({ ok: false, error: 'withdraw_unavailable' });
+  }
+});
+
+// ---- الإدارة: رفض طلب السحب (لا خصم) ----
+app.post('/api/admin/wd/:id/reject', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await wdSchema();
+    const id = String(req.params.id || '');
+    const reason = String((req.body || {}).reason || '').trim().slice(0, 200);
+    const [rows] = await pool.query('SELECT * FROM withdraw_requests WHERE id=? LIMIT 1', [id]);
+    if (!rows || !rows.length) return res.status(404).json({ ok: false, error: 'not_found' });
+    const r = rows[0];
+    if (r.status !== 'pending') return res.status(409).json({ ok: false, error: 'already_reviewed', status: r.status });
+    const now = Date.now();
+    const [upd] = await pool.query("UPDATE withdraw_requests SET status='rejected', reject_reason=?, reviewed_at=?, reviewed_by=? WHERE id=? AND status='pending'", [reason || 'مرفوض بعد المراجعة', now, 'admin', id]);
+    if (!upd || !upd.affectedRows) return res.status(409).json({ ok: false, error: 'already_reviewed' });
+    try {
+      const tx = wdTxOf(String(r.user_id), id);
+      if (tx) { tx.status = 'canceled'; tx.note = 'طلب سحب مرفوض' + (reason ? ' — ' + reason : ''); wdSaveStore(); }
+    } catch (e) {}
+    try {
+      store.addNotification(String(r.user_id), { title: 'طلب سحبك مرفوض', kind: 'money',
+        body: 'طلب سحب ' + Number(r.amount) + ' ' + r.currency + ' مرفوض' + (reason ? ': ' + reason : '.') + ' لم يُخصم أي مبلغ من رصيدك.' });
+    } catch (e) {}
+    try { adminLive.publish(['money', 'orders']); } catch (e) {}
+    res.json({ ok: true, request: wdPublic(Object.assign({}, r, { status: 'rejected', reject_reason: reason || 'مرفوض بعد المراجعة', reviewed_at: now })) });
+  } catch (e) {
+    console.error('[wd/reject]', e && e.message);
+    res.status(503).json({ ok: false, error: 'withdraw_unavailable' });
+  }
+});
+
 app.listen(PORT, DEV_OTP_ENABLED ? '127.0.0.1' : '0.0.0.0', () => {
     console.log('Server is running');
 });

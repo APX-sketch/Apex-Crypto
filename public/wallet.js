@@ -938,13 +938,13 @@ function recAmtStr(r,dp){
   return (rounded===0?'':r.amt<0?'-':'+')+fmt(value,precision)+' '+esc(r.cur);
 }
 function fmtTime(ts){try{return new Date(ts).toLocaleString('en-GB',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}catch(e){return '';}}
-function statusTxt(s){if(/done|success|complete|ok|approved|confirm/.test(s))return {t:'مكتمل',c:'ok'};if(/pend|wait|review|process/.test(s))return {t:'قيد المعالجة',c:'pend'};if(/reject|fail|cancel|decline/.test(s))return {t:'مرفوض',c:''};return {t:'',c:''};}
+function statusTxt(s,type){var w=type==='withdraw';if(/done|success|complete|ok|approved|confirm/.test(s))return {t:w?'تم السحب':'مكتمل',c:'ok'};if(/pend|wait|review|process/.test(s))return {t:w?'قيد الانتظار':'قيد المعالجة',c:'pend'};if(/reject|fail|cancel|decline/.test(s))return {t:'مرفوض',c:''};return {t:'',c:''};}
 function renderRecords(){
   var body=$('recBody');if(!body)return;
   var rows=REC_DATA.filter(recMatch).filter(recNoAdmin);
   if(!rows.length){body.innerHTML='<div class="recempty">لا توجد سجلات '+(REC_FILTER==='all'?'بعد':'في هذا القسم')+'</div>';return;}
   body.innerHTML=rows.map(function(r){
-    var m=recMeta(r.type),st=(r.type==='freeze'||r.type==='unfreeze')?{t:'',c:''}:statusTxt(r.status);
+    var m=recMeta(r.type),st=(r.type==='freeze'||r.type==='unfreeze')?{t:'',c:''}:statusTxt(r.status,r.type);
     var amtStr=recAmtStr(r,r.cur==='USDT'?2:6);
     return '<div class="recrow '+recCls(r)+'" data-w-dynamic="showRecDetail" data-w-value="'+esc(String(r.id).replace(/'/g,''))+'"><span class="ri"><svg viewBox="0 0 24 24" stroke="currentColor">'+m.svg+'</svg></span>'+
       '<div class="rt"><b>'+m.label+'</b><span>'+(r.note?esc(r.note)+' · ':'')+fmtTime(r.ts)+'</span></div>'+
@@ -954,7 +954,7 @@ function renderRecords(){
 /* ===== تفاصيل العملية ===== */
 function showRecDetail(id){
   var r=null;for(var i=0;i<REC_DATA.length;i++){if(String(REC_DATA[i].id).replace(/'/g,'')===id){r=REC_DATA[i];break;}}
-  if(!r)return;var m=recMeta(r.type),st=(r.type==='freeze'||r.type==='unfreeze')?{t:'',c:''}:statusTxt(r.status);
+  if(!r)return;var m=recMeta(r.type),st=(r.type==='freeze'||r.type==='unfreeze')?{t:'',c:''}:statusTxt(r.status,r.type);
   var cls=r.amt>0?'pos':(r.amt<0?'neg':'');
   var amtStr=recAmtStr(r,r.cur==='USDT'?2:8);
   var rows=[['النوع',esc(m.label),''],['المبلغ',mask(amtStr),cls],['العملة',esc(r.cur),''],['الحالة',st.t||'—',st.c==='ok'?'pos':''],['التاريخ والوقت',fmtTime(r.ts),'']];
@@ -983,7 +983,7 @@ function exportRecords(){
   if(!rows.length){toast('لا توجد سجلات للتصدير');return;}
   var head=['التاريخ','النوع','المبلغ','العملة','الحالة','الطرف الآخر','العنوان','ملاحظة','المعرّف'];
   var lines=[head.map(csvCell).join(',')];
-  rows.forEach(function(r){var m=recMeta(r.type),st=statusTxt(r.status);
+  rows.forEach(function(r){var m=recMeta(r.type),st=statusTxt(r.status,r.type);
     lines.push([fmtTime(r.ts),m.label,(r.amt<0?'-':'+')+fmt(Math.abs(r.amt),r.cur==='USDT'?2:8),r.cur,st.t||'',r.counterparty||'',r.addr||'',r.note||'',r.id].map(csvCell).join(','));});
   var csv='\ufeff'+lines.join('\r\n');
   var blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
@@ -1045,7 +1045,7 @@ setInterval(function(){if(!document.hidden)window.refreshTodayPnl();},60000);
 
 /* أُلغي فتح «الساحة» بالسحب للأعلى من صفحة المحفظة (بناءً على الطلب). */
 
-;(function(){"use strict";const actions={"a1":function(n){location.href='index.html';},"a2":function(n){openRecords();},"a3":function(n){askPerm();},"a4":function(n){switchAccView('overview');},"a5":function(n){switchAccView('spot');},"a6":function(n){switchAccView('futures');},"a7":function(n){switchAccView('funding');},"a8":function(n){toggleEye();},"a9":function(n){location.href='deposit.html';},"a10":function(n){location.href='withdraw.html';},"a11":function(n){location.href='earn.html';},"a12":function(n){location.href='convert.html';},"a13":function(n){actMsg('aMore');},"a14":function(n){pickTab(n);},"a15":function(n){renderBalances();},"a16":function(n){location.href='futures.html';},"a17":function(n){xferSwap();},"a18":function(n){updateXferAvail();},"a19":function(n){xferMax();},"a20":function(n){doTransfer();},"a21":function(n){closeRecords();},"a22":function(n){exportRecords();},"a23":function(n){loadRecords();},"a24":function(n){recFilter('all');},"a25":function(n){recFilter('deposit');},"a26":function(n){recFilter('withdraw');},"a27":function(n){recFilter('transfer');},"a28":function(n){recFilter('trade');},"a29":function(n){recFilter('futures');},"a30":function(n){recFilter('fee');},"a31":function(n){recFilter('admin');},"a32":function(n){closeRecDetail();},"a33":function(n){closeNotif();},"a34":function(n){markAllNotif();},"a35":function(n){notifFilter('all');},"a36":function(n){notifFilter('money');},"a37":function(n){notifFilter('admin');},"a38":function(n){notifFilter('unread');},"a39":function(n){pnlOpen();},"a40":function(n){pnlClose();},"a41":function(n){pnlSetRange(n.getAttribute("data-pr"));},"a42":function(n){pnlShare();}};
+;(function(){"use strict";const actions={"a1":function(n){location.href='index.html';},"a2":function(n){openRecords();},"a3":function(n){askPerm();},"a4":function(n){switchAccView('overview');},"a5":function(n){switchAccView('spot');},"a6":function(n){switchAccView('futures');},"a7":function(n){switchAccView('funding');},"a8":function(n){toggleEye();},"a9":function(n){location.href='deposit.html';},"a10":function(n){location.href='withdraw.html';},"a11":function(n){location.href='earn.html';},"a12":function(n){location.href='convert.html';},"a13":function(n){actMsg('aMore');},"a14":function(n){pickTab(n);},"a15":function(n){renderBalances();},"a16":function(n){location.href='futures.html';},"a17":function(n){xferSwap();},"a18":function(n){updateXferAvail();},"a19":function(n){xferMax();},"a20":function(n){doTransfer();},"a21":function(n){closeRecords();},"a22":function(n){exportRecords();},"a23":function(n){loadRecords();},"a24":function(n){recFilter('all');},"a25":function(n){recFilter('deposit');},"a26":function(n){recFilter('withdraw');},"a27":function(n){recFilter('transfer');},"a28":function(n){recFilter('trade');},"a29":function(n){recFilter('futures');},"a30":function(n){recFilter('fee');},"a31":function(n){recFilter('admin');},"a32":function(n){closeRecDetail();},"a33":function(n){closeNotif();},"a34":function(n){markAllNotif();},"a35":function(n){notifFilter('all');},"a36":function(n){notifFilter('money');},"a37":function(n){notifFilter('admin');},"a38":function(n){notifFilter('unread');},"a39":function(n){pnlOpen();},"a40":function(n){pnlClose();},"a41":function(n){pnlSetRange(n.getAttribute("data-pr"));},"a42":function(n){pnlShare();},"a43":function(n){location.href='withdraw.html';}};
 const dynamic={segPick:n=>segPick(n),rearm:n=>rearm(n.dataset.wValue),clearAlert:n=>clearAlert(n.dataset.wValue),setAlert:n=>setAlert(n.dataset.wValue),toggleFav:n=>toggleFav(n.dataset.wValue),showRecDetail:n=>showRecDetail(n.dataset.wValue),trade:n=>{if(/^[a-z0-9]{4,24}$/.test(n.dataset.wValue||''))location.assign('trading.html?symbol='+encodeURIComponent(n.dataset.wValue));}};
 for(const type of ['click','change'])document.addEventListener(type,e=>{const n=e.target.closest('[data-w-'+type+']'+(type==='click'?', [data-w-dynamic]':''));if(!n||n.disabled)return;if(type==='click'&&n.dataset.wDynamic){dynamic[n.dataset.wDynamic]?.(n);return;}actions[n.getAttribute('data-w-'+type)]?.(n);});
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[role="button"][data-w-click]')){e.preventDefault();e.target.click();}});
