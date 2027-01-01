@@ -4869,6 +4869,8 @@ function lockedBalances(userId) {
     const c = o.reserve.ccy;
     out[c] = +(((out[c] || 0) + o.reserve.amount)).toFixed(8);
   }
+  // حجوزات بوتات الشبكة الفورية (تبقى في الرصيد الإجمالي لكن لا تُصرف من أي مكان آخر)
+  try { const gl = gridLockedBalances(uidS); for (const c in gl) out[c] = +(((out[c] || 0) + gl[c])).toFixed(8); } catch (e) {}
   return out;
 }
 // Spendable balance = wallet balance - locked (held by open orders).
@@ -5054,7 +5056,7 @@ let matchingOrdersBusy=false;
 async function matchOrders() {
   if(futuresService?.locked||matchingOrdersBusy)return;
   matchingOrdersBusy=true;try{
-  markets.setRequiredSymbols(orders.filter(o=>o.status==='open').map(o=>o.sym));
+  markets.setRequiredSymbols(orders.filter(o=>o.status==='open').map(o=>o.sym).concat(gridBotSymbols()));
   let changed = false;
   for (const o of orders) {
     if (o.status !== 'open') continue;
@@ -5145,9 +5147,410 @@ async function matchOrders() {
   }finally{matchingOrdersBusy=false;}
 }
 setInterval(()=>matchOrders().catch(e=>console.error('[spot-match]',e.message)), 2000);
+// =====================================================================
+//  Spot Grid Bot — بوت الشبكة الفوري (Event-Driven / Zero-Idle)
+//  • لا يوجد أي مؤقّت جديد: الفحص يعمل داخل دورة تحديث أسعار الأوامر
+//    الحالية (كل 10 ثوانٍ) فقط.
+//  • قراءة السعر من الذاكرة (0 استعلامات خارجية إضافية).
+//  • الكتابة في قاعدة البيانات فقط عند: الإنشاء / تنفيذ صفقة فعلية / الإيقاف.
+//  • الأموال تبقى في الرصيد الفوري لكنها «محجوزة» (locked) فلا يمكن صرفها
+//    من مكان آخر — يظهر أثرها في «المتاح» فقط ولا يتغيّر إجمالي الأصول.
+// =====================================================================
+const GRID_BOTS = new Map();      // id -> bot (نشط، مصدر الحقيقة أثناء التشغيل)
+const GRID_CLOSED = new Map();    // userId -> [بوتات منتهية] (آخر 20)
+const GRID_CLOSED_LOADED = new Set();
+const GRID_MAX_ACTIVE = 3;
+const GRID_MIN_GRIDS = 3, GRID_MAX_GRIDS = 10;
+const GRID_TRADE_LOG_MAX = 20;
+const GRID_MAX_RANGE_X = 20;      // أعلى/أدنى ≤ 20 ضعفاً
+let _gridDbReady = false, _gridDbLoading = null, _gridDbRetryAt = 0;
+const GRID_TABLE_SQL = 'CREATE TABLE IF NOT EXISTS grid_bots (' +
+  'id VARCHAR(32) PRIMARY KEY, user_id VARCHAR(64) NOT NULL, sym VARCHAR(24) NOT NULL, ' +
+  'base VARCHAR(16) NOT NULL, quote VARCHAR(16) NOT NULL, lower_p DECIMAL(30,10) NOT NULL, ' +
+  'upper_p DECIMAL(30,10) NOT NULL, grids INT NOT NULL, mode VARCHAR(8) NOT NULL, ' +
+  'total DECIMAL(30,10) NOT NULL, stop_loss DECIMAL(30,10) NOT NULL DEFAULT 0, ' +
+  'status VARCHAR(12) NOT NULL, realized DECIMAL(30,12) NOT NULL DEFAULT 0, ' +
+  'trades_count INT NOT NULL DEFAULT 0, state LONGTEXT, created_at BIGINT NOT NULL, ' +
+  'updated_at BIGINT NOT NULL, closed_at BIGINT NULL, KEY ix_grid_bots_user (user_id, status)' +
+  ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+
+function gridLines(lower, upper, n) {
+  const out = []; const r = Math.pow(upper / lower, 1 / n);
+  for (let i = 0; i <= n; i++) out.push(lower * Math.pow(r, i));
+  out[0] = lower; out[n] = upper;
+  return out;
+}
+function gridBotSymbols() {
+  const set = new Set();
+  try { for (const b of GRID_BOTS.values()) if (b.status === 'active') set.add(b.sym); } catch (e) {}
+  return [...set];
+}
+function gridLockedBalances(userId) {
+  // المبالغ المحجوزة في الصناديق (كل شبكة) — تبقى ضمن الرصيد الإجمالي لكن لا تُصرف.
+  const out = {}; const uidS = String(userId);
+  for (const bot of GRID_BOTS.values()) {
+    if (String(bot.userId) !== uidS || bot.status !== 'active') continue;
+    for (const lot of bot.lots) {
+      if (lot.st === 'q' && lot.amt > 0) out[bot.quote] = (out[bot.quote] || 0) + Number(lot.amt);
+      else if (lot.st === 'b' && lot.qty > 0) out[bot.base] = (out[bot.base] || 0) + Number(lot.qty);
+    }
+  }
+  for (const c in out) out[c] = +out[c].toFixed(8);
+  return out;
+}
+function gridPublic(bot) {
+  const px = Number(bot.lastPx || 0) || Number(priceOf(bot.sym) || 0) || 0;
+  let heldBase = 0, heldQuote = 0;
+  for (const lot of (bot.lots || [])) {
+    if (lot.st === 'b') heldBase += Number(lot.qty) || 0;
+    else heldQuote += Number(lot.amt) || 0;
+  }
+  const equity = heldQuote + heldBase * px;
+  const inv = Number(bot.investQuote || 0) || (bot.mode === 'quote' ? Number(bot.total || 0) : Number(bot.total || 0) * px);
+  const realized = Number(bot.realized || 0);
+  return {
+    id: bot.id, sym: bot.sym, base: bot.base, quote: bot.quote,
+    lower: bot.lower, upper: bot.upper, grids: bot.grids, mode: bot.mode,
+    total: bot.total, stopLoss: bot.stopLoss || 0,
+    status: bot.status, px: px || null,
+    realized: +realized.toFixed(8), fees: +Number(bot.fees || 0).toFixed(8),
+    trades: Number(bot.tradesCount || 0), buys: Number(bot.buys || 0), sells: Number(bot.sells || 0),
+    heldQuote: +heldQuote.toFixed(8), heldBase: +heldBase.toFixed(8), equityQuote: +equity.toFixed(8),
+    lines: (bot.lines || []).map(v => +Number(v).toFixed(10)),
+    tradesLog: (bot.trades || []).slice(0, GRID_TRADE_LOG_MAX),
+    issue: bot.issue || '',
+    roiPct: inv > 0 ? +((realized / inv) * 100).toFixed(3) : 0,
+    created: bot.created || 0, updated: bot.updated || 0, closed: bot.closed || 0,
+  };
+}
+function gridPushTrade(bot, t) {
+  if (!Array.isArray(bot.trades)) bot.trades = [];
+  bot.trades.unshift(t);
+  if (bot.trades.length > GRID_TRADE_LOG_MAX) bot.trades.length = GRID_TRADE_LOG_MAX;
+}
+function gridFromRow(r) {
+  if (!r) return null;
+  let st = {}; try { st = JSON.parse(r.state || '{}') || {}; } catch (e) { st = {}; }
+  const lower = Number(r.lower_p), upper = Number(r.upper_p), grids = Number(r.grids) || 0;
+  if (!(lower > 0) || !(upper > lower) || !(grids > 0)) return null;
+  const lines = (Array.isArray(st.lines) && st.lines.length === grids + 1) ? st.lines.map(Number) : gridLines(lower, upper, grids);
+  const rawLots = Array.isArray(st.lots) ? st.lots : [];
+  const lots = rawLots.map(l => ({ st: l && l.st === 'b' ? 'b' : 'q', amt: Number(l && l.amt) || 0, qty: Number(l && l.qty) || 0, line: Number(l && l.line) || 0, entry: Number(l && l.entry) || 0, cost: Number(l && l.cost) || 0 }))
+    .filter(l => (l.st === 'b' ? l.qty > 0 : l.amt > 0));
+  return {
+    id: String(r.id), userId: String(r.user_id), sym: String(r.sym), base: String(r.base), quote: String(r.quote),
+    lower, upper, grids, mode: String(r.mode || 'quote') === 'base' ? 'base' : 'quote',
+    total: Number(r.total) || 0, stopLoss: Number(r.stop_loss) || 0, lines, lots,
+    trades: Array.isArray(st.trades) ? st.trades : [], fees: Number(st.fees) || 0, buys: Number(st.buys) || 0,
+    sells: Number(st.sells) || 0, realized: Number(r.realized) || 0, tradesCount: Number(r.trades_count) || 0,
+    status: String(r.status || 'stopped'), created: Number(r.created_at) || 0, updated: Number(r.updated_at) || 0,
+    closed: r.closed_at ? Number(r.closed_at) : 0, lastPx: Number(st.lastPx) || 0, investQuote: Number(st.investQuote) || 0,
+  };
+}
+async function gridDbEnsure() {
+  if (_gridDbReady) return true;
+  if (_gridDbLoading) return _gridDbLoading;
+  if (Date.now() < _gridDbRetryAt) return false;
+  _gridDbLoading = (async () => {
+    try {
+      await pool.query(GRID_TABLE_SQL);
+      const [rows] = await pool.query("SELECT * FROM grid_bots WHERE status='active'");
+      for (const r of (rows || [])) { const b = gridFromRow(r); if (b && !GRID_BOTS.has(b.id)) GRID_BOTS.set(b.id, b); }
+      _gridDbReady = true;
+      return true;
+    } catch (e) {
+      _gridDbRetryAt = Date.now() + 60000;
+      console.warn('[grid-bot-db]', e.message);
+      return false;
+    } finally { _gridDbLoading = null; }
+  })();
+  return _gridDbLoading;
+}
+function gridPersist(bot) {
+  // كتابة واحدة فقط لكل حدث فعلي (إنشاء / صفقة / إيقاف) — upsert خفيف.
+  const snap = JSON.stringify({ lines: bot.lines, lots: bot.lots, trades: bot.trades || [], fees: bot.fees || 0, buys: bot.buys || 0, sells: bot.sells || 0, lastPx: bot.lastPx || 0, investQuote: bot.investQuote || 0 });
+  const args = [bot.id, String(bot.userId), bot.sym, bot.base, bot.quote, +Number(bot.lower).toFixed(10), +Number(bot.upper).toFixed(10), Number(bot.grids), bot.mode, +Number(bot.total).toFixed(10), +Number(bot.stopLoss || 0).toFixed(10), bot.status, +Number(bot.realized || 0).toFixed(12), Number(bot.tradesCount || 0), snap, bot.created, Date.now(), bot.closed || null];
+  const sql = 'INSERT INTO grid_bots (id,user_id,sym,base,quote,lower_p,upper_p,grids,mode,total,stop_loss,status,realized,trades_count,state,created_at,updated_at,closed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status), realized=VALUES(realized), trades_count=VALUES(trades_count), state=VALUES(state), updated_at=VALUES(updated_at), closed_at=VALUES(closed_at)';
+  bot._dbChain = (bot._dbChain || Promise.resolve()).then(() => pool.query(sql, args)).catch(e => { console.warn('[grid-bot-db] save', e.message); });
+  return bot._dbChain;
+}
+let _gridTickBusy = false;
+async function gridBotTick() {
+  // تُستدعى من دورة تحديث الأسعار الحالية فقط — لا مؤقّت مستقل.
+  if (_gridTickBusy || !GRID_BOTS.size) return;
+  _gridTickBusy = true;
+  try {
+    await reqCtx.run({ path: '/api/orders', method: 'POST' }, async () => {
+      for (const bot of Array.from(GRID_BOTS.values())) {
+        if (bot.status !== 'active') continue;
+        try { await gridBotStep(bot); } catch (e) { console.warn('[grid-bot]', bot.id, e.message); }
+      }
+    });
+  } finally { _gridTickBusy = false; }
+}
+async function gridBotStep(bot) {
+  if (bot.status !== 'active') return;
+  const px = freshPriceOf(bot.sym);           // من الذاكرة فقط — 0 طلبات خارجية
+  if (!(px > 0)) return;
+  bot.lastPx = px;
+  if (bot.stopLoss > 0 && px <= bot.stopLoss) { await gridCloseBot(bot, 'sl', px); return; }
+  let changed = false;
+  for (const lot of bot.lots) {
+    if (lot.st === 'q') {
+      const buyAt = Number(bot.lines[lot.line] || 0);
+      if (!(buyAt > 0) || px > buyAt) continue;      // لم يصل السعر إلى مستوى الشراء
+      const amt = Number(lot.amt || 0); if (!(amt > 0)) continue;
+      const qty = Math.floor((amt / (px * (1 + GRID_FEE))) * 1e8) / 1e8;
+      if (!(qty > 0)) continue;
+      const cost = qty * px, fee = cost * GRID_FEE, spend = cost + fee;
+      if (!(spend > 0) || spend > amt + 1e-9) continue;
+      const u = store.applyDeltas(bot.userId, { [bot.quote]: -spend, [bot.base]: qty });
+      if (!u) { bot.issue = 'insufficient_balance'; continue; }
+      lot.st = 'b'; lot.qty = qty; lot.cost = spend; lot.entry = px; delete lot.amt;
+      bot.issue = '';
+      bot.fees = (bot.fees || 0) + fee; bot.buys = (bot.buys || 0) + 1; bot.tradesCount = (bot.tradesCount || 0) + 1;
+      gridPushTrade(bot, { t: Date.now(), side: 'buy', px: +px.toFixed(10), qty: qty, quote: +cost.toFixed(8), fee: +fee.toFixed(8), profit: 0 });
+      try { recordCommission({ amount: fee, currency: bot.quote, userId: bot.userId, userName: (store.findUserById(bot.userId) || {}).name || '', source: 'spot' }); } catch (_) {}
+      try { store.addTransaction(bot.userId, { type: 'order_buy', amount: qty, currency: bot.base, counterparty: bot.base + '/' + bot.quote, note: 'بوت الشبكة — شراء شبكي @ ' + px + ' ' + bot.quote }); } catch (_) {}
+      changed = true;
+    } else if (lot.st === 'b') {
+      const sellAt = Number(bot.lines[lot.line + 1] || 0);
+      if (!(sellAt > 0) || px < sellAt) continue;    // لم يصل السعر إلى مستوى البيع
+      const qty = Number(lot.qty || 0); if (!(qty > 0)) continue;
+      const gross = qty * px, fee = gross * GRID_FEE, net = gross - fee;
+      const u = store.applyDeltas(bot.userId, { [bot.base]: -qty, [bot.quote]: net });
+      if (!u) { bot.issue = 'insufficient_balance'; continue; }
+      const profit = net - Number(lot.cost || 0);
+      lot.st = 'q'; lot.amt = net; delete lot.qty; delete lot.cost; delete lot.entry;
+      bot.issue = '';
+      bot.realized = (bot.realized || 0) + profit; bot.fees = (bot.fees || 0) + fee;
+      bot.sells = (bot.sells || 0) + 1; bot.tradesCount = (bot.tradesCount || 0) + 1;
+      gridPushTrade(bot, { t: Date.now(), side: 'sell', px: +px.toFixed(10), qty: qty, quote: +gross.toFixed(8), fee: +fee.toFixed(8), profit: +profit.toFixed(8) });
+      try { recordCommission({ amount: fee, currency: bot.quote, userId: bot.userId, userName: (store.findUserById(bot.userId) || {}).name || '', source: 'spot' }); } catch (_) {}
+      try { store.addTransaction(bot.userId, { type: 'order_sell', amount: qty, currency: bot.base, counterparty: bot.base + '/' + bot.quote, note: 'بوت الشبكة — بيع شبكي @ ' + px + ' (ربح ' + profit.toFixed(4) + ' ' + bot.quote + ')' }); } catch (_) {}
+      changed = true;
+    }
+  }
+  if (changed) {
+    // حفظ مرة واحدة عند التنفيذ الفعلي فقط. إن لم يُعبر السعر أي مستوى: لا كتابة إطلاقاً.
+    bot.updated = Date.now();
+    try { walletSummaryCache.clear(); } catch (_) {}
+    await gridPersist(bot);
+  }
+}
+async function gridCloseBot(bot, reason, px) {
+  // reason: 'stopped' (إيقاف يدوي) أو 'sl' (وقف الخسارة)
+  if (bot.status !== 'active') return bot;
+  if (reason === 'sl' && px > 0) {
+    // وقف الخسارة = خروج فعلي: بيع الكمية المحتجزة بسعر السوق ثم فك الحجز.
+    for (const lot of bot.lots) {
+      if (lot.st !== 'b' || !(Number(lot.qty) > 0)) continue;
+      const qty = Number(lot.qty);
+      const gross = qty * px, fee = gross * GRID_FEE, net = gross - fee;
+      const u = store.applyDeltas(bot.userId, { [bot.base]: -qty, [bot.quote]: net });
+      if (!u) continue;
+      const profit = net - Number(lot.cost || 0);
+      bot.realized = (bot.realized || 0) + profit; bot.fees = (bot.fees || 0) + fee;
+      bot.sells = (bot.sells || 0) + 1; bot.tradesCount = (bot.tradesCount || 0) + 1;
+      gridPushTrade(bot, { t: Date.now(), side: 'sell', px: +px.toFixed(10), qty: qty, quote: +gross.toFixed(8), fee: +fee.toFixed(8), profit: +profit.toFixed(8), tag: 'sl' });
+      try { recordCommission({ amount: fee, currency: bot.quote, userId: bot.userId, userName: (store.findUserById(bot.userId) || {}).name || '', source: 'spot' }); } catch (_) {}
+      try { store.addTransaction(bot.userId, { type: 'order_sell', amount: qty, currency: bot.base, counterparty: bot.base + '/' + bot.quote, note: 'بوت الشبكة — إغلاق وقف الخسارة @ ' + px + ' ' + bot.quote }); } catch (_) {}
+      lot.st = 'q'; lot.amt = 0; delete lot.qty; delete lot.cost; delete lot.entry;
+    }
+  }
+  bot.status = reason === 'sl' ? 'sl' : 'stopped';
+  bot.closed = Date.now(); bot.updated = Date.now();
+  bot.lots = (bot.lots || []).filter(l => (l.st === 'q' ? l.amt > 0 : l.qty > 0));
+  GRID_BOTS.delete(bot.id);                       // فكّ الحجز تلقائياً (الأموال في الرصيد الفوري أصلاً)
+  const uid = String(bot.userId);
+  const list = GRID_CLOSED.get(uid) || [];
+  list.unshift(bot); GRID_CLOSED.set(uid, list.slice(0, 20));
+  try { walletSummaryCache.clear(); } catch (_) {}
+  try {
+    store.addNotification(bot.userId, {
+      title: reason === 'sl' ? 'تفعيل وقف الخسارة — بوت الشبكة' : 'تم إيقاف بوت الشبكة',
+      body: 'بوت ' + bot.sym + (reason === 'sl' ? (' أُغلق عند ' + px + ' وبيع المخزون وأُعيد الرصيد لمحفظتك الفورية.') : ' أُوقف وأُعيد حجز الرصيد إلى رصيدك الفوري.') + ' الربح المحقق: ' + Number(bot.realized || 0).toFixed(4) + ' ' + bot.quote + '.',
+      kind: 'trade',
+    });
+  } catch (_) {}
+  try { adminLive.publish(['orders', 'money']); } catch (_) {}
+  await gridPersist(bot);                          // حفظ الحالة النهائية مرة واحدة
+  return bot;
+}
+
+// ---- Routes ----
+app.get('/api/bots/grid', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    await gridDbEnsure();
+    const uid = String(req.user.id);
+    const active = [];
+    for (const b of GRID_BOTS.values()) if (String(b.userId) === uid && b.status === 'active') active.push(gridPublic(b));
+    active.sort((a, b) => (b.created || 0) - (a.created || 0));
+    if (!GRID_CLOSED_LOADED.has(uid)) {
+      GRID_CLOSED_LOADED.add(uid);
+      if (_gridDbReady) {
+        try {
+          const [rows] = await pool.query("SELECT * FROM grid_bots WHERE user_id=? AND status<>'active' ORDER BY created_at DESC LIMIT 20", [uid]);
+          if (!GRID_CLOSED.has(uid)) GRID_CLOSED.set(uid, (rows || []).map(gridFromRow).filter(Boolean));
+        } catch (e) {}
+      }
+    }
+    const history = (GRID_CLOSED.get(uid) || []).map(gridPublic);
+    res.json({ ok: true, feeRate: GRID_FEE, maxActive: GRID_MAX_ACTIVE, minGrids: GRID_MIN_GRIDS, maxGrids: GRID_MAX_GRIDS, active, history, serverAt: Date.now() });
+  } catch (e) { res.status(500).json({ ok: false, error: 'grid_bots_failed' }); }
+});
+
+app.get('/api/bots/grid/preview', requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const q = req.query || {};
+    const sym = String(q.sym || '').toUpperCase();
+    const quote = String(q.quote || 'USDT').toUpperCase();
+    const base = sym.endsWith(quote) ? sym.slice(0, sym.length - quote.length) : String(q.base || '').toUpperCase();
+    const grids = Math.floor(Number(q.grids));
+    const lower = Number(q.lower), upper = Number(q.upper), total = Number(q.total);
+    const mode = String(q.ccy || 'quote').toLowerCase() === 'base' ? 'base' : 'quote';
+    if (!/^[A-Z0-9]{4,20}$/.test(sym) || sym === 'APXUSDT' || !base || base + quote !== sym) return res.status(400).json({ ok: false, error: 'bad_symbol' });
+    if (!(grids >= GRID_MIN_GRIDS && grids <= GRID_MAX_GRIDS)) return res.status(400).json({ ok: false, error: 'bad_grids' });
+    if (!(lower > 0) || !(upper > lower)) return res.status(400).json({ ok: false, error: 'bad_range' });
+    if (!(total > 0) || !isFinite(total)) return res.status(400).json({ ok: false, error: 'bad_total' });
+    const px = freshPriceOf(sym) || priceOf(sym) || 0;
+    if (!(px > 0)) return res.status(400).json({ ok: false, error: 'no_price' });
+    const lines = gridLines(lower, upper, grids);
+    const f = GRID_FEE, r = Math.pow(upper / lower, 1 / grids);
+    let perGrid = 0, perGridProfit = 0, lotsCount = 0, profitPct = 0;
+    if (mode === 'quote') {
+      for (let i = 0; i < grids; i++) if (lines[i] < px) lotsCount++;
+      if (lotsCount > 0) {
+        perGrid = total / lotsCount;
+        perGridProfit = perGrid * (r * (1 - f) / (1 + f) - 1);
+        profitPct = (perGridProfit / perGrid) * 100;
+      }
+    } else {
+      const idx = []; for (let j = 1; j <= grids; j++) if (lines[j] > px) idx.push(j);
+      lotsCount = idx.length;
+      if (lotsCount > 0) {
+        perGrid = total / lotsCount;
+        let sum = 0;
+        for (const j of idx) sum += perGrid * (lines[j] * (1 - f) - px);
+        perGridProfit = sum / lotsCount;
+        profitPct = (perGridProfit / (perGrid * px)) * 100;
+      }
+    }
+    const ccy = mode === 'quote' ? quote : base;
+    let avail = 0; try { avail = availableBalance(req.user.id, ccy); } catch (e) { avail = 0; }
+    let active = 0;
+    for (const x of GRID_BOTS.values()) if (String(x.userId) === String(req.user.id) && x.status === 'active') active++;
+    res.json({
+      ok: true, px: px, lines: lines, lotsCount: lotsCount, perGrid: +perGrid.toFixed(8), ccy: ccy, quote: quote,
+      profitPerGrid: +perGridProfit.toFixed(8), profitPct: +profitPct.toFixed(4), profitCcy: quote,
+      required: +total.toFixed(8), available: +Number(avail).toFixed(8), canReserve: (avail + 1e-9 >= total),
+      activeCount: active, maxActive: GRID_MAX_ACTIVE,
+    });
+  } catch (e) { res.status(500).json({ ok: false, error: 'preview_failed' }); }
+});
+
+app.post('/api/bots/grid', strictLimiter, requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const uid = String(req.user.id);
+    const b = req.body || {};
+    const sym = String(b.sym || '').toUpperCase();
+    const base = String(b.base || '').toUpperCase(), quote = String(b.quote || '').toUpperCase();
+    const grids = Math.floor(Number(b.grids));
+    const lower = Number(b.lower), upper = Number(b.upper), total = Number(b.total);
+    const mode = String(b.ccy || b.mode || 'quote').toLowerCase() === 'base' ? 'base' : 'quote';
+    const stopLoss = (b.stopLoss == null || b.stopLoss === '') ? 0 : Number(b.stopLoss);
+    if (!/^[A-Z0-9]{4,20}$/.test(sym)) return res.status(400).json({ ok: false, error: 'bad_symbol' });
+    if (sym === 'APXUSDT') return res.status(400).json({ ok: false, error: 'grid_symbol_unsupported' });
+    if (!base || !quote || base + quote !== sym) return res.status(400).json({ ok: false, error: 'symbol_mismatch' });
+    if (!(grids >= GRID_MIN_GRIDS && grids <= GRID_MAX_GRIDS)) return res.status(400).json({ ok: false, error: 'bad_grids' });
+    if (!(lower > 0) || !(upper > lower)) return res.status(400).json({ ok: false, error: 'bad_range' });
+    if (upper / lower > GRID_MAX_RANGE_X) return res.status(400).json({ ok: false, error: 'range_too_wide' });
+    if (!(total > 0) || !isFinite(total)) return res.status(400).json({ ok: false, error: 'bad_total' });
+    if (!(stopLoss >= 0) || !isFinite(stopLoss)) return res.status(400).json({ ok: false, error: 'bad_stop_loss' });
+    try { await requireFreshMarketSymbols([sym]); } catch (_) {}
+    const px = freshPriceOf(sym);
+    if (!(px > 0)) return res.status(400).json({ ok: false, error: 'no_price' });
+    if (!(px > lower && px < upper)) return res.status(400).json({ ok: false, error: 'price_out_of_range' });
+    if (stopLoss > 0 && stopLoss >= px) return res.status(400).json({ ok: false, error: 'bad_stop_loss' });
+    const investQuote = mode === 'quote' ? total : total * px;
+    if (investQuote < 1) return res.status(400).json({ ok: false, error: 'amount_too_small' });
+    if (investQuote > 1e7) return res.status(400).json({ ok: false, error: 'amount_too_large' });
+    // ---- فحوص متزامنة (لا await بينها) → لا ثغرة سباق ولا رصيد سالب ----
+    let mine = 0, sameSym = false;
+    for (const x of GRID_BOTS.values()) {
+      if (String(x.userId) !== uid || x.status !== 'active') continue;
+      mine++; if (x.sym === sym) sameSym = true;
+    }
+    if (sameSym) return res.status(409).json({ ok: false, error: 'bot_exists_for_symbol' });
+    if (mine >= GRID_MAX_ACTIVE) return res.status(409).json({ ok: false, error: 'max_active_bots' });
+    const ccy = mode === 'quote' ? quote : base;
+    const avail = availableBalance(uid, ccy);
+    if (!(avail + 1e-9 >= total)) return res.status(400).json({ ok: false, error: 'insufficient_balance', available: +Number(avail || 0).toFixed(8), currency: ccy });
+    const lines = gridLines(lower, upper, grids);
+    const lots = [];
+    if (mode === 'quote') {
+      const buyIdx = []; for (let i = 0; i < grids; i++) if (lines[i] < px) buyIdx.push(i);
+      if (!buyIdx.length) return res.status(400).json({ ok: false, error: 'price_out_of_range' });
+      const per = total / buyIdx.length;
+      for (const i of buyIdx) lots.push({ st: 'q', amt: per, line: i });
+    } else {
+      const sellIdx = []; for (let j = 1; j <= grids; j++) if (lines[j] > px) sellIdx.push(j);
+      if (!sellIdx.length) return res.status(400).json({ ok: false, error: 'price_out_of_range' });
+      const per = total / sellIdx.length;
+      for (const j of sellIdx) lots.push({ st: 'b', qty: per, line: j - 1, entry: px, cost: per * px });
+    }
+    await gridDbEnsure();
+    const now = Date.now();
+    const bot = {
+      id: 'g' + randomBytes(8).toString('hex'), userId: uid, sym, base, quote, lower, upper, grids, mode, total, stopLoss,
+      lines, lots, realized: 0, fees: 0, buys: 0, sells: 0, tradesCount: 0, trades: [],
+      status: 'active', created: now, updated: now, closed: null, lastPx: px, investQuote,
+    };
+    GRID_BOTS.set(bot.id, bot);   // الحجز يصبح فعلياً من هذه اللحظة (قبل أي كتابة قاعدة بيانات)
+    try { walletSummaryCache.clear(); } catch (_) {}
+    try {
+      store.addNotification(uid, {
+        title: 'تم تشغيل بوت الشبكة',
+        body: 'بوت ' + sym + ' نشط الآن: ' + grids + ' شبكة بين ' + lower + ' و' + upper + ' ' + quote + ' بمبلغ ' + total + ' ' + ccy + '.',
+        kind: 'trade',
+      });
+    } catch (_) {}
+    await gridPersist(bot);
+    res.json({ ok: true, bot: gridPublic(bot) });
+  } catch (e) {
+    console.error('[grid-bot-create]', e.message);
+    res.status(500).json({ ok: false, error: 'grid_create_failed' });
+  }
+});
+
+app.post('/api/bots/grid/:id/stop', strictLimiter, requireUser, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const uid = String(req.user.id);
+    const id = String(req.params.id || '');
+    let bot = GRID_BOTS.get(id) || null;
+    if (!bot) { await gridDbEnsure(); bot = GRID_BOTS.get(id) || null; }
+    if (!bot || String(bot.userId) !== uid) return res.status(404).json({ ok: false, error: 'bot_not_found' });
+    if (bot.status !== 'active') return res.status(400).json({ ok: false, error: 'bot_not_active' });
+    await gridCloseBot(bot, 'stopped', Number(bot.lastPx || 0) || 0);
+    res.json({ ok: true, bot: gridPublic(bot) });
+  } catch (e) {
+    console.error('[grid-bot-stop]', e.message);
+    res.status(500).json({ ok: false, error: 'grid_stop_failed' });
+  }
+});
+
+// نفس دورة تحديث الأسعار الحالية (بدون أي مؤقّت جديد): نضيف رموز بوتات الشبكة
+// ثم نفحص البوتات بعد تحديث الأسعار — قراءة من الذاكرة فقط.
 setInterval(() => {
-  markets.setRequiredSymbols(orders.filter(o => o.status === 'open').map(o => o.sym));
-  markets.refreshWatch().catch(e => console.warn('[order-price-feed]',e.message));
+  try { markets.setRequiredSymbols(orders.filter(o => o.status === 'open').map(o => o.sym).concat(gridBotSymbols())); } catch (e) {}
+  markets.refreshWatch()
+    .catch(e => console.warn('[order-price-feed]',e.message))
+    .then(() => gridBotTick())
+    .catch(e => console.warn('[grid-bot-tick]', e.message));
 }, 10000).unref();
 
 // Read-only canonical valuation: one snapshot for Home and Wallet.

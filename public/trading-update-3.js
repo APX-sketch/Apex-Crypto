@@ -914,6 +914,7 @@ function renderDtBal(){
 }
 function renderDtBots(){
   var el=$('dtBots');if(!el)return;
+  if(window.GridBotUI){window.GridBotUI.render(el);return;}
   var arr=(typeof gridLoad==='function')?gridLoad():[];
   if(!arr.length){el.innerHTML='<div class="hempty">لا توجد بوتات (شبكات) بعد — أنشئ شبكة من تبويب «الشبكة»</div>';return;}
   el.innerHTML=arr.map(function(x){
@@ -927,7 +928,7 @@ function renderDtBots(){
 function updateDtCounts(){
   var oc=$('dtOrdCnt');if(oc)oc.textContent='('+pendingOrders.length+')';
   var bc=$('dtBalCnt');if(bc){var n=0;for(var c in wallet){if(Number(wallet[c]||0)>0)n++;}bc.textContent='('+n+')';}
-  var bt=$('dtBotCnt');if(bt){var g=(typeof gridLoad==='function')?gridLoad().length:0;bt.textContent='('+g+')';}
+  var bt=$('dtBotCnt');if(bt){var g=(window.GridBotUI)?window.GridBotUI.activeCount():((typeof gridLoad==='function')?gridLoad().length:0);bt.textContent='('+g+')';}
 }
 
 /* ===== آخر عملة فتحها المستخدم (تُفتح تلقائياً في الزيارة القادمة) ===== */
