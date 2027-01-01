@@ -5930,7 +5930,7 @@ async function walletFinancialReady(req,res,next){res.setHeader('Cache-Control',
 function walletFinancialError(res,e){const bad=new Set(['invalid_amount','unsupported_currency','unsupported_network','bad_address','bad_pair','amount_too_small','bad_pair','idempotency_key_required','idempotency_conflict','insufficient_balance','account_not_found','invalid_recipient','recipient_restricted','otp_cooldown','otp_invalid','otp_expired','otp_attempts_exceeded','account_restricted','account_not_approved','price_unavailable','mail_unavailable','second_factor_invalid','second_factor_locked']);const code=bad.has(e.message)?e.message:(e.message==='operation_uncertain'?'operation_uncertain':'wallet_storage_unavailable');return res.status(['operation_uncertain','wallet_storage_unavailable','price_unavailable','mail_unavailable'].includes(code)?503:409).json({ok:false,error:code});}
 app.get('/api/wallet/operation',requireUser,walletFinancialReady,async(req,res)=>{try{res.json(await walletFinancialService.get(req.user.id,String(req.query.key||'')));}catch(e){walletFinancialError(res,e);}});
 app.get('/api/wallet/operations',requireUser,walletReportReady,async(req,res)=>{try{res.json({ok:true,operations:await walletFinancialService.history(req.user.id)});}catch(e){walletFinancialError(res,e);}});
-app.get('/api/wallet/fee-policy',requireUser,(req,res)=>{res.setHeader('Cache-Control','private,max-age=300');res.json({ok:true,convertPct:0.5,withdrawPct:0.5,deductedFromAmount:true,networks:walletNetworks});});
+app.get('/api/wallet/fee-policy',requireUser,(req,res)=>{res.setHeader('Cache-Control','private,max-age=300');res.json({ok:true,convertPct:0.5,withdrawPct:2,deductedFromAmount:true,networks:walletNetworks});});
 app.get('/api/wallet/coin-chart',strictLimiter,requireUser,async(req,res)=>{
  const coin=String(req.query.coin||'').toUpperCase(),range=String(req.query.range||'1d');
  if(!/^[A-Z0-9]{2,12}$/.test(coin)||!['1d','1w','1m'].includes(range))return res.status(400).json({ok:false,error:'bad_request'});
@@ -11371,7 +11371,7 @@ app.use(express.static(join(__dirname, 'public'), {
      ويُسجَّل في الدفتر، وتتحوّل حالة السجل إلى «تم السحب» (أخضر).
    • الرفض لا يخصم شيئاً ويُظهر السبب للمستخدم.
    ====================================================================== */
-const WD_FEE_DIV = 200n; // عمولة 0.5% (نفس عمولة السحب الحالية)
+const WD_FEE_DIV = 50n; // عمولة 2% على مبلغ السحب (تُخصم من المبلغ)
 let _wdSchemaReady = null;
 function wdSchema() {
   if (!_wdSchemaReady) _wdSchemaReady = (async () => {
@@ -11445,7 +11445,7 @@ app.get('/api/wd/info', requireUser, (req, res) => {
   let bal = {};
   try { const u = store.findUserById(String(req.user.id)); bal = (u && u.balances) || {}; } catch (e) {}
   const locked = (() => { try { return lockedBalances(req.user.id) || {}; } catch (e) { return {}; } })();
-  res.json({ ok: true, networks: walletNetworks, feeRate: 0.005, balances: bal, locked });
+  res.json({ ok: true, networks: walletNetworks, feeRate: 0.02, feePct: 2, balances: bal, locked });
 });
 
 // ---- طلباتي ----
