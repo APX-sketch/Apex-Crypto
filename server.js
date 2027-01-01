@@ -5180,6 +5180,16 @@ function gridLines(lower, upper, n) {
   out[0] = lower; out[n] = upper;
   return out;
 }
+async function gridFreshPrice(sym) {
+  // 1) من الذاكرة إن كان السعر حديثاً (أقل من 30 ثانية)
+  let px = freshPriceOf(sym);
+  if (px > 0) return px;
+  // 2) تحديث رمز واحد فقط عبر كاش الأسواق الموجود (طلب واحد، ويُخزَّن مؤقتاً)
+  try { await markets.ensureReady(); } catch (_) {}
+  try { markets.touch([sym]); await markets.refreshSymbols([sym], { maxAgeMs: 1000, metadata: false }); } catch (_) {}
+  px = freshPriceOf(sym) || priceOf(sym) || 0;
+  return px > 0 ? px : 0;
+}
 function gridBotSymbols() {
   const set = new Set();
   try { for (const b of GRID_BOTS.values()) if (b.status === 'active') set.add(b.sym); } catch (e) {}
@@ -5291,7 +5301,8 @@ async function gridBotTick() {
 }
 async function gridBotStep(bot) {
   if (bot.status !== 'active') return;
-  const px = freshPriceOf(bot.sym);           // من الذاكرة فقط — 0 طلبات خارجية
+  let px = freshPriceOf(bot.sym);            // من الذاكرة فقط — 0 طلبات خارجية
+  if (!(px > 0)) px = Number(priceOf(bot.sym)) || 0;
   if (!(px > 0)) return;
   bot.lastPx = px;
   if (bot.stopLoss > 0 && px <= bot.stopLoss) { await gridCloseBot(bot, 'sl', px); return; }
@@ -5416,7 +5427,7 @@ app.get('/api/bots/grid/preview', requireUser, async (req, res) => {
     if (!(grids >= GRID_MIN_GRIDS && grids <= GRID_MAX_GRIDS)) return res.status(400).json({ ok: false, error: 'bad_grids' });
     if (!(lower > 0) || !(upper > lower)) return res.status(400).json({ ok: false, error: 'bad_range' });
     if (!(total > 0) || !isFinite(total)) return res.status(400).json({ ok: false, error: 'bad_total' });
-    const px = freshPriceOf(sym) || priceOf(sym) || 0;
+    const px = await gridFreshPrice(sym);
     if (!(px > 0)) return res.status(400).json({ ok: false, error: 'no_price' });
     const lines = gridLines(lower, upper, grids);
     const f = GRID_FEE, r = Math.pow(upper / lower, 1 / grids);
@@ -5471,8 +5482,7 @@ app.post('/api/bots/grid', strictLimiter, requireUser, async (req, res) => {
     if (upper / lower > GRID_MAX_RANGE_X) return res.status(400).json({ ok: false, error: 'range_too_wide' });
     if (!(total > 0) || !isFinite(total)) return res.status(400).json({ ok: false, error: 'bad_total' });
     if (!(stopLoss >= 0) || !isFinite(stopLoss)) return res.status(400).json({ ok: false, error: 'bad_stop_loss' });
-    try { await requireFreshMarketSymbols([sym]); } catch (_) {}
-    const px = freshPriceOf(sym);
+    const px = await gridFreshPrice(sym);
     if (!(px > 0)) return res.status(400).json({ ok: false, error: 'no_price' });
     if (!(px > lower && px < upper)) return res.status(400).json({ ok: false, error: 'price_out_of_range' });
     if (stopLoss > 0 && stopLoss >= px) return res.status(400).json({ ok: false, error: 'bad_stop_loss' });
