@@ -6733,6 +6733,19 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
       rawKind: kind,
     });
   }
+  // حالة سجل السحب تُقرأ من جدول طلبات السحب (المصدر الرسمي للحالة)
+  try {
+    const [wrows] = await pool.query('SELECT id, status FROM withdraw_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 200', [uid]);
+    const wmap = new Map();
+    for (const w of (wrows || [])) wmap.set(String(w.id), String(w.status));
+    for (const x of out) {
+      const key = String(x.id || '').replace(/^T/, '');
+      if (wmap.has(key)) {
+        const st = wmap.get(key);
+        x.status = st === 'approved' ? 'approved' : (st === 'rejected' ? 'canceled' : 'pending');
+      }
+    }
+  } catch (e) {}
   out.sort((a, b) => b.time - a.time);
   res.setHeader('Cache-Control','no-store');
   res.json({ok:true,activity:out.filter(x=>!hiddenFromUserRecord(x)).slice(0,limit),limit});
@@ -11486,16 +11499,14 @@ app.post('/api/wd/request', strictLimiter, requireUser, requireApproved, async (
     // تأكيد الهوية: كلمة سر المنصة أو بصمة الإصبع (مفتاح الدخول)
     const proof = (b.proof && typeof b.proof === 'object') ? b.proof : {};
     let proofType = '';
-    if (proof.type === 'password') {
-      const [rows] = await pool.query('SELECT password FROM users WHERE id=?', [uid]);
-      const ok = rows && rows.length && verifyPassword(String(proof.password || ''), rows[0].password).ok;
-      if (!ok) { try { logSecurity(req, { kind: 'wd_bad_password', severity: 'warning', detail: 'تأكيد سحب بكلمة سر غير صحيحة (رُفض)' }); } catch (_) {} return res.status(403).json({ ok: false, error: 'second_factor_invalid' }); }
-      proofType = 'password';
-    } else if (proof.type === 'passkey') {
+    if (proof.type === 'passkey') {
       if (!passkeyProofFresh(String(proof.token || ''), uid)) return res.status(403).json({ ok: false, error: 'second_factor_invalid' });
       proofType = 'passkey';
+    } else if (proof.type === 'password') {
+      // السحب يتطلب تأكيد بصمة الإصبع فقط
+      return res.status(403).json({ ok: false, error: 'biometric_required' });
     } else {
-      return res.status(400).json({ ok: false, error: 'second_factor_required' });
+      return res.status(400).json({ ok: false, error: 'biometric_required' });
     }
     // المتاح للسحب = الرصيد − المحجوز بأوامر مفتوحة − طلبات سحب قيد الانتظار
     const u0 = store.findUserById(uid);
@@ -11515,13 +11526,13 @@ app.post('/api/wd/request', strictLimiter, requireUser, requireApproved, async (
       store.addTransaction(uid, {
         id: id, requestId: id, type: 'withdraw', amount: -amountNum, currency: currency, at: now,
         status: 'pending', address: address, network: network, fee: feeNum, netAmount: netNum,
-        note: 'طلب سحب ' + amountNum + ' ' + currency + ' عبر شبكة ' + network + ' — بانتظار الموافقة (لم يُخصم شيء بعد)',
+        note: '',
       });
       wdSaveStore();
     } catch (e) {}
     try {
-      store.addNotification(uid, { title: 'طلب سحب قيد الانتظار', kind: 'money',
-        body: 'سجّلنا طلب سحب ' + amountNum + ' ' + currency + '. الصافي الذي سيصل: ' + netNum + ' ' + currency + ' بعد عمولة ' + feeNum + ' ' + currency + '. يُخصم المبلغ من رصيدك بعد موافقة الإدارة.' });
+      store.addNotification(uid, { title: 'السحب قيد المعالجة', kind: 'money',
+        body: 'سحب ' + amountNum + ' ' + currency + ' قيد المعالجة. الصافي: ' + netNum + ' ' + currency + ' بعد عمولة ' + feeNum + ' ' + currency + '.' });
     } catch (e) {}
     try { adminLive.publish(['money', 'orders']); } catch (e) {}
     const [row] = await pool.query('SELECT * FROM withdraw_requests WHERE id=?', [id]);
@@ -11579,14 +11590,14 @@ app.post('/api/admin/wd/:id/approve', requireAdmin, async (req, res) => {
       const tx = wdTxOf(uid, id);
       if (tx) {
         tx.status = 'approved';
-        tx.note = 'تم السحب ' + amount + ' ' + cur + ' — وصل ' + Number(r.net_amount) + ' ' + cur + ' بعد عمولة ' + Number(r.fee) + ' ' + cur;
+        tx.note = 'الصافي ' + Number(r.net_amount) + ' ' + cur;
         tx.reviewedAt = now;
         wdSaveStore();
       }
     } catch (e) {}
     try {
-      store.addNotification(uid, { title: 'تمت الموافقة على طلب السحب', kind: 'money',
-        body: 'وافقنا على سحب ' + amount + ' ' + cur + '. المبلغ الصافي ' + Number(r.net_amount) + ' ' + cur + ' بعد العمولة ' + Number(r.fee) + ' ' + cur + ' إلى العنوان ' + r.address + ' عبر شبكة ' + r.network + '. تم خصم المبلغ من رصيدك.' });
+      store.addNotification(uid, { title: 'اكتمل السحب', kind: 'money',
+        body: 'تم سحب ' + amount + ' ' + cur + '. الصافي ' + Number(r.net_amount) + ' ' + cur + ' بعد عمولة ' + Number(r.fee) + ' ' + cur + ' إلى العنوان ' + r.address + ' عبر شبكة ' + r.network + '.' });
     } catch (e) {}
     try { adminLive.publish(['money', 'orders']); } catch (e) {}
     res.json({ ok: true, request: wdPublic(Object.assign({}, r, { status: 'approved', reviewed_at: now })), balance: Number(((store.findUserById(uid) || {}).balances || {})[cur]) || 0 });
@@ -11612,11 +11623,11 @@ app.post('/api/admin/wd/:id/reject', requireAdmin, async (req, res) => {
     if (!upd || !upd.affectedRows) return res.status(409).json({ ok: false, error: 'already_reviewed' });
     try {
       const tx = wdTxOf(String(r.user_id), id);
-      if (tx) { tx.status = 'canceled'; tx.note = 'طلب سحب مرفوض' + (reason ? ' — ' + reason : ''); wdSaveStore(); }
+      if (tx) { tx.status = 'canceled'; tx.note = reason ? ('السبب: ' + reason) : ''; wdSaveStore(); }
     } catch (e) {}
     try {
-      store.addNotification(String(r.user_id), { title: 'طلب سحبك مرفوض', kind: 'money',
-        body: 'طلب سحب ' + Number(r.amount) + ' ' + r.currency + ' مرفوض' + (reason ? ': ' + reason : '.') + ' لم يُخصم أي مبلغ من رصيدك.' });
+      store.addNotification(String(r.user_id), { title: 'تعذّر تنفيذ السحب', kind: 'money',
+        body: 'لم يتم سحب ' + Number(r.amount) + ' ' + r.currency + (reason ? ' — ' + reason : '.') + ' لم يُخصم أي مبلغ من رصيدك.' });
     } catch (e) {}
     try { adminLive.publish(['money', 'orders']); } catch (e) {}
     res.json({ ok: true, request: wdPublic(Object.assign({}, r, { status: 'rejected', reject_reason: reason || 'مرفوض بعد المراجعة', reviewed_at: now })) });

@@ -6734,15 +6734,38 @@ app.get('/api/wallet/activity', requireUser, async (req, res) => {
     });
   }
   // حالة سجل السحب تُقرأ من جدول طلبات السحب (المصدر الرسمي للحالة)
+  // المطابقة الأولى برقم الطلب؛ وإذا اختلف رقم الحركة نطابق بنفس العملة والمبلغ والوقت القريب.
   try {
-    const [wrows] = await pool.query('SELECT id, status FROM withdraw_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 200', [uid]);
+    const [wrows] = await pool.query('SELECT id, status, currency, amount, created_at FROM withdraw_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 200', [uid]);
     const wmap = new Map();
-    for (const w of (wrows || [])) wmap.set(String(w.id), String(w.status));
+    const wlist = [];
+    for (const w of (wrows || [])) {
+      const raw = String(w.status || '');
+      const st = raw === 'approved' ? 'approved' : (raw === 'rejected' ? 'canceled' : 'pending');
+      wmap.set(String(w.id), st);
+      wlist.push({ st: st, cur: String(w.currency || '').toUpperCase(), amt: Math.abs(Number(w.amount) || 0), at: Number(w.created_at) || 0, used: false });
+    }
     for (const x of out) {
+      if (!/^withdraw/i.test(String(x.type || ''))) continue;
       const key = String(x.id || '').replace(/^T/, '');
-      if (wmap.has(key)) {
-        const st = wmap.get(key);
-        x.status = st === 'approved' ? 'approved' : (st === 'rejected' ? 'canceled' : 'pending');
+      let st = wmap.has(key) ? wmap.get(key) : '';
+      if (!st) {
+        let best = null;
+        for (const w of wlist) {
+          if (w.used) continue;
+          if (w.cur !== String(x.currency || '').toUpperCase()) continue;
+          if (Math.abs(w.amt - Math.abs(Number(x.amount) || 0)) > 1e-6) continue;
+          const d = Math.abs(w.at - (Number(x.time) || 0));
+          if (d > 180000) continue;
+          if (!best || d < best.d) best = { w: w, d: d };
+        }
+        if (best) { best.w.used = true; st = best.w.st; }
+      }
+      if (st) x.status = st;
+      // النص القديم «بانتظار الموافقة...» لا يظهر بعد الآن
+      if (/بانتظار الموافقة|لم يُخصم/.test(String(x.note || ''))) {
+        x.note = '';
+        if (!st) x.status = 'pending';
       }
     }
   } catch (e) {}
@@ -6926,9 +6949,12 @@ function userNotificationList(uid, now) {
   // إشعارات قديمة سبق أن أُرسلت من تعديل/إضافة الرصيد لا تظهر بعد الآن
   // (رسائل الإدارة اليدوية مستثناة لأنها تحمل manual/receivedAt+expiresAt).
   const oldAdjustTitle = /^(إضافة رصيد من الإدارة|خصم رصيد من الإدارة|تصحيح المحفظة من الإدارة)$/;
+  // إشعارات طلبات السحب لا تظهر في الإشعارات (لا الطلب ولا الموافقة ولا الرفض)
+  const wdNoticeTitle = /طلب\s*سحب|طلب\s*السحب|^(?:السحب قيد المعالجة|اكتمل السحب|تعذّ?ر تنفيذ السحب|تم رفض السحب|تمت الموافقة على السحب)$/;
   return out.filter(function (n) {
     if (n.manual === true || (n.receivedAt != null && n.expiresAt != null)) return true;
     if (oldAdjustTitle.test(String(n.title || ''))) return false;
+    if (wdNoticeTitle.test(String(n.title || ''))) return false;
     if (String(n.kind || '') === 'money' && /إلى رصيدك من الإدارة/.test(String(n.body || ''))) return false;
     return true;
   });
@@ -11530,10 +11556,6 @@ app.post('/api/wd/request', strictLimiter, requireUser, requireApproved, async (
       });
       wdSaveStore();
     } catch (e) {}
-    try {
-      store.addNotification(uid, { title: 'السحب قيد المعالجة', kind: 'money',
-        body: 'سحب ' + amountNum + ' ' + currency + ' قيد المعالجة. الصافي: ' + netNum + ' ' + currency + ' بعد عمولة ' + feeNum + ' ' + currency + '.' });
-    } catch (e) {}
     try { adminLive.publish(['money', 'orders']); } catch (e) {}
     const [row] = await pool.query('SELECT * FROM withdraw_requests WHERE id=?', [id]);
     res.json({ ok: true, request: wdPublic((row && row[0]) || { id: id, currency: currency, network: network, address: address, memo: memo, amount: amountNum, fee: feeNum, net_amount: netNum, status: 'pending', proof: proofType, created_at: now }) });
@@ -11595,10 +11617,6 @@ app.post('/api/admin/wd/:id/approve', requireAdmin, async (req, res) => {
         wdSaveStore();
       }
     } catch (e) {}
-    try {
-      store.addNotification(uid, { title: 'اكتمل السحب', kind: 'money',
-        body: 'تم سحب ' + amount + ' ' + cur + '. الصافي ' + Number(r.net_amount) + ' ' + cur + ' بعد عمولة ' + Number(r.fee) + ' ' + cur + ' إلى العنوان ' + r.address + ' عبر شبكة ' + r.network + '.' });
-    } catch (e) {}
     try { adminLive.publish(['money', 'orders']); } catch (e) {}
     res.json({ ok: true, request: wdPublic(Object.assign({}, r, { status: 'approved', reviewed_at: now })), balance: Number(((store.findUserById(uid) || {}).balances || {})[cur]) || 0 });
   } catch (e) {
@@ -11624,10 +11642,6 @@ app.post('/api/admin/wd/:id/reject', requireAdmin, async (req, res) => {
     try {
       const tx = wdTxOf(String(r.user_id), id);
       if (tx) { tx.status = 'canceled'; tx.note = reason ? ('السبب: ' + reason) : ''; wdSaveStore(); }
-    } catch (e) {}
-    try {
-      store.addNotification(String(r.user_id), { title: 'تعذّر تنفيذ السحب', kind: 'money',
-        body: 'لم يتم سحب ' + Number(r.amount) + ' ' + r.currency + (reason ? ' — ' + reason : '.') + ' لم يُخصم أي مبلغ من رصيدك.' });
     } catch (e) {}
     try { adminLive.publish(['money', 'orders']); } catch (e) {}
     res.json({ ok: true, request: wdPublic(Object.assign({}, r, { status: 'rejected', reject_reason: reason || 'مرفوض بعد المراجعة', reviewed_at: now })) });

@@ -893,11 +893,32 @@ function normRecord(x){
   var addr=x.address||x.toAddress||x.to||x.depositAddress||'';
   return {id:String(x.id||x._id||('S'+tnum+'_'+amt)),type:type,cur:cur,amt:amt,ts:tnum,status:status,note:note,counterparty:counterparty,direction:dir,txid:txid,addr:addr,rawType:String(x.type||x.kind||x.category||x.action||'')};
 }
+/* حالة السحب في السجل تُضبط من طلبات السحب الرسمية (قيد الانتظار/مكتمل/مرفوض)
+   حتى لو كان سجل الحركة العام لا يعكس الحالة الحقيقية بعد. */
+async function fixWithdrawStatus(rows){
+  try{
+    var hasWd=false; for(var i=0;i<rows.length;i++){ if(rows[i].type==='withdraw'){ hasWd=true; break; } }
+    if(!hasWd||!TOK) return;
+    var r=await fetch('/api/wd/my',{headers:{'Authorization':'Bearer '+TOK},cache:'no-store'});
+    if(!r.ok) return;
+    var d=await r.json(); var list=(d&&d.requests)||[]; if(!list.length) return;
+    var used={};
+    for(var k=0;k<rows.length;k++){
+      var x=rows[k]; if(x.type!=='withdraw') continue;
+      var req=null, key=String(x.id||'').replace(/^T/,'');
+      for(var a=0;a<list.length;a++){ if(String(list[a].id)===key){ req=list[a]; break; } }
+      if(!req){ for(var b=0;b<list.length;b++){ if(used[b]) continue; var w=list[b]; if(String(w.currency||'').toUpperCase()!==x.cur) continue; if(Math.abs(Number(w.amount)-Math.abs(x.amt))>1e-6) continue; var wt=Number(w.createdAt)||0; if(wt&&wt<1e11) wt*=1000; if(Math.abs(wt-Number(x.ts))>180000) continue; req=w; used[b]=1; break; } }
+      if(req){ var st=String(req.status||''); x.status=st==='approved'?'approved':(st==='rejected'?'canceled':'pending'); }
+      if(/بانتظار الموافقة|لم يُخصم/.test(String(x.note||''))){ x.note=''; if(!req) x.status='pending'; }
+    }
+  }catch(e){}
+}
 async function loadRecords(){
   var body=$('recBody');if(body&&!body.querySelector('.recrow'))body.innerHTML='<div class="recempty">… جارِ التحميل</div>';
   var srv=await fetchServerRecords();
   /* سجلات الإدارة (إضافة/خصم/تعديل/تسوية) لا تظهر للمستخدم نهائياً */
   var rows=srv.map(normRecord).filter(function(r){return !walletIsAdmin(r);});
+  await fixWithdrawStatus(rows);
   var merged=rows;
   var seen={};merged=merged.filter(function(r){if(seen[r.id])return false;seen[r.id]=1;return true;});
   merged.sort(function(a,b){return b.ts-a.ts;});
