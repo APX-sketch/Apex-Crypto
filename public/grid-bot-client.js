@@ -66,7 +66,7 @@
     '.gb-link{margin-top:8px;width:100%;background:transparent;border:1px solid var(--line,#1f2731);color:var(--gold1,#f8d979);border-radius:9px;padding:9px;font-size:12.5px;font-weight:700;cursor:pointer}' +
     '.gb-note{font-size:11px;color:var(--mut,#848e9c);line-height:1.7;margin-top:8px}' +
     /* ===== شريط عائم: البوت شغّال ===== */
-    '.gb-pill{position:fixed;left:10px;right:10px;bottom:64px;z-index:45;display:none;align-items:center;gap:9px;background:linear-gradient(135deg,rgba(14,203,129,.16),rgba(11,14,17,.96));border:1px solid rgba(14,203,129,.45);box-shadow:0 8px 26px rgba(0,0,0,.45);border-radius:14px;padding:9px 12px;cursor:pointer;backdrop-filter:blur(8px)}' +
+    '.gb-pill{position:fixed;left:10px;right:10px;bottom:64px;z-index:70;display:none;align-items:center;gap:9px;background:linear-gradient(135deg,rgba(14,203,129,.16),rgba(11,14,17,.96));border:1px solid rgba(14,203,129,.45);box-shadow:0 8px 26px rgba(0,0,0,.45);border-radius:14px;padding:9px 12px;cursor:pointer;backdrop-filter:blur(8px)}' +
     '.gb-pill.on{display:flex}' +
     '.gb-pill .gb-pill-t{flex:1;min-width:0}' +
     '.gb-pill b{display:block;font-size:12.5px;color:#eafff6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
@@ -478,11 +478,13 @@
   }
   function paintTabDot() {
     try {
-      var tab = document.querySelector('.dtab[data-dt="bots"]');
-      if (!tab) return;
-      var old = tab.querySelector('.gb-tabdot');
-      if (S.active.length) { if (!old) { var d = document.createElement('span'); d.className = 'gb-tabdot'; tab.appendChild(d); } }
-      else if (old) old.remove();
+      var tabs = document.querySelectorAll('.dtab[data-dt="bots"], .otb-tab[data-ob="bots"]');
+      for (var i = 0; i < tabs.length; i++) {
+        var tab = tabs[i];
+        var old = tab.querySelector('.gb-tabdot');
+        if (S.active.length) { if (!old) { var d = document.createElement('span'); d.className = 'gb-tabdot'; tab.appendChild(d); } }
+        else if (old) old.remove();
+      }
     } catch (e) {}
   }
   function paintAll() {
@@ -821,7 +823,7 @@
     var ob = document.getElementById('obBots');
     if (ob) {
       ob.innerHTML = '<div id="gbObMount"></div>';
-      window.GridBotUI.mountCompact(document.getElementById('gbObMount'));
+      window.GridBotUI.render(document.getElementById('gbObMount'));
     }
     load();
     // تحديث دوري خفيف للواجهة فقط (قراءة فقط): يعمل عندما يكون تبويب البوتات أو غرفة البوت مرئياً
@@ -830,8 +832,10 @@
         if (document.hidden) return;
         if (S.room) { load(); return; }
         var dt = document.getElementById('dtBots');
-        if (!dt || dt.style.display === 'none' || !dt.offsetParent) return;
-        load();
+        if (dt && dt.style.display !== 'none' && dt.offsetParent) { load(); return; }
+        var sh = document.getElementById('sheet');
+        var obp = document.getElementById('obBots');
+        if (sh && sh.classList.contains('on') && obp && obp.style.display !== 'none') load();
       } catch (e) {}
     }, 7000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
