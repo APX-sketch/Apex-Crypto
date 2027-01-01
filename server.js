@@ -5957,7 +5957,8 @@ function walletReportWhere(f,{id=null,committed=false,coinMatchesTo=false}={}){
  if(f.type){clauses.push('r.kind=?');params.push(f.type);}if(f.userId){clauses.push('r.user_id=?');params.push(f.userId);}if(f.currency){clauses.push(coinMatchesTo?"(JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.currency'))=? OR JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.to'))=?)":"JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.currency'))=?");params.push(f.currency);if(coinMatchesTo)params.push(f.currency);}
  if(f.from!==null){clauses.push('r.created_at>=?');params.push(f.from);}if(f.to!==null){clauses.push('r.created_at<?');params.push(f.to);}return {sql:clauses.join(' AND '),params};
 }
-function walletReportRow(r){const operation=JSON.parse(r.payload),result=r.result?JSON.parse(r.result):null;return {requestKey:r.request_key,userId:String(r.user_id),kind:r.kind,status:r.status,createdAt:Number(r.created_at),updatedAt:Number(r.updated_at),operation,result};}
+function walletReportRow(r){const J=v=>{if(v===null||v===undefined)return null;if(typeof v==='object')return v;try{return JSON.parse(String(v));}catch(_){return null;}};const operation=J(r.payload)||{},result=J(r.result);return {requestKey:r.request_key,userId:String(r.user_id),kind:r.kind,status:r.status,createdAt:Number(r.created_at),updatedAt:Number(r.updated_at),operation,result};}
+function walletWithdrawReportWhere(f){if(f.type&&f.type!=='withdraw')return null;const clauses=["w.status='approved'"],params=[];if(f.currency){clauses.push('w.currency=?');params.push(f.currency);}if(f.userId){clauses.push('w.user_id=?');params.push(f.userId);}if(f.from!==null){clauses.push('w.created_at>=?');params.push(f.from);}if(f.to!==null){clauses.push('w.created_at<?');params.push(f.to);}return {sql:clauses.join(' AND '),params};}
 function walletReportError(res,e){if(e.message==='bad_report_filter')return res.status(400).json({ok:false,error:'bad_report_filter'});console.error('[wallet-report]',e.message);return res.status(503).json({ok:false,error:'wallet_storage_unavailable'});}
 app.get('/api/wallet/transaction-history',strictLimiter,requireUser,walletReportReady,async(req,res)=>{
  let conn;try{const f=walletReportFilters(req.query),w=walletReportWhere(f,{id:req.user.id,coinMatchesTo:true});conn=await pool.getConnection();await conn.beginTransaction();
@@ -5967,13 +5968,27 @@ app.get('/api/wallet/transaction-history',strictLimiter,requireUser,walletReport
  }catch(e){if(conn)try{await conn.rollback();}catch(_){}walletReportError(res,e);}finally{conn?.release();}
 });
 app.get('/api/admin/wallet-fee-report',strictLimiter,requireAdmin,walletReportReady,async(req,res)=>{
- let conn;try{const f=walletReportFilters(req.query,true),w=walletReportWhere(f,{committed:true});conn=await pool.getConnection();await conn.beginTransaction();
-  const [counts]=await conn.query('SELECT COUNT(*) AS total FROM apex_wallet_requests r WHERE '+w.sql,w.params);
-  // Only actually committed fee ledger entries count. Pending OTP requests do not earn fees.
-  const [summary]=await conn.query("SELECT l.currency,r.kind,CAST(-SUM(l.amount) AS DECIMAL(30,8)) AS amount,COUNT(DISTINCT r.user_id,r.request_key) AS operations FROM wx_ledger l JOIN apex_wallet_requests r ON r.user_id=l.user_id AND r.request_key=l.ref WHERE l.kind='wallet_fee' AND "+w.sql+' GROUP BY l.currency,r.kind ORDER BY l.currency,r.kind',w.params);
-  const [rows]=await conn.query('SELECT r.user_id,r.request_key,r.kind,r.status,r.payload,r.result,r.created_at,r.updated_at FROM apex_wallet_requests r WHERE '+w.sql+' ORDER BY r.created_at DESC,r.request_key DESC LIMIT ? OFFSET ?',[...w.params,f.limit,f.offset]);
+ let conn;try{let wdReady=true;try{await wdSchema();}catch(_){wdReady=false;}const f=walletReportFilters(req.query,true),w=walletReportWhere(f,{committed:true}),wf=wdReady?walletWithdrawReportWhere(f):null;conn=await pool.getConnection();await conn.beginTransaction();
+  const [counts]=await conn.query(wf?'SELECT (SELECT COUNT(*) FROM apex_wallet_requests r WHERE '+w.sql+') + (SELECT COUNT(*) FROM withdraw_requests w WHERE '+wf.sql+') AS total':'SELECT COUNT(*) AS total FROM apex_wallet_requests r WHERE '+w.sql,wf?[...w.params,...wf.params]:w.params);
+  // Only actually committed operations count. Pending OTP requests do not earn fees.
+  // Conversion fees come from the wallet_fee ledger rows. Withdrawal fees come from the
+  // committed legacy wallet requests and from approved withdraw_requests (the 2% flow).
+  const parts=["SELECT l.currency AS currency,r.kind AS kind,-SUM(l.amount) AS amount,COUNT(DISTINCT r.user_id,r.request_key) AS operations FROM wx_ledger l JOIN apex_wallet_requests r ON r.user_id=l.user_id AND r.request_key=l.ref WHERE l.kind='wallet_fee' AND "+w.sql+' GROUP BY l.currency,r.kind'];
+  const sparams=[...w.params];
+  if(wf){
+   parts.push("SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(r.payload) THEN r.payload ELSE NULL END,'$.currency')),'USDT') AS currency,'withdraw' AS kind,COALESCE(SUM(JSON_EXTRACT(CASE WHEN JSON_VALID(r.result) THEN r.result ELSE NULL END,'$.fee')),0) AS amount,COUNT(*) AS operations FROM apex_wallet_requests r WHERE r.kind='withdraw' AND r.status='committed' AND "+w.sql+' GROUP BY currency');
+   sparams.push(...w.params);
+   parts.push("SELECT w.currency AS currency,'withdraw' AS kind,COALESCE(SUM(w.fee),0) AS amount,COUNT(*) AS operations FROM withdraw_requests w WHERE "+wf.sql+' GROUP BY w.currency');
+   sparams.push(...wf.params);
+  }
+  const [summary]=await conn.query('SELECT currency,kind,CAST(SUM(amount) AS DECIMAL(30,8)) AS amount,SUM(operations) AS operations FROM ('+parts.join(' UNION ALL ')+') s GROUP BY currency,kind ORDER BY currency,kind',sparams);
+  let rowSql='SELECT t.user_id,t.request_key,t.kind,t.status,t.payload,t.result,t.created_at,t.updated_at FROM (SELECT r.user_id AS user_id,r.request_key AS request_key,r.kind AS kind,r.status AS status,r.payload AS payload,r.result AS result,r.created_at AS created_at,r.updated_at AS updated_at FROM apex_wallet_requests r WHERE '+w.sql;
+  const rowParams=[...w.params];
+  if(wf){rowSql+=" UNION ALL SELECT w.user_id AS user_id,w.id AS request_key,'withdraw' AS kind,'committed' AS status,JSON_OBJECT('amount',CAST(w.amount AS CHAR),'currency',w.currency,'network',w.network,'address',w.address,'memo',w.memo) AS payload,JSON_OBJECT('ok',true,'kind','withdraw','status','completed','amount',CAST(w.amount AS CHAR),'fee',CAST(w.fee AS CHAR),'feeCurrency',w.currency,'feePct',2,'netAmount',CAST(w.net_amount AS CHAR)) AS result,w.created_at AS created_at,w.updated_at AS updated_at FROM withdraw_requests w WHERE "+wf.sql;rowParams.push(...wf.params);}
+  rowSql+=') t ORDER BY t.created_at DESC,t.request_key DESC LIMIT ? OFFSET ?';rowParams.push(f.limit,f.offset);
+  const [rows]=await conn.query(rowSql,rowParams);
   const [balances]=await conn.query('SELECT currency,CAST(amount AS CHAR) AS amount,updated_at FROM apex_wallet_fee_totals ORDER BY currency');
-  await conn.commit();res.json({ok:true,feePct:0.5,summary:summary.map(r=>({currency:r.currency,kind:r.kind,amount:String(r.amount),operations:Number(r.operations)})),fees:balances.map(r=>({currency:r.currency,amount:String(r.amount),updatedAt:Number(r.updated_at)})),operations:rows.map(walletReportRow),total:Number(counts[0]?.total||0),limit:f.limit,offset:f.offset,timeZone:'UTC'});
+  await conn.commit();res.json({ok:true,feePct:{convert:0.5,withdraw:2},trading:{totals:Object.keys(commission.totals||{}).map(c=>({currency:c,amount:String(Number(commission.totals[c]||0))})),count:Number(commission.count||0)},summary:summary.map(r=>({currency:r.currency,kind:r.kind,amount:String(r.amount),operations:Number(r.operations)})),fees:balances.map(r=>({currency:r.currency,amount:String(r.amount),updatedAt:Number(r.updated_at)})),operations:rows.map(walletReportRow),total:Number(counts[0]?.total||0),limit:f.limit,offset:f.offset,timeZone:'UTC'});
  }catch(e){if(conn)try{await conn.rollback();}catch(_){}walletReportError(res,e);}finally{conn?.release();}
 });
 /* WALLET_REPORTING_END */
@@ -11434,11 +11449,29 @@ function wdSchema() {
       'updated_at BIGINT NOT NULL,' +
       'reviewed_at BIGINT NULL,' +
       'reviewed_by VARCHAR(80) NULL,' +
+      'fee_recorded TINYINT NOT NULL DEFAULT 0,' +
       'UNIQUE KEY wd_user_key (user_id, request_key),' +
       'INDEX wd_status (status, created_at)' +
       ') ENGINE=InnoDB');
+    try {
+      const [cols] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='withdraw_requests' AND column_name='fee_recorded'");
+      if (!Number((cols[0] && cols[0].n) || 0)) await pool.query('ALTER TABLE withdraw_requests ADD COLUMN fee_recorded TINYINT NOT NULL DEFAULT 0');
+    } catch (e) { console.warn('[wdSchema] fee_recorded:', e && e.message); }
+    await wdBackfillFees();
   })().catch((e) => { _wdSchemaReady = null; throw e; });
   return _wdSchemaReady;
+}
+async function wdBackfillFees() {
+  try {
+    if (!walletFinancialService) return;
+    await walletFinancialService.initReady;
+    const [rows] = await pool.query("SELECT id,currency,fee FROM withdraw_requests WHERE status='approved' AND fee_recorded=0 LIMIT 500");
+    for (const r of rows) {
+      const fee = Number(r.fee) || 0;
+      if (fee > 0) await pool.query('INSERT INTO apex_wallet_fee_totals (currency,amount,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE amount=amount+VALUES(amount),updated_at=VALUES(updated_at)', [String(r.currency), String(r.fee), Date.now()]);
+      await pool.query('UPDATE withdraw_requests SET fee_recorded=1 WHERE id=?', [r.id]);
+    }
+  } catch (e) { console.warn('[wd] fee backfill:', e && e.message); }
 }
 function wdAddressOk(network, address) {
   const a = String(address || '');
@@ -11608,6 +11641,15 @@ app.post('/api/admin/wd/:id/approve', requireAdmin, async (req, res) => {
       await pool.query("UPDATE withdraw_requests SET status='pending', reviewed_at=NULL, reviewed_by=NULL WHERE id=?", [id]);
       return res.status(400).json({ ok: false, error: 'insufficient_balance', balance: bal, amount: amount });
     }
+    try {
+      const fc = await pool.getConnection();
+      try {
+        await fc.beginTransaction();
+        await fc.query('INSERT INTO apex_wallet_fee_totals (currency,amount,updated_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE amount=amount+VALUES(amount),updated_at=VALUES(updated_at)', [cur, String(r.fee || '0'), now]);
+        await fc.query('UPDATE withdraw_requests SET fee_recorded=1 WHERE id=?', [id]);
+        await fc.commit();
+      } catch (e) { try { await fc.rollback(); } catch (_) {} throw e; } finally { fc.release(); }
+    } catch (e) { console.warn('[wd/approve] fee total failed:', e && e.message); }
     try {
       const tx = wdTxOf(uid, id);
       if (tx) {
