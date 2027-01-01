@@ -27,7 +27,20 @@ function css(){ if(document.getElementById('wdqCss')) return; var st=document.cr
 '.wdq-meta{font-size:12px;color:#8a94a3;line-height:1.9;margin-top:8px;word-break:break-all}'+
 '.wdq-meta b{color:#dbe3ec;font-weight:800}.wdq-meta .l{direction:ltr;unicode-bidi:isolate;display:inline-block}'+
 '.wdq-act{display:flex;gap:8px;margin-top:11px}'+
-'.wdq-empty{text-align:center;color:#8a94a3;padding:26px 0;font-size:13px}';
+'.wdq-empty{text-align:center;color:#8a94a3;padding:26px 0;font-size:13px}'+
+'.wdq-qrbox{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:11px;padding:10px;border-radius:12px;background:#0f141a;border:1px solid #252d38}'+
+'.wdq-qr{width:104px;height:104px;background:#fff;border-radius:10px;padding:6px;cursor:zoom-in;display:block;flex:0 0 auto}'+
+'.wdq-qrinfo{flex:1;min-width:170px}'+
+'.wdq-qrlabel{font-size:12px;color:#8a94a3;line-height:1.7;margin-bottom:8px}'+
+'.wdq-qrbtn{display:flex;gap:8px;flex-wrap:wrap}'+
+'#wdqQrModal{display:none;position:fixed;inset:0;z-index:99999}'+
+'#wdqQrModal.on{display:block}'+
+'.wdq-qrmask{position:absolute;inset:0;background:rgba(0,0,0,.72)}'+
+'.wdq-qrdlg{position:relative;z-index:1;max-width:340px;margin:8vh auto 0;background:#141920;border:1px solid #252d38;border-radius:18px;padding:16px;text-align:center}'+
+'.wdq-qrhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;font-size:14px;font-weight:900}'+
+'.wdq-qrbig{background:#fff;border-radius:14px;padding:12px;display:inline-block;margin:0 auto 12px}'+
+'.wdq-qrbig img{display:block;width:min(72vw,260px);height:min(72vw,260px)}'+
+'.wdq-qraddr2{font-size:12px;color:#dbe3ec;direction:ltr;word-break:break-all;margin-bottom:12px;line-height:1.7}';
 document.head.appendChild(st); }
 function naviHtml(){ return '<div class="navi" id="wdQueueNav" data-pg="wd-queue" role="button" tabindex="0"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5-5 5 5M4 21h16"></path></svg><span>سحب الأرصدة</span><span class="badge" id="wdQueueBadge"></span></div>'; }
 function pageHtml(){ return '<div class="page" id="pg-wd-queue">'+
@@ -46,6 +59,20 @@ function mount(){ css();
 function show(){ var p=document.getElementById('pg-wd-queue'); if(p) p.classList.add('on'); }
 function chips(){ var f=[['pending','قيد الانتظار'],['all','الكل'],['approved','تم السحب'],['rejected','مرفوض']]; var h=''; f.forEach(function(x){ h+='<button type="button" class="wdq-chip'+(FILTER===x[0]?' on':'')+'" data-f="'+x[0]+'">'+x[1]+'</button>'; }); var el=document.getElementById('wdqChips'); if(el) el.innerHTML=h; }
 function badge(){ var b=document.getElementById('wdQueueBadge'); if(!b) return; if(DATA.pending>0){ b.textContent=String(DATA.pending); b.classList.add('on'); } else { b.classList.remove('on'); } }
+function qrFor(text){ try{ if(window.QRMini&&typeof QRMini.svgDataUri==='function') return QRMini.svgDataUri(String(text)); }catch(e){} try{ if(typeof qrSrc==='function') return qrSrc(String(text)); }catch(e){} return ''; }
+function qrBox(r){ if(r.status!=='pending'||!r.address) return ''; var q=qrFor(r.address); if(!q) return ''; var a=esc(r.address);
+ return '<div class="wdq-qrbox"><img class="wdq-qr" alt="QR" src="'+q+'" data-bigqr="'+a+'" title="اضغط لتكبير الرمز"><div class="wdq-qrinfo"><div class="wdq-qrlabel">رمز QR لعنوان المستلم — امسحه من محفظتك لإرسال المبلغ بسرعة</div><div class="wdq-qrbtn"><button type="button" class="wdq-btn g" data-bigqr="'+a+'">تكبير الرمز</button><button type="button" class="wdq-btn g" data-copy="'+a+'">نسخ العنوان</button></div></div></div>'; }
+function ensureModal(){ if(document.getElementById('wdqQrModal')) return; var m=document.createElement('div'); m.id='wdqQrModal';
+ m.innerHTML='<div class="wdq-qrmask" data-qrclose="1"></div><div class="wdq-qrdlg" role="dialog" aria-modal="true"><div class="wdq-qrhead"><b>رمز QR لعنوان السحب</b><button type="button" class="wdq-btn g" data-qrclose="1">إغلاق</button></div><div id="wdqQrBig"></div><div class="wdq-qraddr2" id="wdqQrAddr"></div><button type="button" class="wdq-btn ok" id="wdqQrCopy">نسخ العنوان</button></div>';
+ document.body.appendChild(m); }
+function openQr(addr){ ensureModal(); var q=qrFor(addr); var m=document.getElementById('wdqQrModal'); var big=document.getElementById('wdqQrBig'); var ad=document.getElementById('wdqQrAddr'); var cp=document.getElementById('wdqQrCopy');
+ if(big) big.innerHTML = q?('<div class="wdq-qrbig"><img alt="QR" src="'+q+'"></div>'):'';
+ if(ad) ad.textContent = String(addr||'');
+ if(cp) cp.setAttribute('data-copy', String(addr||''));
+ if(m) m.classList.add('on'); }
+function closeQr(){ var m=document.getElementById('wdqQrModal'); if(m) m.classList.remove('on'); }
+function copyText(t){ t=String(t||''); var ok=false; try{ if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t); ok=true; } }catch(e){} if(!ok){ try{ var ta=document.createElement('textarea'); ta.value=t; ta.setAttribute('readonly',''); ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); ok=true; }catch(e){} } return ok; }
+function copied(btn){ if(!btn) return; var old=btn.getAttribute('data-old')||btn.textContent; btn.setAttribute('data-old',old); btn.textContent='تم النسخ ✓'; setTimeout(function(){ btn.textContent=old; },1500); }
 function render(){ chips(); badge(); var box=document.getElementById('wdqList'); if(!box) return; var rows=(DATA.requests||[]).filter(function(r){ return FILTER==='all'?true:r.status===FILTER; }); if(!rows.length){ box.innerHTML='<div class="wdq-empty">'+(FILTER==='pending'?'ما في طلبات سحب قيد الانتظار حالياً.':'لا توجد طلبات في هذا القسم.')+'</div>'; return; }
  var h=''; rows.forEach(function(r){ var cls=r.status==='pending'?'pend':(r.status==='approved'?'ok':'bad'); var txt=r.status==='pending'?'قيد الانتظار':(r.status==='approved'?'تم السحب':'مرفوض');
   h+='<div class="wdq-card" data-id="'+esc(r.id)+'"><div class="wdq-row"><div class="wdq-amt">'+fmt(r.amount)+' '+esc(r.currency)+'</div><span class="wdq-pill '+cls+'">'+txt+'</span></div>'+
@@ -55,6 +82,7 @@ function render(){ chips(); badge(); var box=document.getElementById('wdqList');
   'العنوان: <b class="l">'+esc(r.address)+'</b>'+(r.memo?' · المذكرة: <b class="l">'+esc(r.memo)+'</b>':'')+'<br>'+
   'أُنشئ: '+dt(r.createdAt)+(r.reviewedAt?' · رُوجع: '+dt(r.reviewedAt):'')+' · رقم الطلب: <b class="l">'+esc(r.id)+'</b>'+
   (r.status==='rejected'&&r.rejectReason?'<br>سبب الرفض: <b style="color:#ff9aa8">'+esc(r.rejectReason)+'</b>':'')+'</div>';
+  h+=qrBox(r);
   if(r.status==='pending'){ h+='<div class="wdq-act"><button type="button" class="wdq-btn ok" data-do="approve">قبول وخصم الرصيد</button><button type="button" class="wdq-btn bad" data-do="reject">رفض</button></div>'; }
   h+='</div>'; });
  box.innerHTML=h;
@@ -67,7 +95,13 @@ function act(id,kind,card){ if(BUSY) return; var reason=''; if(kind==='reject'){
  japi(url, kind==='reject'?{reason:reason}:{}).then(function(){ if(typeof toast==='function') toast(kind==='approve'?'تم قبول السحب وخصم الرصيد':'تم رفض الطلب'); load(); }).catch(function(e){ alert(ERR[e.code]||e.message||'تعذّر تنفيذ العملية'); load(); }).finally(function(){ BUSY=false; btns.forEach(function(b){ b.disabled=false; }); });
 }
 function wire(){ var box=document.getElementById('pg-wd-queue'); if(!box||box.__wired) return; box.__wired=true; box.addEventListener('click',function(e){ var b=e.target.closest('[data-do]'); if(!b) return; var card=b.closest('.wdq-card'); if(!card) return; var id=card.getAttribute('data-id'); act(id,b.getAttribute('data-do'),card); }); }
-function boot(){ try{ mount(); wire(); }catch(e){} }
+function wireQr(){ if(window.__wdqQrWired) return; window.__wdqQrWired=true;
+ document.addEventListener('click', function(e){ var b=(e.target&&e.target.closest)?e.target.closest('[data-bigqr],[data-copy],[data-qrclose]'):null; if(!b) return;
+  if(b.hasAttribute('data-qrclose')){ closeQr(); return; }
+  if(b.hasAttribute('data-copy')){ if(copyText(b.getAttribute('data-copy'))) copied(b); return; }
+  if(b.hasAttribute('data-bigqr')){ openQr(b.getAttribute('data-bigqr')); } });
+ document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeQr(); }); }
+function boot(){ try{ mount(); wire(); wireQr(); }catch(e){} }
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot,{once:true}); else boot();
 window.addEventListener('load',function(){ try{ mount(); wire(); load(true); }catch(e){} });
 })();

@@ -35,7 +35,10 @@ input,select{font-size:16px}
 .coinlist{display:flex;flex-direction:column;gap:8px}
 .coinrow{display:flex;align-items:center;gap:11px;background:var(--panel);border:1px solid var(--border);border-radius:15px;padding:12px 13px;cursor:pointer;width:100%;text-align:right;color:var(--txt)}
 .coinrow:active{transform:scale(.99);border-color:var(--gold2)}
-.logo{width:38px;height:38px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:900;color:#0b0e11;letter-spacing:-.3px}
+.logo{width:38px;height:38px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:900;color:#0b0e11;letter-spacing:-.3px;position:relative;overflow:hidden}
+.logo .limg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
+.logo .lfall{visibility:hidden}
+.logo.noimg .lfall{visibility:visible}
 .cinfo{flex:1;min-width:0}
 .cinfo b{display:block;font-size:14.5px;font-weight:900;direction:ltr;text-align:right}
 .cinfo small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -90,29 +93,21 @@ select.field{appearance:none;-webkit-appearance:none;padding-left:38px;font-weig
 .toast.show{transform:translate(-50%,0);opacity:1}
 .toast.err{border-color:var(--red);color:#ffd7dd}
 .toast.ok{border-color:var(--green);color:#c8f7e3}
-.sheet{position:fixed;inset:0;background:rgba(4,7,10,.72);display:none;align-items:flex-end;z-index:60;backdrop-filter:blur(3px)}
-.sheet.on{display:flex}
-.sheetbox{width:100%;max-width:480px;margin:0 auto;background:var(--panel);border:1px solid var(--border);border-bottom:0;border-radius:22px 22px 0 0;padding:18px 16px calc(20px + env(safe-area-inset-bottom));max-height:92vh;overflow:auto}
-.shhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
-.shhead h2{font-size:16px;font-weight:900}
-.shclose{background:var(--panel2);border:1px solid var(--border);color:var(--muted);width:32px;height:32px;border-radius:10px;font-size:16px;cursor:pointer;line-height:1}
-.seg{display:flex;gap:8px;margin-top:14px}
-.seg button{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;padding:12px 0;border-radius:12px;background:var(--panel2);border:1px solid var(--border);color:var(--muted);font-weight:800;font-size:13px;cursor:pointer}
-.seg button svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2}
-.seg button.sel{border-color:var(--gold2);color:var(--gold1);background:rgba(224,166,21,.12)}
-.pane{display:none;margin-top:12px}
-.pane.on{display:block}
-.pwbox{display:flex;gap:8px;align-items:center;background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:4px 12px}
-.pwbox input{flex:1;background:none;border:0;outline:none;color:var(--txt);padding:12px 0;direction:ltr;text-align:left}
-.eye{background:none;border:0;color:var(--muted);font-size:12px;font-weight:800;cursor:pointer;padding:6px}
-.biohint{font-size:12px;color:var(--muted);line-height:1.7;margin-top:10px}
+.bioov{position:fixed;inset:0;background:rgba(4,7,10,.86);display:none;align-items:center;justify-content:center;z-index:95;backdrop-filter:blur(4px)}
+.bioov.on{display:flex}
+.bioov .bx{background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:26px 28px;text-align:center;max-width:300px}
+.bioov .bx b{display:block;font-size:15px;font-weight:900;margin-top:14px}
+.bioov .bx small{display:block;font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6}
+.spin{width:38px;height:38px;margin:0 auto;border-radius:50%;border:3px solid rgba(224,166,21,.2);border-top-color:var(--gold2);animation:sp 0.9s linear infinite}
+.spin.g{width:52px;height:52px;border-width:4px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.waiticon{width:88px;height:88px;margin:16px auto 12px;border-radius:50%;background:rgba(240,185,11,.1);border:1px solid rgba(240,185,11,.35);display:flex;align-items:center;justify-content:center}
+.waiticon .spin{border-color:rgba(240,185,11,.22);border-top-color:var(--amber)}
 #done{display:none;padding-top:6px}
 .doneicon{width:82px;height:82px;margin:14px auto 10px;border-radius:50%;background:rgba(14,203,129,.12);border:1px solid rgba(14,203,129,.4);display:flex;align-items:center;justify-content:center}
 .doneicon svg{width:40px;height:40px;stroke:var(--green);fill:none;stroke-width:3}
 .donetitle{text-align:center;font-size:19px;font-weight:900;margin-bottom:4px}
 .donesub{text-align:center;font-size:12.5px;color:var(--muted);margin-bottom:12px}
-.pendbadge{display:flex;align-items:center;gap:9px;background:rgba(240,185,11,.1);border:1px solid rgba(240,185,11,.35);color:#f7d774;border-radius:13px;padding:12px 14px;font-size:12.5px;font-weight:800;line-height:1.6;margin-top:14px}
-.pendbadge .pd{width:9px;height:9px;border-radius:50%;background:var(--amber);flex:0 0 auto;box-shadow:0 0 0 4px rgba(240,185,11,.18)}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:900;white-space:nowrap}
 .pill.pend{background:rgba(240,185,11,.13);color:#f7d774;border:1px solid rgba(240,185,11,.35)}
 .pill.ok{background:rgba(14,203,129,.13);color:#7ff0c2;border:1px solid rgba(14,203,129,.4)}
@@ -165,7 +160,7 @@ select.field{appearance:none;-webkit-appearance:none;padding-left:38px;font-weig
   <div class="coinlist" id="coinList"><div class="empty">جارٍ التحميل…</div></div>
   <div class="lbl" style="margin-top:22px">طلباتي <small id="myCount"></small></div>
   <div class="mylist" id="myList"><div class="empty">جارٍ التحميل…</div></div>
-  <div class="foot">السحب إلى عنوان خارجي لا يمكن التراجع عنه. تأكد من العملة والشبكة والعنوان قبل التأكيد. كل طلب يحتاج تأكيداً بكلمة سر المنصة أو ببصمة الإصبع، ولا يُخصم أي مبلغ إلا بعد موافقة الإدارة.</div>
+  <div class="foot">السحب إلى عنوان خارجي لا يمكن التراجع عنه. تأكد من العملة والشبكة والعنوان قبل التأكيد. يُؤكَّد كل سحب ببصمة الإصبع.</div>
 </div>
 
 <!-- ============ الخطوة 2: الشبكة + العنوان + QR ============ -->
@@ -180,7 +175,6 @@ select.field{appearance:none;-webkit-appearance:none;padding-left:38px;font-weig
   <div class="selwrap">
     <select id="netSel" class="field" aria-label="نوع الشبكة"></select>
   </div>
-  <div class="note warn" id="netWarn" style="display:none"><svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"></path></svg><span>الشبكة المختارة لازم تطابق الشبكة اللي عم تستقبل فيها المحفظة. الإرسال على شبكة غلط يعني ضياع المبلغ.</span></div>
 
   <div class="lbl">عنوان المحفظة الخارجية</div>
   <div class="addrrow">
@@ -193,10 +187,6 @@ select.field{appearance:none;-webkit-appearance:none;padding-left:38px;font-weig
   <div class="qrbox" id="qrBox" role="button" tabindex="0">
     <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><path d="M14 14h3v3h-3zM20 14h1M14 20h1M20 20h1"></path></svg>
     <div><b>امسح رمز QR الخاص بالمحفظة</b><small>افتح الكاميرا ووجّهها على رمز QR — منعبي العنوان تلقائياً</small></div>
-  </div>
-  <div class="note warn" id="addrWarn" style="display:none">
-    <svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"></path></svg>
-    <span>هذا العنوان جاء من مسح QR — تأكد أنه عنوانك أنت وأن الشبكة مطابقة قبل التأكيد.</span>
   </div>
   <div id="addrErr" class="err"></div>
 
@@ -231,20 +221,16 @@ select.field{appearance:none;-webkit-appearance:none;padding-left:38px;font-weig
     <div class="srow col"><span>إلى العنوان</span><b id="sAddr" class="num">—</b></div>
   </div>
 
-  <div class="note">
-    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 8h.01M11 12h1v4h1"></path></svg>
-    <span>لن يُخصم أي مبلغ من رصيدك الآن. الطلب يُرسل للإدارة بحالة «قيد الانتظار»، وعند موافقتها فقط يُخصم المبلغ ويصل للعنوان. إذا رُفض الطلب يبقى رصيدك كما هو مع ذكر السبب.</span>
-  </div>
 
-  <button class="btn dis" id="confirmBtn" type="button">تأكيد</button>
+  <button class="btn dis" id="confirmBtn" type="button">تأكيد السحب</button>
+  <div class="err" id="bioErr3" style="text-align:center"></div>
   <button class="btn ghost sm" id="backTo2" type="button">رجوع</button>
 </div>
 
 <!-- ============ شاشة النجاح ============ -->
 <div id="done">
-  <div class="doneicon"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"></path></svg></div>
-  <div class="donetitle">تم إرسال طلب السحب</div>
-  <div class="donesub">وصل طلبك للإدارة وهو الآن قيد المراجعة</div>
+  <div class="waiticon"><div class="spin"></div></div>
+  <div class="donetitle">السحب قيد المعالجة</div>
   <div class="sumcard">
     <div class="srow"><span>المبلغ المسحوب</span><b id="dAmt" class="num">—</b></div>
     <div class="srow fee"><span>العمولة (2%)</span><b id="dFee" class="num">—</b></div>
@@ -254,40 +240,18 @@ select.field{appearance:none;-webkit-appearance:none;padding-left:38px;font-weig
     <div class="srow col"><span>عنوان المحفظة</span><b id="dAddr" class="num">—</b></div>
     <div class="srow"><span>رقم الطلب</span><b id="dId" class="num" style="font-size:11.5px">—</b></div>
   </div>
-  <div class="pendbadge"><span class="pd"></span><span>قيد الانتظار — لن يُخصم الرصيد إلا بعد موافقة الإدارة. تابع الحالة في «طلباتي».</span></div>
   <button class="btn" id="againBtn" type="button">طلب سحب آخر</button>
   <a class="btn ghost" href="wallet.html" style="display:block;text-align:center;text-decoration:none">العودة إلى المحفظة</a>
 </div>
 
 </div>
 
-<!-- ============ ورقة التأكيد: بصمة أو كلمة سر ============ -->
-<div class="sheet" id="sheet">
-  <div class="sheetbox">
-    <div class="shhead"><h2>تأكيد السحب</h2><button class="shclose" id="shClose" type="button" aria-label="إغلاق">×</button></div>
-    <div class="sumcard" style="margin-top:10px">
-      <div class="srow"><span>المبلغ المسحوب</span><b id="cAmt" class="num">—</b></div>
-      <div class="srow fee"><span>العمولة (2%)</span><b id="cFee" class="num">—</b></div>
-      <div class="srow net"><span>الرصيد الذي سيصل</span><b id="cNet" class="num">—</b></div>
-      <div class="srow cur"><span>العملة والشبكة</span><b id="cCur">—</b></div>
-    </div>
-    <div class="seg">
-      <button id="segBio" type="button"><svg viewBox="0 0 24 24"><path d="M12 4c-3.3 0-6 2.7-6 6v3M12 4c3.3 0 6 2.7 6 6v5M9 11a3 3 0 016 0v4M12 11v6M6.5 17c.6 1.7 1.7 3 3.5 3M17.5 16c-.5 2.6-1.7 4-4.5 4"></path></svg>بصمة الإصبع</button>
-      <button id="segPw" type="button" class="sel"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 018 0v3"></path></svg>كلمة سر المنصة</button>
-    </div>
-    <div class="pane on" id="panePw">
-      <div class="pwbox">
-        <input id="pw" type="password" autocomplete="current-password" placeholder="أدخل كلمة سر حسابك"/>
-        <button class="eye" id="pwEye" type="button">إظهار</button>
-      </div>
-      <div class="err" id="pwErr"></div>
-      <button class="btn" id="confirmPw" type="button">تأكيد السحب بكلمة السر</button>
-    </div>
-    <div class="pane" id="paneBio">
-      <div class="biohint" id="bioHint">اضغط الزر وجرّب بصمتك أو وجهك أو قفل جهازك. التحقق يتم على جهازك ولا نرسل بصمتك للسيرفر.</div>
-      <button class="btn" id="bioBtn" type="button">تأكيد ببصمة الإصبع</button>
-      <div class="err" id="bioErr"></div>
-    </div>
+<!-- ============ طبقة التحقق ببصمة الإصبع ============ -->
+<div class="bioov" id="bioOv" role="dialog" aria-modal="true" aria-label="التحقق من بصمة الإصبع">
+  <div class="bx">
+    <div class="spin g"></div>
+    <b>جارٍ التحقق من بصمة الإصبع</b>
+    <small>أكّد البصمة أو الوجه أو قفل الجهاز على جهازك</small>
   </div>
 </div>
 
@@ -300,7 +264,6 @@ select.field{appearance:none;-webkit-appearance:none;padding-left:38px;font-weig
 
 <div class="toast" id="toast"></div>
 
-<script src="passkeys-client.js?v=elegant-8"></script>
 <script>
 (function(){
 'use strict';
@@ -322,7 +285,7 @@ var ADDR_RE={ethereum:/^0x[a-fA-F0-9]{40}$/,bsc:/^0x[a-fA-F0-9]{40}$/,tron:/^T[1
 
 var ST={cur:'',net:'',networks:{},balances:{},locked:{},my:[],step:1,busy:false};
 var el={};
-['backBtn','steps','s1','s2','s3','done','q','qClear','coinCount','coinList','myCount','myList','coinLogo','coinSym','coinName','availTop','netSel','netWarn','addr','qrBox','scanBtn','addrWarn','addrErr','memo','toReview','backTo1','amt','curLbl','maxBtn','amtErr','sAmt','sFee','sNet','sCur','sAddr','confirmBtn','backTo2','sheet','shClose','cAmt','cFee','cNet','cCur','segBio','segPw','panePw','paneBio','pw','pwEye','pwErr','confirmPw','bioBtn','bioErr','bioHint','dAmt','dFee','dNet','dCur','dNetw','dAddr','dId','againBtn','scanModal','scanVideo','scanClose'].forEach(function(k){el[k]=$(k);});
+['backBtn','steps','s1','s2','s3','done','q','qClear','coinCount','coinList','myCount','myList','coinLogo','coinSym','coinName','availTop','netSel','addr','qrBox','scanBtn','addrErr','memo','toReview','backTo1','amt','curLbl','maxBtn','amtErr','sAmt','sFee','sNet','sCur','sAddr','confirmBtn','backTo2','bioOv','bioErr3','dAmt','dFee','dNet','dCur','dNetw','dAddr','dId','againBtn','scanModal','scanVideo','scanClose'].forEach(function(k){el[k]=$(k);});
 
 /* ---------------- حسابات دقيقة (BigInt بوحدات 8 خانات) — العمولة 2% ---------------- */
 var SCALE=100000000n;
@@ -336,7 +299,7 @@ function availOf(cur){ var b=Number(ST.balances[cur]||0)||0, l=Number(ST.locked[
 /* ---------------- API ---------------- */
 function api(path,body){ var t=TOK(); if(!t){ location.replace('login.html'); return Promise.reject({code:'unauthorized'}); } var ctl=new AbortController(),tm=setTimeout(function(){ctl.abort();},15000); return fetch(path,{method:body?'POST':'GET',cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json',Authorization:'Bearer '+t,'Content-Type':'application/json'},signal:ctl.signal,body:body?JSON.stringify(body):undefined}).then(function(r){ return r.json().catch(function(){throw {code:'bad_response'};}).then(function(d){ if(!r.ok||!d||d.ok!==true){ var e=new Error('bad'); e.code=(d&&d.error)||'unknown'; e.data=d; if(r.status===401){ e.code='unauthorized'; } throw e; } return d; }); }).catch(function(e){ if(e&&e.name==='AbortError') throw {code:'timeout'}; throw e; }).finally(function(){clearTimeout(tm);}); }
 
-var MSG={unauthorized:'انتهت الجلسة — سجّل الدخول مجدداً.',second_factor_invalid:'التأكيد غير صحيح — تحقق من كلمة السر أو أعد المحاولة بالبصمة.',second_factor_required:'لازم تأكيد بكلمة السر أو البصمة.',insufficient_balance:'المبلغ أكبر من المتاح للسحب.',bad_address:'العنوان غير صحيح لشبكة التحويل المختارة.',unsupported_network:'الشبكة غير مدعومة لهذه العملة.',unsupported_currency:'العملة غير مدعومة.',amount_too_small:'المبلغ صغير جداً بعد العمولة.',invalid_amount:'أدخل مبلغاً صحيحاً.',account_not_approved:'حسابك بانتظار توثيق الإدارة — السحب متاح بعد التوثيق.',balance_frozen:'رصيدك مجمّد من الإدارة، لا يمكن السحب حالياً.',banned:'هذا الحساب محظور.',timeout:'انتهت مهلة الاتصال — تحقق من الشبكة وحاول مجدداً.',withdraw_unavailable:'تعذّر الاتصال بالسيرفر، حاول بعد قليل.',bad_response:'رد غير متوقع من السيرفر.',already_reviewed:'تمت مراجعة الطلب مسبقاً.',not_found:'الطلب غير موجود.'};
+var MSG={unauthorized:'انتهت الجلسة — سجّل الدخول مجدداً.',second_factor_invalid:'لم يتم التحقق من بصمة الإصبع — أعد المحاولة.',biometric_required:'السحب يتطلب تأكيد بصمة الإصبع.',insufficient_balance:'المبلغ أكبر من المتاح للسحب.',bad_address:'العنوان غير صحيح لشبكة التحويل المختارة.',unsupported_network:'الشبكة غير مدعومة لهذه العملة.',unsupported_currency:'العملة غير مدعومة.',amount_too_small:'المبلغ صغير جداً بعد العمولة.',invalid_amount:'أدخل مبلغاً صحيحاً.',account_not_approved:'حسابك قيد التوثيق — السحب متاح بعد اكتمال التوثيق.',balance_frozen:'الرصيد مجمّد مؤقتاً، لا يمكن السحب حالياً.',banned:'هذا الحساب محظور.',timeout:'انتهت مهلة الاتصال — تحقق من الشبكة وحاول مجدداً.',withdraw_unavailable:'تعذّر الاتصال بالسيرفر، حاول بعد قليل.',bad_response:'رد غير متوقع من السيرفر.',already_reviewed:'تمت مراجعة الطلب مسبقاً.',not_found:'الطلب غير موجود.'};
 function msgOf(e){ return MSG[e&&e.code] || 'تعذّر إتمام العملية، حاول مجدداً.'; }
 
 /* ---------------- التنقل بين الخطوات ---------------- */
@@ -344,18 +307,20 @@ function goStep(n){ ST.step=n; ['s1','s2','s3'].forEach(function(id,i){ el[id].c
 
 /* ---------------- الخطوة 1: قائمة العملات ---------------- */
 function curList(){ var keys=Object.keys(ST.networks||{}); return keys.sort(function(a,b){ var ia=COIN_ORDER.indexOf(a),ib=COIN_ORDER.indexOf(b); if(ia<0)ia=99; if(ib<0)ib=99; if(ia!==ib)return ia-ib; return a<b?-1:1; }); }
-function logoHtml(c){ var col=COIN_COLOR[c]||'#5b6777'; return '<span class="logo" style="background:'+col+'">'+esc(c.slice(0,3))+'</span>'; }
+function logoHtml(c,sz){ var col=COIN_COLOR[c]||'#5b6777'; var sym=String(c||'').toUpperCase(); var st='background:'+col+(sz?(';width:'+sz+'px;height:'+sz+'px;font-size:'+Math.round(sz*0.33)+'px'):''); return '<span class="logo" style="'+st+'"><span class="lfall">'+esc(sym.slice(0,3))+'</span><img class="limg" src="/api/coin-logo/'+encodeURIComponent(sym)+'" alt="" loading="lazy" decoding="async"></span>'; }
+/* إذا فشلت صورة العملة نرجّع حرف العملة الملوّن بدل مربع الصورة المكسورة */
+document.addEventListener('error',function(e){ var t=e.target; if(!t||!t.className||String(t.className).indexOf('limg')<0) return; var p=t.parentNode; if(p&&p.classList){ p.classList.add('noimg'); } if(t.parentNode){ t.parentNode.removeChild(t); } },true);
 function renderCoins(){ var q=(el.q.value||'').trim().toLowerCase(); var all=curList(); var list=all.filter(function(c){ if(!q) return true; var n=(COIN_NAME[c]||'').toLowerCase(); return c.toLowerCase().indexOf(q)>=0 || n.indexOf(q)>=0; }); el.coinCount.textContent=list.length?('('+list.length+')'):''; if(!list.length){ el.coinList.innerHTML='<div class="empty">ما في عملة بهذا الاسم. جرّب رمز العملة مثل USDT أو BTC.</div>'; return; }
  var h=''; list.forEach(function(c){ var bal=Number(ST.balances[c]||0)||0, av=availOf(c); h+='<button type="button" class="coinrow" data-cur="'+c+'">'+logoHtml(c)+'<span class="cinfo"><b>'+c+'</b><small>'+esc(COIN_NAME[c]||c)+'</small></span><span class="cbal'+(av>0?' has':'')+'"><b>'+fmtNum(bal)+'</b><small>متاح '+fmtNum(av)+'</small></span><svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"></path></svg></button>'; }); el.coinList.innerHTML=h; }
 el.q.addEventListener('input',function(){ el.qClear.style.display=el.q.value?'block':'none'; renderCoins(); });
 el.qClear.addEventListener('click',function(){ el.q.value=''; el.qClear.style.display='none'; renderCoins(); el.q.focus(); });
 el.coinList.addEventListener('click',function(e){ var b=e.target.closest('[data-cur]'); if(!b) return; pickCoin(b.getAttribute('data-cur')); });
-function pickCoin(c){ ST.cur=c; var nets=ST.networks[c]||[]; ST.net=nets.indexOf(ST.net)>=0?ST.net:(nets[0]||''); el.amt.value=''; el.addr.value=''; el.memo.value=''; el.addrWarn.style.display='none'; el.netWarn.style.display='none'; el.addrErr.textContent=''; el.amtErr.textContent=''; renderStep2(); goStep(2); }
+function pickCoin(c){ ST.cur=c; var nets=ST.networks[c]||[]; ST.net=nets.indexOf(ST.net)>=0?ST.net:(nets[0]||''); el.amt.value=''; el.addr.value=''; el.memo.value=''; el.addrErr.textContent=''; el.amtErr.textContent=''; renderStep2(); goStep(2); }
 
 /* ---------------- الخطوة 2: الشبكة + العنوان ---------------- */
-function renderStep2(){ var c=ST.cur; el.coinLogo.textContent=c.slice(0,3); el.coinLogo.style.background=COIN_COLOR[c]||'#5b6777'; el.coinSym.textContent=c; el.coinName.textContent=(COIN_NAME[c]||c)+' · اختر الشبكة والصق العنوان'; el.availTop.textContent=fmtNum(availOf(c))+' '+c; var nets=ST.networks[c]||[]; var h=''; nets.forEach(function(n){ h+='<option value="'+n+'"'+(n===ST.net?' selected':'')+'>'+NET_LABEL[n]+'</option>'; }); el.netSel.innerHTML=h; if(ST.net) el.netSel.value=ST.net; checkStep2(); }
-el.netSel.addEventListener('change',function(){ ST.net=el.netSel.value||''; el.addrWarn.style.display='none'; el.netWarn.style.display='none'; checkStep2(); });
-el.addr.addEventListener('input',function(){ el.addrWarn.style.display='none'; checkStep2(); });
+function renderStep2(){ var c=ST.cur; el.coinLogo.className='logo'; el.coinLogo.style.background=COIN_COLOR[c]||'#5b6777'; el.coinLogo.innerHTML='<span class="lfall">'+esc(String(c).slice(0,3))+'</span><img class="limg" src="/api/coin-logo/'+encodeURIComponent(String(c).toUpperCase())+'" alt="" decoding="async">'; el.coinSym.textContent=c; el.coinName.textContent=(COIN_NAME[c]||c)+' · اختر الشبكة والصق العنوان'; el.availTop.textContent=fmtNum(availOf(c))+' '+c; var nets=ST.networks[c]||[]; var h=''; nets.forEach(function(n){ h+='<option value="'+n+'"'+(n===ST.net?' selected':'')+'>'+NET_LABEL[n]+'</option>'; }); el.netSel.innerHTML=h; if(ST.net) el.netSel.value=ST.net; checkStep2(); }
+el.netSel.addEventListener('change',function(){ ST.net=el.netSel.value||''; checkStep2(); });
+el.addr.addEventListener('input',function(){ checkStep2(); });
 function addrValid(){ var a=(el.addr.value||'').trim(); var re=ADDR_RE[ST.net]; if(!a) return false; return re?re.test(a):(a.length>=6&&a.length<=160); }
 function checkStep2(){ var ok=true; var a=(el.addr.value||'').trim(); if(a&&!addrValid()){ el.addrErr.textContent='العنوان لا يطابق شبكة '+NET_LABEL[ST.net]+'.'; ok=false; } else el.addrErr.textContent=''; if(!ST.net||!a||!addrValid()) ok=false; el.toReview.className='btn'+(ok?'':' dis'); return ok; }
 el.toReview.addEventListener('click',function(){ if(!checkStep2()){ toast('أكمل العنوان أولاً.','err'); return; } renderStep3(); goStep(3); });
@@ -372,10 +337,10 @@ Array.prototype.forEach.call(document.querySelectorAll('.quick button'),function
 el.backTo2.addEventListener('click',function(){ goStep(2); });
 
 /* ---------------- قائمة طلباتي ---------------- */
-var ST_TXT={pending:'قيد الانتظار',approved:'تم السحب',rejected:'مرفوض'};
+var ST_TXT={pending:'قيد الانتظار',approved:'مكتمل',rejected:'مرفوض'};
 var ST_CLS={pending:'pend',approved:'ok',rejected:'bad'};
 function fmtDate(ts){ try{ var d=new Date(Number(ts)); if(isNaN(d)) return ''; var p=function(x){return String(x).padStart(2,'0');}; return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' · '+p(d.getHours())+':'+p(d.getMinutes()); }catch(_){ return ''; } }
-function renderMy(){ var list=ST.my||[]; el.myCount.textContent=list.length?('('+list.length+')'):''; if(!list.length){ el.myList.innerHTML='<div class="empty">ما في طلبات سحب بعد.</div>'; return; } var h=''; list.forEach(function(r){ var cls=ST_CLS[r.status]||'pend'; var txt=ST_TXT[r.status]||r.status; h+='<div class="myitem"><div class="top"><div class="amt num">'+fmtNum(r.amount)+' <small>'+r.currency+'</small></div><span class="pill '+cls+'">'+txt+'</span></div><div class="meta">الشبكة: <b>'+(NET_LABEL[r.network]||r.network)+'</b> · الرصيد الذي يصل: <b class="num">'+fmtNum(r.net)+' '+r.currency+'</b> · العمولة: <b class="num">'+fmtNum(r.fee)+' '+r.currency+'</b><br>العنوان: <b class="num">'+esc(r.address)+'</b><br>التاريخ: '+fmtDate(r.createdAt)+(r.status==='approved'&&r.reviewedAt?' · تمت الموافقة: '+fmtDate(r.reviewedAt):'')+'</div>'+(r.status==='rejected'&&r.rejectReason?'<div class="rej">سبب الرفض: '+esc(r.rejectReason)+'</div>':'')+'</div>'; }); el.myList.innerHTML=h; }
+function renderMy(){ var list=ST.my||[]; el.myCount.textContent=list.length?('('+list.length+')'):''; if(!list.length){ el.myList.innerHTML='<div class="empty">ما في طلبات سحب بعد.</div>'; return; } var h=''; list.forEach(function(r){ var cls=ST_CLS[r.status]||'pend'; var txt=ST_TXT[r.status]||r.status; h+='<div class="myitem"><div class="top"><div class="amt num" style="display:flex;align-items:center;gap:8px">'+logoHtml(r.currency,26)+'<span>'+fmtNum(r.amount)+' <small>'+r.currency+'</small></span></div><span class="pill '+cls+'">'+txt+'</span></div><div class="meta">الشبكة: <b>'+(NET_LABEL[r.network]||r.network)+'</b> · الرصيد الذي يصل: <b class="num">'+fmtNum(r.net)+' '+r.currency+'</b> · العمولة: <b class="num">'+fmtNum(r.fee)+' '+r.currency+'</b><br>العنوان: <b class="num">'+esc(r.address)+'</b><br>التاريخ: '+fmtDate(r.createdAt)+(r.status==='approved'&&r.reviewedAt?' · تمت الموافقة: '+fmtDate(r.reviewedAt):'')+'</div>'+(r.status==='rejected'&&r.rejectReason?'<div class="rej">سبب الرفض: '+esc(r.rejectReason)+'</div>':'')+'</div>'; }); el.myList.innerHTML=h; }
 
 /* ---------------- تحميل ---------------- */
 function loadMy(){ return api('/api/wd/my').then(function(d){ ST.my=d.requests||[]; renderMy(); if(ST.step===1) renderCoins(); if(ST.step===2) renderStep2(); if(ST.step===3) updateAmount(); }).catch(function(e){ if(e.code!=='unauthorized'){ el.myList.innerHTML='<div class="empty">تعذّر تحميل طلباتك — أعد فتح الصفحة.</div>'; } }); }
@@ -397,7 +362,7 @@ function startScan(){
       if(!codes||!codes.length) return;
       var raw=codes[0].rawValue||''; var a=extractAddr(raw);
       if(!a){ toast('رمز QR ما فيه عنوان صالح لشبكة '+NET_LABEL[ST.net]+'.','err'); return; }
-      el.addr.value=a; el.addrWarn.style.display='flex'; stopScan(); checkStep2(); toast('تم قراءة العنوان من QR — تأكد أنه عنوانك.','ok');
+      el.addr.value=a; stopScan(); checkStep2(); toast('تم قراءة العنوان من QR — تأكد أنه عنوانك.','ok');
     }).catch(function(){}); },450);
   }).catch(function(){ stopScan(); toast('تعذّر فتح الكاميرا — الصق العنوان يدوياً.','err'); });
 }
@@ -406,42 +371,69 @@ el.qrBox.addEventListener('click',startScan);
 el.qrBox.addEventListener('keydown',function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); startScan(); } });
 el.scanClose.addEventListener('click',stopScan);
 
-/* ---------------- ورقة التأكيد ---------------- */
-function openSheet(){ if(!checkStep3()){ toast('أدخل مبلغاً صحيحاً أولاً.','err'); return; } var u=toUnits(el.amt.value),f=feeUnits(u),n=u-f; var cur=ST.cur; el.cAmt.textContent=fromUnits(u)+' '+cur; el.cFee.textContent=fromUnits(f)+' '+cur; el.cNet.textContent=fromUnits(n)+' '+cur; el.cCur.textContent=cur+' · '+NET_LABEL[ST.net]; el.pw.value=''; el.pwErr.textContent=''; el.bioErr.textContent=''; el.sheet.className='sheet on'; }
-function closeSheet(){ el.sheet.className='sheet'; }
-el.confirmBtn.addEventListener('click',openSheet);
-el.shClose.addEventListener('click',closeSheet);
-el.sheet.addEventListener('click',function(e){ if(e.target===el.sheet) closeSheet(); });
-el.segPw.addEventListener('click',function(){ el.segPw.className='sel'; el.segBio.className=''; el.panePw.className='pane on'; el.paneBio.className='pane'; });
-el.segBio.addEventListener('click',function(){ el.segBio.className='sel'; el.segPw.className=''; el.paneBio.className='pane on'; el.panePw.className='pane'; });
-el.pwEye.addEventListener('click',function(){ if(el.pw.type==='password'){ el.pw.type='text'; el.pwEye.textContent='إخفاء'; } else { el.pw.type='password'; el.pwEye.textContent='إظهار'; } });
-
 /* ---------------- الإرسال ---------------- */
 var reqKey='';
 function newKey(){ var a=new Uint8Array(12); if(window.crypto&&crypto.getRandomValues){ crypto.getRandomValues(a); } else { for(var i=0;i<a.length;i++) a[i]=Math.floor(Math.random()*256); } var s='wd-'; for(var j=0;j<a.length;j++) s+=('0'+a[j].toString(16)).slice(-2); return s; }
 function payload(){ return { currency:ST.cur, network:ST.net, address:(el.addr.value||'').trim(), memo:(el.memo.value||'').trim(), amount:String(el.amt.value||'').trim(), requestKey:reqKey }; }
-function finishOk(r){ var q=r.request||r; el.dAmt.textContent=fmtNum(q.amount)+' '+q.currency; el.dFee.textContent=fmtNum(q.fee)+' '+q.currency; el.dNet.textContent=fmtNum(q.net)+' '+q.currency; el.dCur.textContent=q.currency; el.dNetw.textContent=NET_LABEL[q.network]||q.network; el.dAddr.textContent=q.address; el.dId.textContent=q.id; ['s1','s2','s3'].forEach(function(id){ el[id].className='step'; }); el.steps.style.display='none'; el.done.style.display='block'; closeSheet(); el.amt.value=''; el.memo.value=''; reqKey=''; try{ window.scrollTo({top:0,behavior:'smooth'}); }catch(_){} loadInfo(); loadMy(); }
+function finishOk(r){ var q=r.request||r; el.dAmt.textContent=fmtNum(q.amount)+' '+q.currency; el.dFee.textContent=fmtNum(q.fee)+' '+q.currency; el.dNet.textContent=fmtNum(q.net)+' '+q.currency; el.dCur.textContent=q.currency; el.dNetw.textContent=NET_LABEL[q.network]||q.network; el.dAddr.textContent=q.address; el.dId.textContent=q.id; ['s1','s2','s3'].forEach(function(id){ el[id].className='step'; }); el.steps.style.display='none'; el.done.style.display='block'; el.amt.value=''; el.memo.value=''; reqKey=''; try{ window.scrollTo({top:0,behavior:'smooth'}); }catch(_){} loadInfo(); loadMy(); }
 function submit(proof){
-  if(ST.busy) return; ST.busy=true; var btns=[el.confirmPw,el.bioBtn]; btns.forEach(function(b){b.classList.add('dis');});
+  if(ST.busy) return; ST.busy=true; el.confirmBtn.classList.add('dis');
   if(!reqKey) reqKey=newKey();
   var body=payload(); body.proof=proof;
-  api('/api/wd/request',body).then(function(r){ ST.busy=false; btns.forEach(function(b){b.classList.remove('dis');}); if(r&&r.replayed&&r.request&&r.request.status!=='pending'){ toast('هذا الطلب مُسجَّل مسبقاً.','ok'); closeSheet(); loadMy(); return; } finishOk(r); toast('تم إرسال طلب السحب — قيد الانتظار.','ok'); })
-  .catch(function(e){ ST.busy=false; btns.forEach(function(b){b.classList.remove('dis');}); if(e&&e.code==='unauthorized'){ location.replace('login.html'); return; } if(e&&e.code==='insufficient_balance'){ var av=e.data&&e.data.available!==undefined?e.data.available:availOf(ST.cur); el.pwErr.textContent='المبلغ أكبر من المتاح ('+fmtNum(av)+' '+ST.cur+')'; el.bioErr.textContent=el.pwErr.textContent; toast('المبلغ أكبر من المتاح للسحب.','err'); loadMy(); return; } if(e&&e.code==='second_factor_invalid'){ el.pwErr.textContent=MSG.second_factor_invalid; el.bioErr.textContent=MSG.second_factor_invalid; el.pw.value=''; el.pw.focus(); return; } if(e&&e.code==='bad_address'){ el.addrErr.textContent=MSG.bad_address; closeSheet(); goStep(2); toast(MSG.bad_address,'err'); return; } var mm=msgOf(e); el.pwErr.textContent=mm; el.bioErr.textContent=mm; toast(mm,'err'); });
+  api('/api/wd/request',body).then(function(r){ ST.busy=false; el.confirmBtn.classList.remove('dis'); if(r&&r.replayed&&r.request&&r.request.status!=='pending'){ toast('هذا الطلب مُسجَّل مسبقاً.','ok'); loadMy(); return; } finishOk(r); toast('السحب قيد المعالجة','ok'); })
+  .catch(function(e){ ST.busy=false; el.confirmBtn.classList.remove('dis'); if(e&&e.code==='unauthorized'){ location.replace('login.html'); return; } if(e&&e.code==='insufficient_balance'){ var av=e.data&&e.data.available!==undefined?e.data.available:availOf(ST.cur); el.bioErr3.textContent='المبلغ أكبر من المتاح ('+fmtNum(av)+' '+ST.cur+')'; toast('المبلغ أكبر من المتاح للسحب.','err'); loadMy(); return; } if(e&&e.code==='bad_address'){ el.addrErr.textContent=MSG.bad_address; goStep(2); toast(MSG.bad_address,'err'); return; } var mm=msgOf(e); el.bioErr3.textContent=mm; toast(mm,'err'); });
 }
-el.confirmPw.addEventListener('click',function(){ var p=el.pw.value||''; if(p.length<4){ el.pwErr.textContent='أدخل كلمة سر حسابك.'; el.pw.focus(); return; } el.pwErr.textContent=''; submit({type:'password',password:p}); });
-el.pw.addEventListener('keydown',function(e){ if(e.key==='Enter'){ el.confirmPw.click(); } });
 
-/* ---------------- تأكيد بالبصمة ---------------- */
-var bioToken='';
-window.finishLogin=function(res){ try{ bioToken=(res&&(res.token||res.accessToken||''))||''; }catch(_){} };
-function bioAvailable(){ try{ var d=JSON.parse(localStorage.getItem('apex_passkey_device')||'null'); return !!(d&&d.id&&window.PublicKeyCredential&&navigator.credentials&&navigator.credentials.get); }catch(_){ return false; } }
-function paintBio(){ if(!bioAvailable()){ el.segBio.style.display='none'; el.bioHint.textContent='ما في بصمة مفعّلة على هذا الجهاز. استخدم كلمة سر المنصة، أو فعّل بصمة الدخول من الإعدادات.'; el.bioBtn.style.display='none'; } }
-el.bioBtn.addEventListener('click',function(){
-  if(ST.busy) return; el.bioErr.textContent=''; bioToken='';
-  if(typeof window.doBioLogin!=='function'){ el.bioErr.textContent='خدمة البصمة غير متاحة على هذه الصفحة — استخدم كلمة السر.'; return; }
-  el.bioBtn.classList.add('dis');
-  try{ window.doBioLogin(); }catch(_){ el.bioBtn.classList.remove('dis'); el.bioErr.textContent='تعذّر بدء التحقق بالبصمة.'; return; }
-  var waited=0; var iv=setInterval(function(){ waited+=300; if(bioToken){ clearInterval(iv); el.bioBtn.classList.remove('dis'); var t=bioToken; bioToken=''; submit({type:'passkey',token:t}); return; } if(waited>=70000){ clearInterval(iv); el.bioBtn.classList.remove('dis'); el.bioErr.textContent='لم يكتمل التحقق بالبصمة — جرّب مرة ثانية أو استخدم كلمة السر.'; } },300);
+/* ---------------- التحقق ببصمة الإصبع (يبدأ تلقائياً) ---------------- */
+function bioAvailable(){ try{ var d=JSON.parse(localStorage.getItem('apex_passkey_device')||'null'); return !!(d&&d.id&&window.PublicKeyCredential&&navigator.credentials&&navigator.credentials.get&&window.isSecureContext); }catch(_){ return false; } }
+function bioOverlay(on){ if(el.bioOv) el.bioOv.className='bioov'+(on?' on':''); }
+function b64u(buf){ var str=''; var a=new Uint8Array(buf); for(var i=0;i<a.length;i++) str+=String.fromCharCode(a[i]); return btoa(str).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function unb64u(str){ str=String(str).replace(/-/g,'+').replace(/_/g,'/'); while(str.length%4) str+='='; var bin=atob(str), out=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i); return out.buffer; }
+function bioErrText(e){
+  var c=(e&&e.code)||''; var n=(e&&e.name)||'';
+  if(c==='passkey_not_found') return 'ما في بصمة مفعّلة على هذا الجهاز. فعّل بصمة الدخول من الإعدادات ثم أعد المحاولة.';
+  if(c==='passkey_challenge_expired') return 'انتهت مهلة التحقق — أعد المحاولة.';
+  if(c==='passkey_verification_failed') return 'لم يتم التحقق من البصمة — أعد المحاولة.';
+  if(c==='passkey_https_required'||n==='SecurityError') return 'التحقق بالبصمة يحتاج اتصالاً آمناً (HTTPS).';
+  if(n==='NotAllowedError') return 'أُلغي تأكيد البصمة أو انتهت مهلته — أعد المحاولة.';
+  if(n==='NotSupportedError') return 'هذا الجهاز لا يدعم التحقق بالبصمة.';
+  if(n==='AbortError') return 'انتهت مهلة التحقق — أعد المحاولة.';
+  return 'لم يكتمل التحقق ببصمة الإصبع — أعد المحاولة.';
+}
+async function bioVerify(){
+  var s=null; try{ s=JSON.parse(localStorage.getItem('apex_passkey_device')||'null'); }catch(_){}
+  if(!s||!s.id) throw {code:'passkey_not_found'};
+  if(!window.isSecureContext) throw {code:'passkey_https_required'};
+  if(!window.PublicKeyCredential||!navigator.credentials||!navigator.credentials.get) throw {name:'NotSupportedError'};
+  var hdr={'Content-Type':'application/json',Accept:'application/json'};
+  var r=await fetch('/api/auth/passkeys/login/options',{method:'POST',headers:hdr,credentials:'same-origin',cache:'no-store',body:JSON.stringify({credentialId:s.id})});
+  var d=await r.json().catch(function(){return {};});
+  if(!r.ok||!d||d.ok!==true) throw {code:(d&&d.error)||'passkey_bad_response'};
+  var pk=d.options; if(!pk||typeof pk.challenge!=='string') throw {code:'passkey_bad_response'};
+  pk.challenge=unb64u(pk.challenge); pk.timeout=60000;
+  if(pk.allowCredentials) pk.allowCredentials=pk.allowCredentials.map(function(c){ return {type:c.type||'public-key',id:unb64u(c.id),transports:c.transports}; });
+  var cred=await navigator.credentials.get({publicKey:pk});
+  if(!cred) throw {name:'NotAllowedError'};
+  var rr=cred.response;
+  var out={id:cred.id,rawId:b64u(cred.rawId),type:cred.type,clientExtensionResults:cred.getClientExtensionResults?cred.getClientExtensionResults():{}};
+  if(cred.authenticatorAttachment) out.authenticatorAttachment=cred.authenticatorAttachment;
+  out.response={clientDataJSON:b64u(rr.clientDataJSON),authenticatorData:b64u(rr.authenticatorData),signature:b64u(rr.signature),userHandle:rr.userHandle?b64u(rr.userHandle):null};
+  var r2=await fetch('/api/auth/passkeys/login/verify',{method:'POST',headers:hdr,credentials:'same-origin',cache:'no-store',body:JSON.stringify({ticket:d.ticket,credential:out})});
+  var d2=await r2.json().catch(function(){return {};});
+  if(!r2.ok||!d2||d2.ok!==true) throw {code:(d2&&d2.error)||'passkey_verification_failed'};
+  var tk=d2.token||d2.accessToken||'';
+  if(!tk) throw {code:'passkey_bad_response'};
+  return tk;
+}
+el.confirmBtn.addEventListener('click',function(){
+  if(ST.busy) return;
+  el.bioErr3.textContent='';
+  if(!checkStep3()){ toast('أدخل مبلغاً صحيحاً أولاً.','err'); return; }
+  if(!bioAvailable()){ el.bioErr3.textContent='سحب الأرباح يتطلب تأكيد بصمة الإصبع. فعّل بصمة الدخول من الإعدادات ثم أعد المحاولة.'; return; }
+  if(ST.busy) return;
+  ST.busy=true; el.confirmBtn.classList.add('dis'); bioOverlay(true);
+  bioVerify().then(function(tk){ ST.busy=false; bioOverlay(false); el.confirmBtn.classList.remove('dis'); submit({type:'passkey',token:tk}); })
+  .catch(function(e){ ST.busy=false; bioOverlay(false); el.confirmBtn.classList.remove('dis'); var m=bioErrText(e); el.bioErr3.textContent=m; toast(m,'err'); });
 });
 
 /* ---------------- رجوع / إعادة ---------------- */
@@ -450,7 +442,7 @@ el.againBtn.addEventListener('click',function(){ el.done.style.display='none'; e
 
 /* ---------------- بدء ---------------- */
 if(!TOK()){ location.replace('login.html'); } else {
-  paintBio(); refreshAll();
+  refreshAll();
   document.addEventListener('visibilitychange',function(){ if(!document.hidden){ loadMy(); } });
 }
 })();

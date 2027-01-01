@@ -938,7 +938,7 @@ function recAmtStr(r,dp){
   return (rounded===0?'':r.amt<0?'-':'+')+fmt(value,precision)+' '+esc(r.cur);
 }
 function fmtTime(ts){try{return new Date(ts).toLocaleString('en-GB',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}catch(e){return '';}}
-function statusTxt(s,type){var w=type==='withdraw';if(/done|success|complete|ok|approved|confirm/.test(s))return {t:w?'تم السحب':'مكتمل',c:'ok'};if(/pend|wait|review|process/.test(s))return {t:w?'قيد الانتظار':'قيد المعالجة',c:'pend'};if(/reject|fail|cancel|decline/.test(s))return {t:'مرفوض',c:''};return {t:'',c:''};}
+function statusTxt(s,type){var w=type==='withdraw';if(/done|success|complete|ok|approved|confirm/.test(s))return {t:'مكتمل',c:'ok'};if(/pend|wait|review|process/.test(s))return {t:w?'قيد الانتظار':'قيد المعالجة',c:'pend'};if(/reject|fail|cancel|decline/.test(s))return {t:'مرفوض',c:''};return {t:'',c:''};}
 function renderRecords(){
   var body=$('recBody');if(!body)return;
   var rows=REC_DATA.filter(recMatch).filter(recNoAdmin);
